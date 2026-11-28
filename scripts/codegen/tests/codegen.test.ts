@@ -81,7 +81,7 @@ test("TypeScript codegen exposes bidi calls with separate readable and writable 
       "--standard",
       "rpc",
       "--schema",
-      schema,
+      "bidi.bdl",
       "--out",
       join(directory, "rpc.ts"),
       "--rpc-client-out",

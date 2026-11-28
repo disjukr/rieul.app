@@ -27,7 +27,7 @@ test("Rust bidi handlers dispatch with streaming output, not unary output", asyn
         import.meta.resolve("tsx"),
         join(root, "scripts/codegen/rust/main.ts"),
         "--schema",
-        schema,
+        "bidi.bdl",
         "--out",
         output,
       ],
