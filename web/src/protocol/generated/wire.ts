@@ -53,6 +53,7 @@ export interface RpcErrorPayload {
 export type DatagramMessage =
   | { type: "ping"; pingId: number }
   | { type: "pong"; pingId: number }
+  | { type: "udpPacket"; associationId: number; peerAddress: string; peerPort: number; bytes: Uint8Array }
 ;
 
 export function encodeReqResMessageValue(value: ReqResMessage): CborValue {
@@ -259,6 +260,14 @@ export function encodeDatagramMessageValue(value: DatagramMessage): CborValue {
       fields.set(1, u53(required(value.pingId, "DatagramMessage.Pong.pingId")));
       return [2, fields];
     }
+    case "udpPacket": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, u53(required(value.associationId, "DatagramMessage.UdpPacket.associationId")));
+      fields.set(2, text(required(value.peerAddress, "DatagramMessage.UdpPacket.peerAddress")));
+      fields.set(3, u53(required(value.peerPort, "DatagramMessage.UdpPacket.peerPort")));
+      fields.set(4, bytes(required(value.bytes, "DatagramMessage.UdpPacket.bytes")));
+      return [3, fields];
+    }
   }
 }
 
@@ -274,6 +283,14 @@ export function decodeDatagramMessageValue(value: CborValue): DatagramMessage {
       return {
         type: "pong",
         pingId: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+      };
+    case 3:
+      return {
+        type: "udpPacket",
+        associationId: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+        peerAddress: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+        peerPort: fieldOrDefault(fields.get(3), (value) => integer(value), () => 0),
+        bytes: fieldOrDefault(fields.get(4), (value) => bytesValue(value), () => new Uint8Array()),
       };
   }
   throw new Error(`unknown DatagramMessage variant ${variantId}`);

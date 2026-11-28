@@ -112,6 +112,7 @@ export enum ProcId {
   SelectDesktopInputSource = 109,
   ListDisplays = 110,
   SocketProxy = 111,
+  AssociateUdpSocket = 112,
 }
 
 export interface SubscribeWindowDetailReq {
@@ -200,6 +201,24 @@ export interface UpdateStatusOrdering {
 export type UpdateError =
   | { type: "failed"; message: string }
   | { type: "permissionDenied"; message: string }
+;
+
+export enum UdpAddressFamily {
+  Ipv4 = 4,
+  Ipv6 = 6,
+}
+
+export type UdpAssociationRequest =
+  | { type: "open"; family: UdpAddressFamily }
+;
+
+export type UdpAssociationResponse =
+  | { type: "opened"; associationId: number; maxPayload: number }
+;
+
+export type UdpAssociationError =
+  | { type: "unavailable"; message: string }
+  | { type: "busy"; message: string }
 ;
 
 export interface CreateTerminalSessionReq {
@@ -3695,6 +3714,18 @@ export const socketProxyProc: ProcCodec<SocketProxyRequest, SocketProxyResponse,
   decodeError: decodeSocketProxyErrorValue,
 };
 
+export const associateUdpSocketProc: ProcCodec<UdpAssociationRequest, UdpAssociationResponse, UdpAssociationError> = {
+  id: ProcId.AssociateUdpSocket,
+  name: "AssociateUdpSocket",
+  stream: "bidi",
+  requestType: "UdpAssociationRequest",
+  responseType: "UdpAssociationResponse",
+  errorType: "UdpAssociationError",
+  encodeRequest: encodeUdpAssociationRequestValue,
+  decodeResponse: decodeUdpAssociationResponseValue,
+  decodeError: decodeUdpAssociationErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -3805,6 +3836,7 @@ export const procs = {
   [ProcId.SelectDesktopInputSource]: selectDesktopInputSourceProc,
   [ProcId.ListDisplays]: listDisplaysProc,
   [ProcId.SocketProxy]: socketProxyProc,
+  [ProcId.AssociateUdpSocket]: associateUdpSocketProc,
 } as const;
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -4158,6 +4190,94 @@ export function decodeUpdateErrorValue(value: CborValue): UpdateError {
       };
   }
   throw new Error(`unknown UpdateError variant ${variantId}`);
+}
+
+export function encodeUdpAddressFamilyValue(value: UdpAddressFamily): CborValue {
+  return integer(value);
+}
+
+export function decodeUdpAddressFamilyValue(value: CborValue): UdpAddressFamily {
+  const id = integer(value);
+  if (![4, 6].includes(id)) throw new Error(`unknown UdpAddressFamily variant ${id}`);
+  return id as UdpAddressFamily;
+}
+
+export function encodeUdpAssociationRequestValue(value: UdpAssociationRequest): CborValue {
+  switch (value.type) {
+    case "open": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, encodeUdpAddressFamilyValue(required(value.family, "UdpAssociationRequest.Open.family")));
+      return [1, fields];
+    }
+  }
+}
+
+export function decodeUdpAssociationRequestValue(value: CborValue): UdpAssociationRequest {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "open",
+        family: fieldOrDefault(fields.get(1), (value) => decodeUdpAddressFamilyValue(value), () => UdpAddressFamily.Ipv4),
+      };
+  }
+  throw new Error(`unknown UdpAssociationRequest variant ${variantId}`);
+}
+
+export function encodeUdpAssociationResponseValue(value: UdpAssociationResponse): CborValue {
+  switch (value.type) {
+    case "opened": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, u53(required(value.associationId, "UdpAssociationResponse.Opened.associationId")));
+      fields.set(2, u53(required(value.maxPayload, "UdpAssociationResponse.Opened.maxPayload")));
+      return [1, fields];
+    }
+  }
+}
+
+export function decodeUdpAssociationResponseValue(value: CborValue): UdpAssociationResponse {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "opened",
+        associationId: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+        maxPayload: fieldOrDefault(fields.get(2), (value) => integer(value), () => 0),
+      };
+  }
+  throw new Error(`unknown UdpAssociationResponse variant ${variantId}`);
+}
+
+export function encodeUdpAssociationErrorValue(value: UdpAssociationError): CborValue {
+  switch (value.type) {
+    case "unavailable": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "UdpAssociationError.Unavailable.message")));
+      return [1, fields];
+    }
+    case "busy": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "UdpAssociationError.Busy.message")));
+      return [2, fields];
+    }
+  }
+}
+
+export function decodeUdpAssociationErrorValue(value: CborValue): UdpAssociationError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "unavailable",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 2:
+      return {
+        type: "busy",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown UdpAssociationError variant ${variantId}`);
 }
 
 export function encodeCreateTerminalSessionReqValue(value: CreateTerminalSessionReq): CborValue {
@@ -13516,6 +13636,28 @@ function defaultUpdateStatusOrdering(): UpdateStatusOrdering {
 function defaultUpdateError(): UpdateError {
   return {
     type: "failed",
+    message: "",
+  };
+}
+
+function defaultUdpAssociationRequest(): UdpAssociationRequest {
+  return {
+    type: "open",
+    family: UdpAddressFamily.Ipv4,
+  };
+}
+
+function defaultUdpAssociationResponse(): UdpAssociationResponse {
+  return {
+    type: "opened",
+    associationId: 0,
+    maxPayload: 0,
+  };
+}
+
+function defaultUdpAssociationError(): UdpAssociationError {
+  return {
+    type: "unavailable",
     message: "",
   };
 }

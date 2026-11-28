@@ -2,6 +2,7 @@ mod bidi;
 mod cluster_rpc;
 mod desktop_rpc;
 mod socket_proxy;
+mod udp_proxy;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::future::Future;
@@ -187,6 +188,7 @@ pub trait PairingNotifier: Send + Sync {
 
 #[derive(Default)]
 struct RpcSessionState {
+    udp: udp_proxy::Associations,
     session_id: RpcSessionId,
     authenticated_client_id: Option<String>,
     cluster_principal: Option<(PathBuf, crate::cluster::runtime::client::Principal)>,
@@ -1103,10 +1105,12 @@ async fn run_rpc_session(
     mut disconnect: watch::Receiver<u64>,
 ) -> Result<()> {
     let session_state = Arc::new(Mutex::new(RpcSessionState {
+        udp: Default::default(),
         session_id: next_rpc_session_id(),
         cluster_principal: None,
         authenticated_client_id: None,
     }));
+    let udp = session_state.lock().await.udp.clone();
     let _cluster_cleanup = cluster_rpc::ConnectionCleanup(rpc_session_id(&session_state).await);
     let mut desktop_tick = tokio::time::interval(Duration::from_millis(100));
     let _desktop_cleanup = desktop_rpc::ConnectionCleanup {
@@ -1191,7 +1195,7 @@ async fn run_rpc_session(
             }
             datagram = session.read_datagram() => {
                 let datagram = datagram?;
-                if let Some(response) = handle_wire_datagram(&datagram) {
+                if let Some(response) = handle_wire_datagram(&datagram, &udp) {
                     if response.len() > session.max_datagram_size() {
                         warn!(size = response.len(), max = session.max_datagram_size(), "datagram response exceeds transport limit");
                     } else if let Err(err) = session.send_datagram(response.into()) {
@@ -1203,10 +1207,19 @@ async fn run_rpc_session(
     }
 }
 
-fn handle_wire_datagram(bytes: &[u8]) -> Option<Vec<u8>> {
+fn handle_wire_datagram(bytes: &[u8], udp: &udp_proxy::Associations) -> Option<Vec<u8>> {
     match DatagramMessage::decode(bytes) {
         Ok(DatagramMessage::Ping { ping_id }) => Some(DatagramMessage::Pong { ping_id }.encode()),
         Ok(DatagramMessage::Pong { .. }) => None,
+        Ok(DatagramMessage::UdpPacket {
+            association_id,
+            peer_address,
+            peer_port,
+            bytes,
+        }) => {
+            udp.deliver(association_id, peer_address, peer_port, bytes);
+            None
+        }
         Err(err) => {
             warn!(?err, "ignoring malformed datagram message");
             None
@@ -1240,6 +1253,7 @@ fn build_rpc_handlers(
         .detach_desktop(HostRpcHandler::detach_desktop_rpc)
         .write_desktop_input(HostRpcHandler::write_desktop_input_rpc)
         .socket_proxy(HostRpcHandler::socket_proxy_rpc)
+        .associate_udp_socket(HostRpcHandler::associate_udp_socket_rpc)
         .check_for_updates(HostRpcHandler::check_for_updates_rpc)
         .install_update_confirmed(HostRpcHandler::install_update_confirmed_rpc)
         .subscribe_update_status(HostRpcHandler::subscribe_update_status_rpc)
@@ -6347,6 +6361,7 @@ mod tests {
             Arc::new(Mutex::new(ClientCredentials::default())),
             test_pairing_challenge(),
             Arc::new(Mutex::new(RpcSessionState {
+                udp: Default::default(),
                 session_id: 1,
                 cluster_principal: None,
                 authenticated_client_id: Some("arbitrary-client".to_string()),
@@ -6440,6 +6455,7 @@ mod tests {
                 Arc::new(Mutex::new(cached)),
                 test_pairing_challenge(),
                 Arc::new(Mutex::new(RpcSessionState {
+                    udp: Default::default(),
                     session_id: 1,
                     cluster_principal: None,
                     authenticated_client_id: if scenario == "unauthenticated" {
@@ -6484,6 +6500,7 @@ mod tests {
             Arc::new(Mutex::new(ClientCredentials::default())),
             test_pairing_challenge(),
             Arc::new(Mutex::new(RpcSessionState {
+                udp: Default::default(),
                 session_id: 1,
                 cluster_principal: None,
                 authenticated_client_id: Some("test-client".to_string()),
@@ -6986,7 +7003,7 @@ mod tests {
     #[test]
     fn wire_datagram_ping_returns_pong() {
         let request = DatagramMessage::Ping { ping_id: 7 }.encode();
-        let response = handle_wire_datagram(&request).unwrap();
+        let response = handle_wire_datagram(&request, &Default::default()).unwrap();
 
         assert_eq!(
             DatagramMessage::decode(&response).unwrap(),
@@ -6998,7 +7015,7 @@ mod tests {
     fn wire_datagram_pong_is_consumed() {
         let request = DatagramMessage::Pong { ping_id: 7 }.encode();
 
-        assert_eq!(handle_wire_datagram(&request), None);
+        assert_eq!(handle_wire_datagram(&request, &Default::default()), None);
     }
 
     #[test]
@@ -7189,6 +7206,7 @@ mod tests {
         )
         .unwrap();
         let session_state = Arc::new(Mutex::new(RpcSessionState {
+            udp: Default::default(),
             session_id: 0,
             cluster_principal: None,
             authenticated_client_id: Some(client_id.clone()),
@@ -7267,6 +7285,7 @@ mod tests {
             Arc::new(Mutex::new(ClientCredentials::default())),
             test_pairing_challenge(),
             Arc::new(Mutex::new(RpcSessionState {
+                udp: Default::default(),
                 session_id: 0,
                 cluster_principal: None,
                 authenticated_client_id: Some(current_client_id.clone()),
@@ -7401,6 +7420,7 @@ mod tests {
 
     fn test_session_state(session_id: RpcSessionId) -> SharedRpcSessionState {
         Arc::new(Mutex::new(RpcSessionState {
+            udp: Default::default(),
             session_id,
             cluster_principal: None,
             authenticated_client_id: None,

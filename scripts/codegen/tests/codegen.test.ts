@@ -96,11 +96,11 @@ test("TypeScript codegen exposes bidi calls with separate readable and writable 
 // Captured from unmodified 50827d2 using its original 0.8.3 codegen on Windows.
 // Keep these compatibility goldens independent from the Node generator under test.
 const rustBaseline = {
-  wire: "ef71c3825e1750fea98e7734423be01aec84aa0642765c7fe05d9388c1befd1a",
+  wire: "5a260bee4dbf954e9bbcd474778e5aaeae43526e36402b66726ae0e6d250bf4f",
   "socket-wire":
     "72af8be28ae16e56d51180ab97c92e6884d7f25a810570e02e7bacf8b3b61109",
-  // Additive display inventory, bidi dispatcher, and SocketProxy; existing tags unchanged.
-  rpc: "20907a12591dc17e002f8047230c809a47c4bac1f037f78d9acb9de388ed3fa1",
+  // Additive display inventory, bidi dispatcher, and socket proxy associations; existing tags unchanged.
+  rpc: "abec96e784878a3bc9cadbf9466f7dbcf8616ab1669144d0fcf17922d85e42f3",
   // Additive bidi dispatcher and streaming handler output; existing tags unchanged.
   ipc: "e806f6d5a92be769f0fcff362167030141d0f623ede24839eef33b49f38a3487",
 };

@@ -19,6 +19,7 @@ export const rpcCategoryById: Record<ProcId, CategoryId> = {
   [ProcId.AuthenticateClusterClient]: "daemon",
   [ProcId.GetDaemonInfo]: "daemon",
   [ProcId.SocketProxy]: "daemon",
+  [ProcId.AssociateUdpSocket]: "daemon",
   [ProcId.StartPairing]: "daemon",
   [ProcId.CompletePairing]: "daemon",
   [ProcId.RenewClientCredential]: "daemon",

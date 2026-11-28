@@ -22,12 +22,20 @@ import {
   isInvalidCredentialsError,
 } from "../protocol/client.ts";
 import {
+  associateUdpSocket,
   completePairing,
   getDaemonInfo,
   renewClientCredential,
   startPairing,
 } from "../protocol/generated/client.ts";
-import type { DaemonInfo } from "../protocol/generated/rpc.ts";
+import type {
+  DaemonInfo,
+  UdpAddressFamily,
+} from "../protocol/generated/rpc.ts";
+import {
+  createUdpAssociations,
+  type UdpAssociation,
+} from "../protocol/udp-associations.ts";
 import {
   DatagramMessageKind,
   decodeDatagramMessage,
@@ -42,6 +50,7 @@ const DATAGRAM_PING_INTERVAL_MS = 5000;
 const DATAGRAM_PING_TIMEOUT_MS = 5000;
 interface DatagramRuntime {
   closed: boolean;
+  udp: ReturnType<typeof createUdpAssociations>;
   nextPingId: number;
   onRtt: (rttMs: number) => void;
   onFailure: () => void;
@@ -103,6 +112,10 @@ interface RpcSessionController {
     clientLabel: string,
   ) => ReturnType<typeof startPairing>;
   state: Accessor<RpcSessionState>;
+  openUdpAssociation: (
+    family: UdpAddressFamily,
+    signal?: AbortSignal,
+  ) => Promise<UdpAssociation>;
   webTransport: () => Promise<WebTransport>;
 }
 interface RpcSessionControllerEnv {
@@ -263,6 +276,8 @@ export const rpcSessionBunja = bunja(() => {
     reconnect,
     resetController,
     startPairingSession,
+    openUdpAssociation: (family: UdpAddressFamily, signal?: AbortSignal) =>
+      controller().openUdpAssociation(family, signal),
     webTransport,
   };
 });
@@ -335,6 +350,7 @@ function createRpcSessionController(
     reconnect,
     startPairingSession,
     state,
+    openUdpAssociation,
     webTransport: authenticatedWebTransport,
   };
   function close() {
@@ -369,6 +385,28 @@ function createRpcSessionController(
       throw new Error("missing paired client credentials");
     }
     return getAuthenticatedRpcSession(machine);
+  }
+  async function openUdpAssociation(
+    family: UdpAddressFamily,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
+    const pending = authenticatedRpcSession();
+    const session = await (signal
+      ? new Promise<ManagedRpcSession>((resolve, reject) => {
+          const onAbort = () => reject(signal.reason);
+          signal.addEventListener("abort", onAbort, { once: true });
+          void pending
+            .then(resolve, reject)
+            .finally(() => signal.removeEventListener("abort", onAbort));
+          if (signal.aborted) onAbort();
+        })
+      : pending);
+    return session.datagrams.udp.open(
+      family,
+      () => associateUdpSocket(session.transport, { type: "open", family }),
+      signal,
+    );
   }
   async function authenticatedWebTransport(): Promise<WebTransport> {
     return (await authenticatedRpcSession()).transport;
@@ -762,6 +800,19 @@ function startDatagramRuntime(
 ): DatagramRuntime {
   const runtime: DatagramRuntime = {
     closed: false,
+    udp: createUdpAssociations((bytes) => {
+      if (
+        runtime.closed ||
+        bytes.byteLength > transport.datagrams.maxDatagramSize ||
+        (runtime.writer.desiredSize ?? 0) <= 0
+      ) {
+        return false;
+      }
+      void runtime.writer
+        .write(bytes)
+        .catch(() => failDatagramRuntime(runtime));
+      return true;
+    }),
     nextPingId: 0,
     onRtt,
     onFailure,
@@ -809,6 +860,10 @@ async function handleIncomingDatagram(
   try {
     message = decodeDatagramMessage(bytes);
   } catch {
+    return;
+  }
+  if (message.kind === DatagramMessageKind.UdpPacket) {
+    runtime.udp.receive(message);
     return;
   }
   if (message.kind === DatagramMessageKind.Ping) {
@@ -878,6 +933,7 @@ function closeDatagramRuntime(runtime: DatagramRuntime): void {
   if (runtime.closed) return;
   runtime.closed = true;
   clearInterval(runtime.pingInterval);
+  runtime.udp.close();
   void runtime.reader?.cancel().catch(() => {});
   clearPendingDatagramPing(runtime);
   try {

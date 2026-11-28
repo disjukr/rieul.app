@@ -346,4 +346,15 @@ cancels the connection, and errors during transfer can reset the stream.
 The daemon caps concurrent proxy sockets and limits connection setup time.
 
 Pairing grants access to the destinations reachable by the daemon's existing
-OS authority. There is no per-target allowlist, listener, or UDP support.
+OS authority. There is no per-target allowlist or stream listener.
+
+UDP uses a separate `AssociateUdpSocket` exchange. The paired client opens
+one IPv4 or IPv6 socket and receives a session-local association ID and a
+maximum payload size. The exchange stays open until FIN or cancellation. A
+single UDP socket and local source port are retained for the lease. Each
+`UdpPacket` WebTransport datagram carries one UDP packet and its numeric peer
+address and port. The peer is the destination client-to-daemon and the source
+daemon-to-client. No UDP bytes travel on the reliable exchange. Packets can be
+lost or reordered; oversized or congested packets are dropped without
+fragmentation. The daemon checks the current datagram size in addition to the
+opened payload bound.

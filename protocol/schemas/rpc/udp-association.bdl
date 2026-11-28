@@ -1,0 +1,47 @@
+# standard - rieul-rpc
+# description
+| Keeps one paired UDP socket open for a single WebTransport association.
+| The association ID is session-local. Send/receive packets via UDP datagrams,
+| not on the control stream. Closing the control stream closes the socket.
+
+@ id - 112
+@ stream - bidi
+proc AssociateUdpSocket = UdpAssociationRequest -> UdpAssociationResponse throws UdpAssociationError
+
+enum UdpAddressFamily {
+  @ id - 4
+  Ipv4,
+  @ id - 6
+  Ipv6,
+}
+
+union UdpAssociationRequest {
+  @ id - 1
+  Open(
+    @ id - 1
+    family: UdpAddressFamily,
+  ),
+}
+
+union UdpAssociationResponse {
+  @ id - 1
+  Opened(
+    @ id - 1
+    associationId: u53,
+    @ id - 2
+    maxPayload: u53,
+  ),
+}
+
+union UdpAssociationError {
+  @ id - 1
+  Unavailable(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 2
+  Busy(
+    @ id - 1
+    message: string,
+  ),
+}

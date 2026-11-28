@@ -48,6 +48,9 @@ const overrides = [
           serverTimeMs: 0,
         },
       })[0],
+      openUdpAssociation: async () => {
+        throw new Error("Unexpected UDP association");
+      },
       webTransport: async () =>
         ({
           async createBidirectionalStream() {

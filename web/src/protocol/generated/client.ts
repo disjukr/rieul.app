@@ -118,6 +118,7 @@ import {
   selectDesktopInputSourceProc,
   listDisplaysProc,
   socketProxyProc,
+  associateUdpSocketProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -263,6 +264,8 @@ import type {
   TerminalSessionInfo,
   TerminalSessionsTableEvent,
   TrashItemsTableEvent,
+  UdpAssociationRequest,
+  UdpAssociationResponse,
   UpdateAgentSessionReq,
   UpdateScheduleReq,
   UpdateStatus,
@@ -707,4 +710,8 @@ export function listDisplays(transport: WebTransport): Promise<DesktopDisplayInv
 
 export function socketProxy(transport: WebTransport, first: SocketProxyRequest): Promise<RpcBidiCall<SocketProxyRequest, SocketProxyResponse>> {
   return callBidi(transport, socketProxyProc, first);
+}
+
+export function associateUdpSocket(transport: WebTransport, first: UdpAssociationRequest): Promise<RpcBidiCall<UdpAssociationRequest, UdpAssociationResponse>> {
+  return callBidi(transport, associateUdpSocketProc, first);
 }

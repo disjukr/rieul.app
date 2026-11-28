@@ -17,11 +17,16 @@ import {
 } from "../src/state/machine-scopes.ts";
 import { MachineStorageScope } from "../src/state/machine-storage.ts";
 import { WorkbenchTabIdScope } from "../src/state/workbench-scopes.ts";
-import type { DaemonInfo } from "../src/protocol/generated/rpc.ts";
+import {
+  UdpAddressFamily,
+  type DaemonInfo,
+  type UdpAssociationResponse,
+} from "../src/protocol/generated/rpc.ts";
 import { rpcSessionStub } from "./helpers/rpc-session.ts";
 let open: typeof protocol.openWebTransport;
 let getInfo: typeof client.getDaemonInfo;
 let renew: typeof client.renewClientCredential;
+let openUdp: typeof client.associateUdpSocket;
 let authenticate: typeof protocol.authenticateWebTransport = async () => {};
 mock.module("../src/protocol/client.ts", {
   namedExports: {
@@ -34,6 +39,8 @@ mock.module("../src/protocol/client.ts", {
 mock.module("../src/protocol/generated/client.ts", {
   namedExports: {
     ...client,
+    associateUdpSocket: (...args: Parameters<typeof openUdp>) =>
+      openUdp(...args),
     renewClientCredential: (...args: Parameters<typeof renew>) =>
       renew(...args),
     getDaemonInfo: (...args: Parameters<typeof getInfo>) => getInfo(...args),
@@ -356,16 +363,18 @@ test("credential renewal from a replaced RPC session cannot overwrite its succes
   assert.equal(machines.findMachine("a")?.clientCredentialExpiresAtUnix, 200);
 });
 
-function observableTransport(closeNotification = true) {
+function observableTransport(closeNotification = true, maxDatagramSize = 1200) {
   const closed = Promise.withResolvers<void>();
   let reader!: ReadableStreamDefaultController<Uint8Array>;
   let readableEnded = false;
   let writesFail = false;
   let closeCount = 0;
   const pings: number[] = [];
+  const messages: ReturnType<typeof decodeDatagramMessage>[] = [];
   const remote = {
     closed: closed.promise,
     datagrams: {
+      maxDatagramSize,
       readable: new ReadableStream<Uint8Array>({
         start(value) {
           reader = value;
@@ -378,6 +387,7 @@ function observableTransport(closeNotification = true) {
         write(bytes) {
           if (writesFail) throw new Error("datagram write failed");
           const message = decodeDatagramMessage(bytes);
+          messages.push(message);
           if (message.kind === DatagramMessageKind.Ping)
             pings.push(message.pingId);
         },
@@ -395,6 +405,10 @@ function observableTransport(closeNotification = true) {
   return {
     remote,
     pings,
+    messages,
+    receive(message: Parameters<typeof encodeDatagramMessage>[0]) {
+      reader.enqueue(encodeDatagramMessage(message));
+    },
     closed,
     closeCount: () => closeCount,
     failWrites() {
@@ -856,4 +870,118 @@ test("disconnect aborts an opening attempt and late authentication cannot renew 
   await flush();
   assert.equal(renewals, 0);
   assert.equal(entry.value.daemonInstanceId(), undefined);
+});
+
+test("authenticated UDP packets share the heartbeat reader and session lifetime", async (t) => {
+  const remote = observableTransport(true, 64);
+  open = async () => remote.remote;
+  getInfo = async () => info("live");
+  let aborted = false;
+  let leaseResponse!: ReadableStreamDefaultController<UdpAssociationResponse>;
+  const response = new ReadableStream<UdpAssociationResponse>({
+    start(controller) {
+      leaseResponse = controller;
+      controller.enqueue({ type: "opened", associationId: 8, maxPayload: 80 });
+    },
+  });
+  openUdp = async (transport, request) => {
+    assert.equal(transport, remote.remote);
+    assert.deepEqual(request, { type: "open", family: UdpAddressFamily.Ipv4 });
+    return {
+      readable: response,
+      writable: new WritableStream(),
+      abort: (reason) => {
+        aborted = true;
+        leaseResponse.error(reason);
+      },
+    };
+  };
+  const f = fixture();
+  authenticate = async () => {};
+  renew = async () => ({ clientCredentialExpiresAtUnix: 9999999999 });
+  f.store.get(machineStoreBunja, f.read).value.setMachineCredentials("a", {
+    clientId: "client",
+    clientSecret: "fixture",
+    clientCredentialExpiresAtUnix: 9999999999,
+  });
+  await flush();
+  const entry = f.store.get(rpcSessionBunja, f.read);
+  const stop = entry.mount();
+  t.after(() => {
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  assert.equal(entry.value.connection().phase, "reachable");
+  const udp = await entry.value.openUdpAssociation(UdpAddressFamily.Ipv4);
+  const packet = {
+    peerAddress: "127.0.0.1",
+    peerPort: 5432,
+    bytes: Uint8Array.of(10),
+  };
+  assert.equal(udp.send({ ...packet, bytes: new Uint8Array(64) }), false);
+  assert.equal(udp.send(packet), true);
+  remote.receive({
+    kind: DatagramMessageKind.UdpPacket,
+    associationId: 8,
+    ...packet,
+  });
+  remote.pong(remote.pings[0]!);
+  remote.receive({ kind: DatagramMessageKind.Ping, pingId: 123 });
+  const reader = udp.incoming.getReader();
+  assert.deepEqual(await reader.read(), { done: false, value: packet });
+  await flush();
+  assert.deepEqual(remote.messages.slice(1), [
+    { kind: DatagramMessageKind.UdpPacket, associationId: 8, ...packet },
+    { kind: DatagramMessageKind.Pong, pingId: 123 },
+  ]);
+  assert.equal(entry.value.connection().phase, "reachable");
+  entry.value.closeRpcSession();
+  await assert.rejects(reader.read(), /UDP session closed/);
+  assert.equal(udp.send(packet), false);
+  assert.equal(aborted, true);
+});
+
+test("canceling UDP open does not wait for or cancel shared authentication", async (t) => {
+  const remote = observableTransport();
+  const auth = Promise.withResolvers<void>();
+  open = async () => remote.remote;
+  getInfo = async () => info("live");
+  authenticate = () => auth.promise;
+  openUdp = async () => {
+    throw new Error("Canceled call must not start a UDP lease");
+  };
+  const f = fixture();
+  f.store.get(machineStoreBunja, f.read).value.setMachineCredentials("a", {
+    clientId: "client",
+    clientSecret: "fixture",
+    clientCredentialExpiresAtUnix: 9999999999,
+  });
+  await flush();
+  const entry = f.store.get(rpcSessionBunja, f.read);
+  const stop = entry.mount();
+  t.after(() => {
+    authenticate = async () => {};
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  const controller = new AbortController();
+  const udp = entry.value.openUdpAssociation(
+    UdpAddressFamily.Ipv4,
+    controller.signal,
+  );
+  controller.abort(new Error("UDP canceled while connecting"));
+  const canceled = assert.rejects(udp, /UDP canceled while connecting/);
+  let settled = false;
+  void canceled.then(() => {
+    settled = true;
+  });
+  await flush();
+  assert.equal(settled, true);
+  await canceled;
+  auth.resolve();
+  await flush();
+  assert.equal(entry.value.connection().phase, "reachable");
+  assert.equal(await entry.value.webTransport(), remote.remote);
 });

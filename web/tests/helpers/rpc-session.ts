@@ -17,6 +17,7 @@ export function rpcSessionStub(values: Partial<RpcSession>): RpcSession {
     resetController: unused,
     startPairingSession: async () => unused(),
     completePairingSession: async () => unused(),
+    openUdpAssociation: async () => unused(),
     webTransport: async () => unused(),
     connection: createSignal({ phase: "idle" as const })[0],
     daemonInfo: createSignal({ phase: "idle" as const })[0],

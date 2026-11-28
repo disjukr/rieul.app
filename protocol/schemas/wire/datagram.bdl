@@ -35,4 +35,18 @@ union DatagramMessage {
     @ id - 1
     pingId: u53,
   ),
+  @ id - 3
+  @ description
+  | A UDP packet for a live association. peerAddress is a numeric IP address
+  | (destination from client, source from server); peerPort is a UDP port.
+  UdpPacket(
+    @ id - 1
+    associationId: u53,
+    @ id - 2
+    peerAddress: string,
+    @ id - 3
+    peerPort: u53,
+    @ id - 4
+    bytes: bytes,
+  ),
 }

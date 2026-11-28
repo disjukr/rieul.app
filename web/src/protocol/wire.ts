@@ -41,6 +41,7 @@ export enum ReqResMessageKind {
 export enum DatagramMessageKind {
   Ping = 1,
   Pong = 2,
+  UdpPacket = 3,
 }
 
 export interface ReqResMessage {
@@ -54,10 +55,15 @@ export interface ReqResMessage {
   message?: string | undefined;
 }
 
-export interface DatagramMessage {
-  kind: DatagramMessageKind;
-  pingId: number;
-}
+export type DatagramMessage =
+  | { kind: DatagramMessageKind.Ping | DatagramMessageKind.Pong; pingId: number }
+  | {
+      kind: DatagramMessageKind.UdpPacket;
+      associationId: number;
+      peerAddress: string;
+      peerPort: number;
+      bytes: Uint8Array;
+    };
 
 export function encodeReqResMessage(message: ReqResMessage): Uint8Array {
   const value = encodeReqResMessageValue(toGeneratedReqResMessage(message));
@@ -279,6 +285,10 @@ function toGeneratedDatagram(
       return { type: "ping", pingId: message.pingId };
     case DatagramMessageKind.Pong:
       return { type: "pong", pingId: message.pingId };
+    case DatagramMessageKind.UdpPacket: {
+      const { kind: _, ...packet } = message;
+      return { type: "udpPacket", ...packet };
+    }
   }
 }
 
@@ -290,6 +300,10 @@ function fromGeneratedDatagram(
       return { kind: DatagramMessageKind.Ping, pingId: message.pingId };
     case "pong":
       return { kind: DatagramMessageKind.Pong, pingId: message.pingId };
+    case "udpPacket": {
+      const { type: _, ...packet } = message;
+      return { kind: DatagramMessageKind.UdpPacket, ...packet };
+    }
   }
 }
 

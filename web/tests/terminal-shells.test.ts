@@ -110,6 +110,9 @@ function fixture() {
       daemonUptimeSeconds: createSignal(undefined)[0],
       daemonInstanceId,
       setDaemonInstanceId,
+      openUdpAssociation: async () => {
+        throw new Error("Unexpected UDP association");
+      },
       webTransport: async () => transport,
     } satisfies RpcSession & {
       setDaemonInstanceId: typeof setDaemonInstanceId;
