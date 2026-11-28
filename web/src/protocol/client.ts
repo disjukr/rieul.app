@@ -136,6 +136,135 @@ export async function callClientStream<Request, Response, ErrorPayload>(
   return proc.decodeResponse(decodeCbor(response));
 }
 
+export interface RpcBidiCall<Request, Response> {
+  writable: WritableStream<Request>;
+  readable: ReadableStream<Response>;
+  abort(reason?: unknown): void;
+}
+
+// The first request selects the proc; neither direction waits for the other
+// direction's EOF. Abort is call-wide, while close() is only a write FIN.
+export async function callBidi<Request, Response, ErrorPayload>(
+  transport: WebTransport,
+  proc: ProcCodec<Request, Response, ErrorPayload>,
+  first: Request,
+): Promise<RpcBidiCall<Request, Response>> {
+  if (proc.stream !== "bidi") throw new Error("expected bidi RPC proc");
+  const start = encodeReqResMessageSequence([{
+    kind: ReqResMessageKind.RequestStreamStart,
+    procId: proc.id,
+    payload: encodeRequest(proc, first),
+  }]);
+  const stream = await transport.createBidirectionalStream();
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
+  let requestDone = false;
+  let responseDone = false;
+  let stopped = false;
+  let request: WritableStreamDefaultController;
+  let response: ReadableStreamDefaultController<Response>;
+  const abort = (reason: unknown = new Error("bidi RPC aborted")) => {
+    if (stopped || (requestDone && responseDone)) return;
+    stopped = true;
+    if (!requestDone) {
+      request?.error(reason);
+      void writer.abort(reason).catch(() => {}).finally(() => writer.releaseLock());
+    }
+    if (!responseDone) {
+      response?.error(reason);
+      void reader.cancel(reason).catch(() => {}).finally(() => reader.releaseLock());
+    }
+  };
+
+  try {
+    await writer.write(start);
+  } catch (error) {
+    abort(error);
+    throw error;
+  }
+
+  let buffered: Uint8Array<ArrayBufferLike> = new Uint8Array();
+  let messages: ReqResMessage[] = [];
+  let index = 0;
+  let started = false;
+  const readable = new ReadableStream<Response>({
+    start(controller) {
+      response = controller;
+    },
+    async pull(controller) {
+      try {
+        for (;;) {
+          while (index === messages.length) {
+            const { done, value } = await reader.read();
+            if (stopped) return;
+            if (done) {
+              if (!started || buffered.length !== 0) {
+                throw new Error("incomplete bidi RPC response");
+              }
+              responseDone = true;
+              reader.releaseLock();
+              controller.close();
+              return;
+            }
+            buffered = concatBytes(buffered, value);
+            const prefix = decodeReqResMessageSequencePrefix(buffered);
+            messages = prefix.messages;
+            index = 0;
+            if (prefix.readBytes !== 0) buffered = buffered.subarray(prefix.readBytes);
+          }
+
+          const message = messages[index++]!;
+          if (message.kind === ReqResMessageKind.ResponseStreamErrorEnd) {
+            throwRpcError(proc, message);
+          }
+          if (message.kind !== (started
+            ? ReqResMessageKind.ResponseStreamChunk
+            : ReqResMessageKind.ResponseStreamStart)) {
+            throw new Error("unexpected bidi RPC response message");
+          }
+          started = true;
+          if (!message.payload) continue;
+          controller.enqueue(proc.decodeResponse(decodeCbor(message.payload)));
+          return;
+        }
+      } catch (error) {
+        abort(error);
+        throw error;
+      }
+    },
+    cancel: abort,
+  }, { highWaterMark: 0 });
+  const writable = new WritableStream<Request>({
+    start(controller) {
+      request = controller;
+    },
+    async write(value) {
+      try {
+        await writer.write(encodeReqResMessageSequence([{
+          kind: ReqResMessageKind.RequestStreamChunk,
+          payload: encodeCbor(proc.encodeRequest(value)),
+        }]));
+      } catch (error) {
+        abort(error);
+        throw error;
+      }
+    },
+    async close() {
+      try {
+        await writer.close();
+        if (stopped) return;
+        requestDone = true;
+        writer.releaseLock();
+      } catch (error) {
+        abort(error);
+        throw error;
+      }
+    },
+    abort,
+  });
+  return { readable, writable, abort };
+}
+
 async function* encodeStreamRequests<Request, Response, ErrorPayload>(
   proc: ProcCodec<Request, Response, ErrorPayload>,
   requests: RpcClientStream<Request>,

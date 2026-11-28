@@ -182,6 +182,14 @@ A proc's `stream` attribute defines request and response cardinality:
 Normal completion is represented by WebTransport half-close/EOF. There are no
 application-level request-end or response-end messages.
 
+For `bidi`, the client sends `RequestStreamStart` first to identify the
+invocation. The server may start the response before the request reaches EOF.
+After that first request, either direction can make progress without waiting
+for the other. Finishing one direction does not finish or cancel the other.
+A terminal RPC error fails the invocation rather than acting as a normal
+response half-close. Existing client-streaming calls still have a single
+response, not a response stream.
+
 ## Session Control
 
 Session authentication is part of `rieul-wire`, not an application RPC proc. A

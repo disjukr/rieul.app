@@ -1,3 +1,4 @@
+mod bidi;
 mod cluster_rpc;
 mod desktop_rpc;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1345,6 +1346,10 @@ fn is_server_stream_proc(proc_id: u64) -> bool {
     ProcId::from_u64(proc_id).is_some_and(|proc| proc.stream() == ProcStream::Server)
 }
 
+fn is_bidi_proc(proc_id: u64) -> bool {
+    ProcId::from_u64(proc_id).is_some_and(|proc| proc.stream() == ProcStream::Bidi)
+}
+
 fn is_client_stream_proc(proc_id: u64) -> bool {
     ProcId::from_u64(proc_id).is_some_and(|proc| proc.stream() == ProcStream::Client)
 }
@@ -1658,6 +1663,13 @@ async fn handle_reqres_stream(
                 send.finish()?;
                 Ok(())
             }
+            ReqResMessage::RequestStreamStart { proc_id, payload } if is_bidi_proc(proc_id) => {
+                let session = context.session.clone().expect("live RPC has a session");
+                bidi::run(send, session, |responses| async move {
+                    dispatch_bidi_rpc(proc_id, payload, reader, responses, context).await
+                })
+                .await
+            }
             ReqResMessage::RequestStreamStart { proc_id, payload } => {
                 if proc_id == ProcId::WriteDesktopInput.as_u64() {
                     reader.desktop_limits()?;
@@ -1890,6 +1902,55 @@ async fn dispatch_server_stream_rpc(
     result
 }
 
+// A bidi handler gets independent request and response directions. Request FIN
+// only ends next_request_stream_chunk(); it must not end the response stream.
+async fn dispatch_bidi_rpc(
+    proc_id: u64,
+    payload: Option<Vec<u8>>,
+    reader: ReqResMessageReader,
+    responses: bidi::Responses,
+    context: HostRpcContext,
+) -> Result<()> {
+    if requires_authentication(proc_id) && !is_authenticated(&context.session_state).await {
+        responses
+            .send(stream_generic_error_message(
+                proc_id,
+                RpcErrorCode::Unauthorized,
+                "valid paired client credentials are required",
+            ))
+            .await?;
+        return Ok(());
+    }
+    let request = match RpcRequest::decode(proc_id, payload.as_deref()) {
+        Ok(request) => request,
+        Err(err) => {
+            responses
+                .send(stream_rpc_request_decode_error_message(proc_id, err))
+                .await?;
+            return Ok(());
+        }
+    };
+    let rpc_handlers = context.rpc_handlers.clone();
+    let mut handler = HostRpcHandler::new(context, None, Some(RequestStreamSource::Live(reader)));
+    handler.bidi_responses = Some(responses);
+    match rpc_handlers.dispatch_bidi(&mut handler, request).await {
+        Some(result) => result,
+        None => {
+            handler
+                .bidi_responses
+                .as_ref()
+                .unwrap()
+                .send(stream_error_message(
+                    proc_id,
+                    "not_implemented",
+                    "this RPC is reserved but not implemented in the first cut",
+                ))
+                .await?;
+            Ok(())
+        }
+    }
+}
+
 async fn dispatch_client_stream_rpc(
     proc_id: u64,
     payload: Option<Vec<u8>>,
@@ -1963,6 +2024,9 @@ struct HostRpcHandler {
     pairing_notifier: Option<SharedPairingNotifier>,
     send: Option<SharedSendStream>,
     request_stream: Option<RequestStreamSource>,
+    // Separate from the legacy server-stream writer: bidi writes are driven by
+    // a bounded pump which can observe STOP_SENDING even while the handler reads.
+    bidi_responses: Option<bidi::Responses>,
 }
 
 enum RequestStreamSource {
@@ -2011,6 +2075,7 @@ impl HostRpcHandler {
             pairing_notifier: context.pairing_notifier,
             send,
             request_stream,
+            bidi_responses: None,
         }
     }
 

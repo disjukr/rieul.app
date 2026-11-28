@@ -22,11 +22,11 @@ async function temporary(run: (directory: string) => Promise<void>) {
     await rm(directory, { recursive: true, force: true });
   }
 }
-async function generate(language: string, args: string[]) {
+async function generate(language: string, args: string[], cwd = root) {
   await exec(
     process.execPath,
-    ["--import", "tsx", `scripts/codegen/${language}/main.ts`, ...args],
-    { cwd: root },
+    ["--import", import.meta.resolve("tsx"), join(root, `scripts/codegen/${language}/main.ts`), ...args],
+    { cwd },
   );
 }
 
@@ -68,16 +68,41 @@ test("Node TypeScript codegen matches the checked-in wire/RPC/client byte for by
       );
   }));
 
+test("TypeScript codegen exposes bidi calls with separate readable and writable directions", async () =>
+  temporary(async (directory) => {
+    const schema = join(directory, "bidi.bdl");
+    const client = join(directory, "client.ts");
+    await writeFile(join(directory, "bdl.yaml"), "paths:\n  fixture: .\n");
+    await writeFile(
+      schema,
+      "# standard - rieul-rpc\n@ id - 1\n@ stream - bidi\nproc Exchange = string -> string throws void\n",
+    );
+    await generate("typescript", [
+      "--standard",
+      "rpc",
+      "--schema",
+      schema,
+      "--out",
+      join(directory, "rpc.ts"),
+      "--rpc-client-out",
+      client,
+    ], directory);
+    const generated = await readFile(client, "utf8");
+    assert.match(generated, /type RpcBidiCall,/);
+    assert.match(generated, /Promise<RpcBidiCall<string, string>>/);
+    assert.match(generated, /return callBidi\(transport, exchangeProc, first\);/);
+  }));
+
 // Captured from unmodified 50827d2 using its original 0.8.3 codegen on Windows.
 // Keep these compatibility goldens independent from the Node generator under test.
 const rustBaseline = {
   wire: "ef71c3825e1750fea98e7734423be01aec84aa0642765c7fe05d9388c1befd1a",
   "socket-wire":
     "72af8be28ae16e56d51180ab97c92e6884d7f25a810570e02e7bacf8b3b61109",
-  // Additive input-source and read-only display inventory RPCs; existing tags unchanged.
-  rpc: "59760b56f18b55ea3ca9b297e522216ed396f5937d424de1d2620c78e7b4221b",
-  // Additive WindowSnapshot and optional Ping/Done feature negotiation; existing tags unchanged.
-  ipc: "d6811bf5d8d289227a30414a9d632b77f8f1d977d08cce28c9bbcd08c538a205",
+  // Additive display inventory and bidi dispatcher; existing tags unchanged.
+  rpc: "b4528dd8fc01408db3c26254626207520903994fae58212d86cc349ea85512b1",
+  // Additive bidi dispatcher and streaming handler output; existing tags unchanged.
+  ipc: "e806f6d5a92be769f0fcff362167030141d0f623ede24839eef33b49f38a3487",
 };
 for (const [schema, hash] of Object.entries(rustBaseline))
   test(`Node Rust codegen preserves ${schema} baseline and is deterministic`, async () =>

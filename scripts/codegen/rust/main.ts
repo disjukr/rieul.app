@@ -1081,6 +1081,7 @@ function emitRpcHandlerHelpers(out: Writer, procs: ProcDeclaration[]) {
   const unaryProcs = procs.filter((proc) => proc.stream === "unary");
   const serverStreamProcs = procs.filter((proc) => proc.stream === "server");
   const clientStreamProcs = procs.filter((proc) => proc.stream === "client");
+  const bidiProcs = procs.filter((proc) => proc.stream === "bidi");
 
   out.line();
   out.line(
@@ -1179,6 +1180,8 @@ function emitRpcHandlerHelpers(out: Writer, procs: ProcDeclaration[]) {
       "CO",
       clientStreamProcs,
     );
+    out.line();
+    emitRpcHandlersDispatch(out, "dispatch_bidi", "SO", bidiProcs);
   });
   out.line("}");
 }
@@ -1189,7 +1192,7 @@ function rpcRequestType(proc: ProcDeclaration): string {
 
 function rpcHandlerOutputType(proc: ProcDeclaration): string {
   if (proc.stream === "unary") return "UO";
-  if (proc.stream === "server") return "SO";
+  if (proc.stream === "server" || proc.stream === "bidi") return "SO";
   if (proc.stream === "client") return "CO";
   return "UO";
 }
