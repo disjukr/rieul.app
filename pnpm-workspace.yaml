@@ -7,5 +7,4 @@ onlyBuiltDependencies:
   - "@napi-rs/canvas"
   - sharp
 
-# Bunja core is used with the app-local Solid v2 binding.
 autoInstallPeers: false

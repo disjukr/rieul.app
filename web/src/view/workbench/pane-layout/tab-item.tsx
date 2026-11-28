@@ -78,7 +78,7 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
               role="tab"
               {...styles.workbenchTabButton()}
               aria-selected={active() ? "true" : "false"}
-              onClick={tabState().selectTab}
+              onClick={() => tabState().selectTab()}
               title={label()}
             >
               <WorkbenchTabIcon
@@ -94,7 +94,7 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
                 {...styles.workbenchTabClose({ className: "tab-close" })}
                 draggable={false}
                 onMouseDown={(event) => event.stopPropagation()}
-                onClick={props.onClose}
+                onClick={() => props.onClose()}
                 title={dirty() ? "Unsaved changes" : "Close tab"}
                 aria-label={
                   dirty()

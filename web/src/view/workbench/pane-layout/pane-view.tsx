@@ -415,8 +415,8 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
             )}
             data-node-id={props.nodeId}
             data-pane-id={paneState().paneId}
-            onPointerDown={paneState().focusPane}
-            onFocusIn={paneState().focusPane}
+            onPointerDown={() => paneState().focusPane()}
+            onFocusIn={() => paneState().focusPane()}
           >
             <div
               {...styles.workbenchPaneSurface({
