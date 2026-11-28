@@ -111,6 +111,7 @@ export enum ProcId {
   QueryDesktopInputSources = 108,
   SelectDesktopInputSource = 109,
   ListDisplays = 110,
+  SocketProxy = 111,
 }
 
 export interface SubscribeWindowDetailReq {
@@ -363,6 +364,24 @@ export type WriteTerminalInputError =
   | { type: "permissionDenied"; message: string }
   | { type: "attachNotFound"; message: string }
   | { type: "notPrimaryAttach"; message: string }
+;
+
+export type SocketProxyRequest =
+  | { type: "tcp"; host: string; port: number }
+  | { type: "unix"; path: string }
+  | { type: "data"; bytes: Uint8Array }
+;
+
+export type SocketProxyResponse =
+  | { type: "opened" }
+  | { type: "data"; bytes: Uint8Array }
+;
+
+export type SocketProxyError =
+  | { type: "invalidTarget"; message: string }
+  | { type: "unsupported"; message: string }
+  | { type: "connectFailed"; message: string }
+  | { type: "busy"; message: string }
 ;
 
 export interface SubscribeProcessDetailReq {
@@ -3664,6 +3683,18 @@ export const listDisplaysProc: ProcCodec<undefined, DesktopDisplayInventory, Des
   decodeError: decodeDesktopErrorValue,
 };
 
+export const socketProxyProc: ProcCodec<SocketProxyRequest, SocketProxyResponse, SocketProxyError> = {
+  id: ProcId.SocketProxy,
+  name: "SocketProxy",
+  stream: "bidi",
+  requestType: "SocketProxyRequest",
+  responseType: "SocketProxyResponse",
+  errorType: "SocketProxyError",
+  encodeRequest: encodeSocketProxyRequestValue,
+  decodeResponse: decodeSocketProxyResponseValue,
+  decodeError: decodeSocketProxyErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -3773,6 +3804,7 @@ export const procs = {
   [ProcId.QueryDesktopInputSources]: queryDesktopInputSourcesProc,
   [ProcId.SelectDesktopInputSource]: selectDesktopInputSourceProc,
   [ProcId.ListDisplays]: listDisplaysProc,
+  [ProcId.SocketProxy]: socketProxyProc,
 } as const;
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -4995,6 +5027,132 @@ export function decodeWriteTerminalInputErrorValue(value: CborValue): WriteTermi
       };
   }
   throw new Error(`unknown WriteTerminalInputError variant ${variantId}`);
+}
+
+export function encodeSocketProxyRequestValue(value: SocketProxyRequest): CborValue {
+  switch (value.type) {
+    case "tcp": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.host, "SocketProxyRequest.Tcp.host")));
+      fields.set(2, u53(required(value.port, "SocketProxyRequest.Tcp.port")));
+      return [1, fields];
+    }
+    case "unix": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.path, "SocketProxyRequest.Unix.path")));
+      return [2, fields];
+    }
+    case "data": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, bytes(required(value.bytes, "SocketProxyRequest.Data.bytes")));
+      return [3, fields];
+    }
+  }
+}
+
+export function decodeSocketProxyRequestValue(value: CborValue): SocketProxyRequest {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "tcp",
+        host: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+        port: fieldOrDefault(fields.get(2), (value) => integer(value), () => 0),
+      };
+    case 2:
+      return {
+        type: "unix",
+        path: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 3:
+      return {
+        type: "data",
+        bytes: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+      };
+  }
+  throw new Error(`unknown SocketProxyRequest variant ${variantId}`);
+}
+
+export function encodeSocketProxyResponseValue(value: SocketProxyResponse): CborValue {
+  switch (value.type) {
+    case "opened": {
+      const fields = new Map<number, CborValue>();
+      return [1, fields];
+    }
+    case "data": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, bytes(required(value.bytes, "SocketProxyResponse.Data.bytes")));
+      return [2, fields];
+    }
+  }
+}
+
+export function decodeSocketProxyResponseValue(value: CborValue): SocketProxyResponse {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "opened",
+      };
+    case 2:
+      return {
+        type: "data",
+        bytes: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+      };
+  }
+  throw new Error(`unknown SocketProxyResponse variant ${variantId}`);
+}
+
+export function encodeSocketProxyErrorValue(value: SocketProxyError): CborValue {
+  switch (value.type) {
+    case "invalidTarget": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "SocketProxyError.InvalidTarget.message")));
+      return [1, fields];
+    }
+    case "unsupported": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "SocketProxyError.Unsupported.message")));
+      return [2, fields];
+    }
+    case "connectFailed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "SocketProxyError.ConnectFailed.message")));
+      return [3, fields];
+    }
+    case "busy": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "SocketProxyError.Busy.message")));
+      return [4, fields];
+    }
+  }
+}
+
+export function decodeSocketProxyErrorValue(value: CborValue): SocketProxyError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "invalidTarget",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 2:
+      return {
+        type: "unsupported",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 3:
+      return {
+        type: "connectFailed",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 4:
+      return {
+        type: "busy",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown SocketProxyError variant ${variantId}`);
 }
 
 export function encodeSubscribeProcessDetailReqValue(value: SubscribeProcessDetailReq): CborValue {
@@ -13534,6 +13692,27 @@ function defaultTakeTerminalControlError(): TakeTerminalControlError {
 function defaultWriteTerminalInputError(): WriteTerminalInputError {
   return {
     type: "failed",
+    message: "",
+  };
+}
+
+function defaultSocketProxyRequest(): SocketProxyRequest {
+  return {
+    type: "tcp",
+    host: "",
+    port: 0,
+  };
+}
+
+function defaultSocketProxyResponse(): SocketProxyResponse {
+  return {
+    type: "opened",
+  };
+}
+
+function defaultSocketProxyError(): SocketProxyError {
+  return {
+    type: "invalidTarget",
     message: "",
   };
 }

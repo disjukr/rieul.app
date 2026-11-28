@@ -1,6 +1,7 @@
 mod bidi;
 mod cluster_rpc;
 mod desktop_rpc;
+mod socket_proxy;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::future::Future;
@@ -1238,6 +1239,7 @@ fn build_rpc_handlers(
         .renew_desktop_lease(HostRpcHandler::renew_desktop_lease_rpc)
         .detach_desktop(HostRpcHandler::detach_desktop_rpc)
         .write_desktop_input(HostRpcHandler::write_desktop_input_rpc)
+        .socket_proxy(HostRpcHandler::socket_proxy_rpc)
         .check_for_updates(HostRpcHandler::check_for_updates_rpc)
         .install_update_confirmed(HostRpcHandler::install_update_confirmed_rpc)
         .subscribe_update_status(HostRpcHandler::subscribe_update_status_rpc)
@@ -1417,7 +1419,7 @@ impl ReqResMessageReader {
             self.finished = true;
             return Ok(());
         }
-        self.bytes_read += len;
+        self.bytes_read = self.bytes_read.saturating_add(len);
         if self.bytes_read > self.max_total || self.buffer.len() + len > self.max_buffer {
             bail!("reqres message sequence exceeds implementation limit");
         }
@@ -1426,6 +1428,9 @@ impl ReqResMessageReader {
         // Apply its small bound before buffering the complete CBOR byte string.
         if self.buffer.starts_with(&[1, 0xa2, 1, 0x18, 72]) {
             self.desktop_limits()?;
+        } else if self.buffer.starts_with(&[1, 0xa2, 1, 0x18, 111]) {
+            // Bound a canonical SocketProxy start before buffering its full payload.
+            self.max_buffer = socket_proxy::MAX_REQUEST;
         }
         Ok(())
     }
@@ -1917,6 +1922,20 @@ async fn dispatch_bidi_rpc(
                 proc_id,
                 RpcErrorCode::Unauthorized,
                 "valid paired client credentials are required",
+            ))
+            .await?;
+        return Ok(());
+    }
+    if proc_id == ProcId::SocketProxy.as_u64()
+        && payload
+            .as_ref()
+            .is_some_and(|payload| payload.len() > socket_proxy::MAX_START)
+    {
+        responses
+            .send(stream_generic_error_message(
+                proc_id,
+                RpcErrorCode::BadMessage,
+                "SocketProxy target frame is too large",
             ))
             .await?;
         return Ok(());

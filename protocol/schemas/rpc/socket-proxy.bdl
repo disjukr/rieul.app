@@ -1,0 +1,68 @@
+# standard - rieul-rpc
+# description
+| Relays outbound stream sockets using the daemon's existing OS authority.
+| Requires paired authentication. Hosts are resolved on the daemon. Unix
+| pathname sockets are available only where the daemon supports them.
+
+@ description
+| Send exactly one Tcp or Unix request first, then only Data. Opened is the
+| first successful response, followed by Data. Each Data frame contains
+| 1 through 65536 bytes. Request EOF shuts down the socket's write direction;
+| socket read EOF independently ends the RPC response. Cancel using transport
+| reset/stop. No listening sockets or datagrams are opened by this RPC.
+@ id - 111
+@ stream - bidi
+proc SocketProxy = SocketProxyRequest -> SocketProxyResponse throws SocketProxyError
+
+union SocketProxyRequest {
+  @ id - 1
+  Tcp(
+    @ id - 1
+    host: string,
+    @ id - 2
+    port: u53,
+  ),
+  @ id - 2
+  Unix(
+    @ id - 1
+    path: string,
+  ),
+  @ id - 3
+  Data(
+    @ id - 1
+    bytes: bytes,
+  ),
+}
+
+union SocketProxyResponse {
+  @ id - 1
+  Opened,
+  @ id - 2
+  Data(
+    @ id - 1
+    bytes: bytes,
+  ),
+}
+
+union SocketProxyError {
+  @ id - 1
+  InvalidTarget(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 2
+  Unsupported(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 3
+  ConnectFailed(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 4
+  Busy(
+    @ id - 1
+    message: string,
+  ),
+}

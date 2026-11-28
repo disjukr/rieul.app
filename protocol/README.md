@@ -332,3 +332,18 @@ sequences such as OSC 0 or OSC 2. When the daemon learns a new value, attach
 streams may report `TitleChanged`. When this event is derived from output bytes,
 it is reported after the `OutputChunk` containing the bytes that caused the
 update.
+
+### SocketProxy
+
+`SocketProxy` uses one bidi exchange per outbound connection. It is advertised
+in `GetDaemonInfo` when available. A paired client starts with `Tcp` (a host
+resolved by the daemon and an explicit port) or `Unix` (an absolute pathname,
+on Unix daemons only). The daemon responds with `Opened` before carrying any
+`Data`. Callers may send and receive nonempty `Data` frames up to 64 KiB.
+Request FIN shuts down the socket's write half. Target EOF closes the RPC
+response without closing the request half. Reset/stop or session disconnect
+cancels the connection, and errors during transfer can reset the stream.
+The daemon caps concurrent proxy sockets and limits connection setup time.
+
+Pairing grants access to the destinations reachable by the daemon's existing
+OS authority. There is no per-target allowlist, listener, or UDP support.

@@ -99,8 +99,8 @@ const rustBaseline = {
   wire: "ef71c3825e1750fea98e7734423be01aec84aa0642765c7fe05d9388c1befd1a",
   "socket-wire":
     "72af8be28ae16e56d51180ab97c92e6884d7f25a810570e02e7bacf8b3b61109",
-  // Additive display inventory and bidi dispatcher; existing tags unchanged.
-  rpc: "b4528dd8fc01408db3c26254626207520903994fae58212d86cc349ea85512b1",
+  // Additive display inventory, bidi dispatcher, and SocketProxy; existing tags unchanged.
+  rpc: "20907a12591dc17e002f8047230c809a47c4bac1f037f78d9acb9de388ed3fa1",
   // Additive bidi dispatcher and streaming handler output; existing tags unchanged.
   ipc: "e806f6d5a92be769f0fcff362167030141d0f623ede24839eef33b49f38a3487",
 };
