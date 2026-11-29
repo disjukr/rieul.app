@@ -72,6 +72,13 @@ export function DaemonTool() {
   const daemonInstanceId = () => rpcSession().daemonInstanceId();
   const machine = () => machines().selected();
   const isPaired = () => machines().selectedIsPaired();
+  function pairAgain() {
+    const current = machine();
+    if (!current) return;
+    machines().clearMachineCredentials(current.id);
+    rpcSession().resetController();
+    machines().requestPairingForMachine(current.id);
+  }
   const tab = () => tabState().tab();
   const connectionLabel = createMemo(() =>
     formatDaemonConnectionLabel(connection()),
@@ -399,6 +406,12 @@ export function DaemonTool() {
                   message={(() => {
                     const value = daemonInfo();
                     return value.phase === "error" ? value.message : undefined;
+                  })()}
+                  onPairAgain={(() => {
+                    const value = daemonInfo();
+                    return value.phase === "error" && value.needsPairing
+                      ? pairAgain
+                      : undefined;
                   })()}
                 />
               )}
@@ -1303,6 +1316,7 @@ interface DaemonInfoStateViewProps {
   hasMachine: boolean;
   message?: string;
   phase: "idle" | "loading" | "error";
+  onPairAgain?: () => void;
 }
 function DaemonInfoStateView(props: DaemonInfoStateViewProps) {
   const title = createMemo(() =>
@@ -1329,6 +1343,9 @@ function DaemonInfoStateView(props: DaemonInfoStateViewProps) {
               )}
               <strong>{title()}</strong>
               {props.message ? <p>{props.message}</p> : null}
+              {props.onPairAgain ? (
+                <Button onClick={props.onPairAgain}>Pair again</Button>
+              ) : null}
             </div>
           </div>
         );

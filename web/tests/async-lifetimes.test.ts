@@ -774,6 +774,11 @@ test("invalid credentials do not create an automatic authentication loop", async
   await flush();
   assert.equal(opens, 1);
   assert.equal(entry.value.connection().phase, "offline");
+  assert.deepEqual(entry.value.daemonInfo(), {
+    phase: "error",
+    message: "Pairing expired or was revoked.",
+    needsPairing: true,
+  });
 });
 
 test("online/pageshow/visible resume coalesce, probe live sessions and respect explicit disconnect/disposal", async (t) => {

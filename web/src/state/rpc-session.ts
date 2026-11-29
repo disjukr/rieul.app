@@ -90,6 +90,7 @@ interface ReadyDaemonInfoState {
 interface ErrorDaemonInfoState {
   message: string;
   phase: "error";
+  needsPairing?: boolean;
 }
 export type DaemonInfoState =
   | IdleDaemonInfoState
@@ -334,8 +335,17 @@ function createRpcSessionController(
   }
   function loseSession(generation: number, error?: unknown) {
     if (closed || generation !== sessionGeneration) return;
-    invalidateSession();
-    if (isInvalidCredentialsError(error)) paused = true;
+    const needsPairing = isInvalidCredentialsError(error);
+    if (needsPairing) paused = true;
+    invalidateSession(
+      needsPairing
+        ? {
+            phase: "error",
+            message: "Pairing expired or was revoked.",
+            needsPairing: true,
+          }
+        : undefined,
+    );
     scheduleRetry();
   }
   let rpcSession: Promise<ManagedRpcSession> | undefined;
@@ -536,7 +546,7 @@ function createRpcSessionController(
     paused = true;
     invalidateSession();
   }
-  function invalidateSession() {
+  function invalidateSession(daemonInfo?: ErrorDaemonInfoState) {
     cancelRetry();
     sessionGeneration++;
     attempt?.abort(new Error("RPC session was closed"));
@@ -547,7 +557,7 @@ function createRpcSessionController(
     const session = rpcSession;
     rpcSession = undefined;
     session?.then(closeManagedRpcSession).catch(() => {});
-    if (!closed) setConnectionOffline();
+    if (!closed) setConnectionOffline(daemonInfo);
   }
   async function startPairingSession(
     confirmationCode: string,
@@ -743,11 +753,11 @@ function createRpcSessionController(
         session.clusterTimer = setTimeout(() => void refreshCluster(), 5000);
     }
   }
-  function setConnectionOffline() {
+  function setConnectionOffline(daemonInfo?: ErrorDaemonInfoState) {
     setState((state) => ({
       ...state,
       connection: { phase: "offline" },
-      daemonInfo: { phase: "idle" },
+      daemonInfo: daemonInfo ?? { phase: "idle" },
     }));
   }
   function setDatagramRtt(rttMs: number) {
