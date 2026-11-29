@@ -42,6 +42,11 @@ On Windows, run PowerShell:
 irm https://rieul.app/install.ps1 | iex
 ```
 
+The Windows installer allows the daemon's default WebTransport port (UDP 9012)
+between Tailscale addresses in Windows Firewall. To connect from another
+device, add the daemon's full MagicDNS hostname in the Rieul client on that
+device.
+
 ## What Rieul Does
 
 Rieul is built around two parts:

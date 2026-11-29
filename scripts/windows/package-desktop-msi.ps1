@@ -250,6 +250,7 @@ function New-DesktopMsiSource {
   $source = @"
 <Wix
   xmlns="http://wixtoolset.org/schemas/v4/wxs"
+  xmlns:firewall="http://wixtoolset.org/schemas/v4/wxs/firewall"
   xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package
     Name="Rieul Desktop"
@@ -341,7 +342,19 @@ function New-DesktopMsiSource {
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Rieul">
         <Component Id="SystemDaemonComponent" Guid="{2BCB9D17-4623-4E75-962C-EAC4C82C9D8E}" Bitness="always64">
-          <File Id="SystemDaemonExe" Source="$systemExePath" KeyPath="yes" />
+          <File Id="SystemDaemonExe" Source="$systemExePath" KeyPath="yes">
+            <firewall:FirewallException
+              Id="RieulTailnetInbound"
+              Name="Rieul System Daemon (Tailscale)"
+              Port="9012"
+              Protocol="udp"
+              Profile="all">
+              <firewall:LocalAddress Value="100.64.0.0/10" />
+              <firewall:LocalAddress Value="fd7a:115c:a1e0::/48" />
+              <firewall:RemoteAddress Value="100.64.0.0/10" />
+              <firewall:RemoteAddress Value="fd7a:115c:a1e0::/48" />
+            </firewall:FirewallException>
+          </File>
           <ServiceInstall
             Id="RieulSystemService"
             Name="rieul-windows-system"
@@ -484,6 +497,7 @@ if (Test-Path -LiteralPath $MsiPath) {
 
 Add-WixExtension -RepoRoot $RepoRoot -Extension "WixToolset.UI.wixext/7.0.0"
 Add-WixExtension -RepoRoot $RepoRoot -Extension "WixToolset.Util.wixext/7.0.0"
+Add-WixExtension -RepoRoot $RepoRoot -Extension "WixToolset.Firewall.wixext/7.0.0"
 
 Invoke-Wix -RepoRoot $RepoRoot -Arguments @(
   "build",
@@ -491,6 +505,8 @@ Invoke-Wix -RepoRoot $RepoRoot -Arguments @(
   "WixToolset.UI.wixext",
   "-ext",
   "WixToolset.Util.wixext",
+  "-ext",
+  "WixToolset.Firewall.wixext",
   $MsiSourcePath,
   "-arch",
   "x64",
