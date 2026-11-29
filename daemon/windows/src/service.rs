@@ -1,7 +1,6 @@
 use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -23,8 +22,9 @@ use crate::process_modules::WindowsProcessModulesService;
 use crate::process_resources::WindowsProcessResourcesInUseService;
 use crate::process_sockets::WindowsProcessSocketsInUseService;
 use crate::terminal_ipc::WindowsUserTerminalBackend;
-use rieul_daemon_host::server::run_system_server;
+use rieul_daemon_host::server::run_system_server_with_readiness;
 use std::sync::Arc;
+use tokio::sync::mpsc;
 
 pub const SERVICE_NAME: &str = "rieul-windows-system";
 pub const SERVICE_DISPLAY_NAME: &str = "Rieul System Daemon";
@@ -176,6 +176,12 @@ fn wait_for_service_state(
     ))
 }
 
+pub(crate) fn wait_for_update_stop() -> Result<()> {
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let service = manager.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)?;
+    wait_for_service_state(&service, ServiceState::Stopped, Duration::from_secs(30))
+}
+
 define_windows_service!(ffi_service_main, service_main);
 
 fn service_main(_arguments: Vec<OsString>) {
@@ -185,7 +191,7 @@ fn service_main(_arguments: Vec<OsString>) {
 }
 
 fn run_service() -> windows_service::Result<()> {
-    let (shutdown_tx, shutdown_rx) = mpsc::channel();
+    let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
     let event_handler = move |control_event| -> ServiceControlHandlerResult {
         match control_event {
             ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
@@ -243,23 +249,52 @@ fn run_service() -> windows_service::Result<()> {
 
 fn run_server_until_shutdown(
     options: ServiceRunOptions,
-    shutdown_rx: mpsc::Receiver<()>,
+    mut shutdown_rx: mpsc::UnboundedReceiver<()>,
 ) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async move {
-        let shutdown = tokio::task::spawn_blocking(move || shutdown_rx.recv());
+    let result = runtime.block_on(async move {
+        let updater = match crate::update::Updater::installed(&options.config_path) {
+            Ok(updater) => updater,
+            Err(error) => {
+                tracing::warn!(?error, "Windows updater unavailable");
+                None
+            }
+        };
+        let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let on_ready = updater.as_ref().map(|updater| {
+            let updater = updater.clone();
+            let ready = ready.clone();
+            let callback: Arc<dyn Fn() -> Result<()> + Send + Sync> = Arc::new(move || {
+                if !ready.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    tokio::spawn(updater.clone().run());
+                }
+                Ok(())
+            });
+            callback
+        });
+        let maintenance = updater.as_ref().map(|updater| updater.maintenance());
+        let local_updater = updater.as_ref().map(|updater| {
+            let updater = updater.clone();
+            let ready = ready.clone();
+            tokio::spawn(async move {
+                if let Err(error) = crate::local_update::serve(updater, ready).await {
+                    tracing::warn!(?error, "Windows local updater endpoint stopped");
+                }
+            })
+        });
         let window_service = UserSessionWindowService::from_config_path(&options.config_path);
         let pairing_notifier = UserGuiPairingNotifier::from_config_path(&options.config_path);
         let terminal_backend =
             WindowsUserTerminalBackend::new(profile_id_for_config_path(&options.config_path));
         let desktop_backend=crate::desktop_ipc::proxy(&options.config_path);
-        tokio::select! {
-            result = run_system_server(
+        let files = Arc::new(WindowsFileService::new(&options.config_path));
+        let result = tokio::select! {
+            result = run_system_server_with_readiness(
                 options.listen,
                 options.config_path,
-                Arc::new(WindowsFileService),
+                files,
                 Some(Arc::new(window_service)),
                 Some(Arc::new(WindowsProcessResourcesInUseService)),
                 Some(Arc::new(WindowsProcessSocketsInUseService)),
@@ -268,10 +303,19 @@ fn run_server_until_shutdown(
                 Some(Arc::new(terminal_backend)),
                 Some(desktop_backend),
                 "Windows system service",
+                on_ready,
+                maintenance,
+                updater.map(|updater| updater as Arc<dyn rieul_daemon_host::updates::UpdateService>),
             ) => result,
-            _ = shutdown => Ok(()),
+            _ = shutdown_rx.recv() => Ok(()),
+        };
+        if let Some(task) = local_updater {
+            task.abort();
         }
-    })
+        result
+    });
+    runtime.shutdown_timeout(Duration::from_secs(2));
+    result
 }
 
 fn service_status(

@@ -12,6 +12,47 @@ import rieul.rpc.window {
   WindowDetail,
 }
 
+@ description
+| Runs a Recycle Bin operation in the active user's security context.
+@ id - 16
+@ stream - unary
+@ server - user
+@ client - system
+proc OperateUserTrash = UserTrashRequest -> UserTrashResponse throws IpcProcError
+
+union UserTrashRequest {
+  @ id - 0
+  List(),
+  @ id - 1
+  Move(
+    @ id - 1
+    path: string,
+  ),
+  @ id - 2
+  Restore(
+    @ id - 1
+    itemId: string,
+  ),
+  @ id - 3
+  Purge(
+    @ id - 1
+    itemId: string,
+  ),
+}
+
+union UserTrashResponse {
+  @ id - 0
+  Items(
+    @ id - 1
+    @ description - Encoded TrashItemsTableEvent.Snapshot with the user's Recycle Bin rows.
+    snapshot: bytes,
+  ),
+  @ id - 1
+  Done(),
+  @ id - 2
+  NotFound(),
+}
+
 @ id - 5
 @ stream - unary
 @ server - user

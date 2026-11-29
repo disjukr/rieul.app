@@ -3,10 +3,11 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+use rieul_daemon_core::generated::ipc::{UserTrashRequest, UserTrashResponse};
 use rieul_daemon_core::rpc::{
     CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, MAX_U53, ReadFileReq,
-    TrashItem as RpcTrashItem, TrashItemSize as RpcTrashItemSize, WriteFileChunk, WriteFileMode,
-    WriteFileResult, WriteFileStart,
+    TrashItem as RpcTrashItem, TrashItemSize as RpcTrashItemSize, TrashItemsTableEvent,
+    WriteFileChunk, WriteFileMode, WriteFileResult, WriteFileStart,
 };
 use rieul_daemon_core::traits::{BoxFutureResult, FileService, ServiceError, WriteFileChunkSource};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -19,8 +20,35 @@ use windows::{
     core::PWSTR,
 };
 
-#[derive(Debug, Default, Clone)]
-pub struct WindowsFileService;
+#[derive(Debug, Clone)]
+pub struct WindowsFileService {
+    profile: String,
+}
+
+impl Default for WindowsFileService {
+    fn default() -> Self {
+        Self::new(&rieul_daemon_core::config::windows_program_data_config_path())
+    }
+}
+
+impl WindowsFileService {
+    pub fn new(config: &Path) -> Self {
+        Self {
+            profile: rieul_daemon_core::config::profile_id_for_config_path(config),
+        }
+    }
+
+    async fn trash(&self, request: UserTrashRequest) -> Result<UserTrashResponse, ServiceError> {
+        let session = crate::terminal_ipc::current_process_session_id()
+            .map_err(|error| ServiceError::OperationFailed(error.to_string()))?;
+        if session == 0 {
+            return crate::terminal_ipc::call_user_trash(&self.profile, request).await;
+        }
+        tokio::task::spawn_blocking(move || operate_trash(request))
+            .await
+            .map_err(|error| ServiceError::OperationFailed(error.to_string()))?
+    }
+}
 
 impl FileService for WindowsFileService {
     fn home_directory(&self) -> BoxFutureResult<'_, String> {
@@ -163,8 +191,7 @@ impl FileService for WindowsFileService {
     fn delete_path(&self, path: String, mode: DeleteMode) -> BoxFutureResult<'_, ()> {
         Box::pin(async move {
             match mode {
-                DeleteMode::Trash => trash::delete(path)
-                    .map_err(|err| ServiceError::OperationFailed(err.to_string())),
+                DeleteMode::Trash => trash_done(self.trash(UserTrashRequest::Move { path }).await?),
                 DeleteMode::Permanent => delete_permanently(Path::new(&path)),
             }
         })
@@ -172,36 +199,29 @@ impl FileService for WindowsFileService {
 
     fn trash_items(&self) -> BoxFutureResult<'_, Vec<RpcTrashItem>> {
         Box::pin(async move {
-            require_interactive_file_user()?;
-            let mut rows = trash::os_limited::list()
-                .map_err(|err| ServiceError::OperationFailed(err.to_string()))?
-                .iter()
-                .map(to_rpc_trash_item)
-                .collect::<Vec<_>>();
-            rows.sort_by(|a, b| {
-                b.deleted_at_ms
-                    .cmp(&a.deleted_at_ms)
-                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                    .then_with(|| a.id.cmp(&b.id))
-            });
-            Ok(rows)
+            if let UserTrashResponse::Items { snapshot } =
+                self.trash(UserTrashRequest::List).await?
+            {
+                if let Ok(TrashItemsTableEvent::Snapshot { rows }) =
+                    TrashItemsTableEvent::decode(&snapshot)
+                {
+                    return Ok(rows);
+                }
+            }
+            Err(ServiceError::OperationFailed(
+                "Invalid Recycle Bin list response".into(),
+            ))
         })
     }
 
     fn restore_trash_item(&self, item_id: String) -> BoxFutureResult<'_, ()> {
-        Box::pin(async move {
-            let item = find_trash_item(&item_id)?;
-            trash::os_limited::restore_all([item])
-                .map_err(|err| ServiceError::OperationFailed(err.to_string()))
-        })
+        Box::pin(
+            async move { trash_done(self.trash(UserTrashRequest::Restore { item_id }).await?) },
+        )
     }
 
     fn purge_trash_item(&self, item_id: String) -> BoxFutureResult<'_, ()> {
-        Box::pin(async move {
-            let item = find_trash_item(&item_id)?;
-            trash::os_limited::purge_all([item])
-                .map_err(|err| ServiceError::OperationFailed(err.to_string()))
-        })
+        Box::pin(async move { trash_done(self.trash(UserTrashRequest::Purge { item_id }).await?) })
     }
 }
 
@@ -258,11 +278,16 @@ fn user_profile_directory(token: &OwnedHandle) -> anyhow::Result<String> {
     Ok(path)
 }
 
-fn require_interactive_file_user() -> Result<(), ServiceError> {
-    let session = crate::terminal_ipc::current_process_session_id()
-        .map_err(|error| ServiceError::OperationFailed(error.to_string()))?;
-    check_file_user_session(session)
+fn trash_done(result: UserTrashResponse) -> Result<(), ServiceError> {
+    match result {
+        UserTrashResponse::Done => Ok(()),
+        UserTrashResponse::NotFound => Err(ServiceError::NotFound),
+        _ => Err(ServiceError::OperationFailed(
+            "Invalid Recycle Bin operation response".into(),
+        )),
+    }
 }
+
 fn check_file_user_session(session: u32) -> Result<(), ServiceError> {
     if session == 0 {
         return Err(ServiceError::OperationFailed(
@@ -272,13 +297,57 @@ fn check_file_user_session(session: u32) -> Result<(), ServiceError> {
     Ok(())
 }
 
-fn find_trash_item(item_id: &str) -> Result<trash::TrashItem, ServiceError> {
-    require_interactive_file_user()?;
-    trash::os_limited::list()
-        .map_err(|err| ServiceError::OperationFailed(err.to_string()))?
+pub(crate) fn operate_trash(request: UserTrashRequest) -> Result<UserTrashResponse, ServiceError> {
+    let session = crate::terminal_ipc::current_process_session_id()
+        .map_err(|error| ServiceError::OperationFailed(error.to_string()))?;
+    check_file_user_session(session)?;
+    let failure = |error: trash::Error| ServiceError::OperationFailed(error.to_string());
+    match request {
+        UserTrashRequest::List => {
+            let rows = trash::os_limited::list().map_err(failure)?;
+            let mut items: Vec<_> = rows.iter().map(to_rpc_trash_item).collect();
+            items.sort_by(|a, b| {
+                b.deleted_at_ms
+                    .cmp(&a.deleted_at_ms)
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            Ok(UserTrashResponse::Items {
+                snapshot: TrashItemsTableEvent::Snapshot { rows: items }.encode(),
+            })
+        }
+        UserTrashRequest::Move { path } => {
+            if !Path::new(&path).is_absolute() {
+                return Err(ServiceError::InvalidPath);
+            }
+            trash::delete(path).map_err(failure)?;
+            Ok(UserTrashResponse::Done)
+        }
+        operation @ (UserTrashRequest::Restore { .. } | UserTrashRequest::Purge { .. }) => {
+            let (item_id, restore) = match operation {
+                UserTrashRequest::Restore { item_id } => (item_id, true),
+                UserTrashRequest::Purge { item_id } => (item_id, false),
+                _ => unreachable!(),
+            };
+            let Some(item) = find_trash_item(&item_id)? else {
+                return Ok(UserTrashResponse::NotFound);
+            };
+            if restore {
+                trash::os_limited::restore_all([item]).map_err(failure)?;
+            } else {
+                trash::os_limited::purge_all([item]).map_err(failure)?;
+            }
+            Ok(UserTrashResponse::Done)
+        }
+    }
+}
+
+fn find_trash_item(item_id: &str) -> Result<Option<trash::TrashItem>, ServiceError> {
+    let items =
+        trash::os_limited::list().map_err(|err| ServiceError::OperationFailed(err.to_string()))?;
+    Ok(items
         .into_iter()
-        .find(|item| item.id.to_string_lossy() == item_id)
-        .ok_or(ServiceError::NotFound)
+        .find(|item| item.id.to_string_lossy() == item_id))
 }
 
 fn to_rpc_trash_item(item: &trash::TrashItem) -> RpcTrashItem {
@@ -606,12 +675,34 @@ mod tests {
             return;
         };
 
-        let rows = WindowsFileService
+        let rows = WindowsFileService::default()
             .list_directory(PathBuf::from(profile).to_string_lossy().to_string())
             .await
             .unwrap();
 
         assert!(!rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn recycle_bin_moves_and_restores_a_fixture_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("rieul-recycle-bin-fixture.txt");
+        fs::write(&path, b"fixture").unwrap();
+        let files = WindowsFileService::default();
+        files
+            .delete_path(path.to_str().unwrap().into(), DeleteMode::Trash)
+            .await
+            .unwrap();
+        assert!(!path.exists());
+        let item = files
+            .trash_items()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|item| Path::new(&item.original_parent).join(&item.name) == path)
+            .expect("fixture listed in Windows Recycle Bin");
+        files.restore_trash_item(item.id).await.unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"fixture");
     }
 
     #[test]
@@ -631,7 +722,7 @@ mod tests {
         let path = dir.path().join("file.txt");
         let modified_at_ms = 1_710_000_000_000;
 
-        let result = WindowsFileService
+        let result = WindowsFileService::default()
             .write_file(
                 WriteFileStart {
                     path: path.to_string_lossy().to_string(),

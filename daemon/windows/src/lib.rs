@@ -1,5 +1,7 @@
 pub mod fs;
 pub mod ipc;
+#[cfg(windows)]
+mod local_update;
 pub mod process_modules;
 pub mod process_resources;
 pub mod process_sockets;
@@ -7,6 +9,9 @@ pub mod process_sockets;
 pub mod service;
 pub mod terminal_ipc;
 pub mod user_process;
+#[cfg(windows)]
+#[doc(hidden)]
+pub mod update;
 pub mod windows;
 
 #[cfg(windows)]

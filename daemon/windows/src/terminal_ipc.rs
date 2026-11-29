@@ -3,11 +3,12 @@ use std::io::{Read, Write};
 use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
+use rieul_daemon_core::generated::ipc::{UserTrashRequest, UserTrashResponse};
 use rieul_daemon_core::ipc::{
     IpcProcError, ProcId, SnapshotUserTerminalShellsRes, SnapshotWindowsRes,
     UserAvailableShellInfo, UserProcessInfo, UserTerminalCloseReason, UserTerminalCommand,
@@ -15,7 +16,7 @@ use rieul_daemon_core::ipc::{
 };
 use rieul_daemon_core::rpc::{AvailableShellInfo, CreateTerminalSessionReq, TerminalLaunchSpec};
 use rieul_daemon_core::socket_wire::{
-    SocketReqResMessage, SocketRpcErrorKind, MAX_SOCKET_WIRE_SEQUENCE_SIZE,
+    MAX_SOCKET_WIRE_SEQUENCE_SIZE, SocketReqResMessage, SocketRpcErrorKind,
 };
 use rieul_daemon_core::traits::ServiceError;
 use rieul_daemon_host::terminal::{
@@ -28,15 +29,17 @@ use tokio::net::windows::named_pipe::{
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Security::{
-    GetTokenInformation, IsWellKnownSid, RevertToSelf, TokenUser, WinLocalSystemSid, TOKEN_QUERY,
-    TOKEN_USER,
+    GetTokenInformation, IsWellKnownSid, RevertToSelf, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    WinLocalSystemSid,
 };
 use windows::Win32::System::Pipes::{GetNamedPipeServerProcessId, ImpersonateNamedPipeClient};
 use windows::Win32::System::RemoteDesktop::{
-    ProcessIdToSessionId, WTSActive, WTSEnumerateSessionsW, WTSFreeMemory,
-    WTSGetActiveConsoleSessionId, WTS_SESSION_INFOW,
+    ProcessIdToSessionId, WTS_SESSION_INFOW, WTSActive, WTSEnumerateSessionsW, WTSFreeMemory,
+    WTSGetActiveConsoleSessionId,
 };
-use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThread, OpenThreadToken};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, OpenProcessToken, OpenThreadToken,
+};
 
 const PIPE_BUSY_RETRY_DELAY: Duration = Duration::from_millis(25);
 const PIPE_BUSY_RETRY_COUNT: usize = 120;
@@ -118,6 +121,7 @@ pub async fn run_user_ipc_server(profile_id: String, shell_integration_dir: Path
                 ProcId::GetUserProcessInfo.as_u64(),
                 ProcId::SnapshotUserTerminalShells.as_u64(),
                 ProcId::HostUserTerminal.as_u64(),
+                ProcId::OperateUserTrash.as_u64(),
             ],
         },
         terminal_backend: Arc::new(LocalTerminalBackend::new(shell_integration_dir)),
@@ -125,13 +129,19 @@ pub async fn run_user_ipc_server(profile_id: String, shell_integration_dir: Path
 
     let mut first = true;
     let mut server = create_user_pipe(&pipe_name, first)?;
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_USER_PIPE_INSTANCES - 1));
     first = false;
     loop {
         server.connect().await?;
+        let Ok(permit) = slots.clone().try_acquire_owned() else {
+            server.disconnect()?;
+            continue;
+        };
         let connected = server;
         server = create_user_pipe(&pipe_name, first)?;
         let context = context.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             if let Err(err) = handle_user_connection(connected, context).await {
                 tracing::warn!(?err, "user process IPC connection failed");
             }
@@ -141,7 +151,9 @@ pub async fn run_user_ipc_server(profile_id: String, shell_integration_dir: Path
 
 fn create_user_pipe(pipe_name: &str, first: bool) -> Result<NamedPipeServer> {
     let mut options = ServerOptions::new();
-    options.max_instances(MAX_USER_PIPE_INSTANCES);
+    options
+        .max_instances(MAX_USER_PIPE_INSTANCES)
+        .reject_remote_clients(true);
     if first {
         options.first_pipe_instance(true);
     }
@@ -154,10 +166,12 @@ async fn handle_user_connection(
     pipe: NamedPipeServer,
     context: Arc<UserProcessServerContext>,
 ) -> Result<()> {
-    verify_user_pipe_client(&pipe)?;
+    let handle = pipe.as_raw_handle() as usize;
     let (mut reader, mut writer) = tokio::io::split(pipe);
     let mut messages = AsyncSocketWireReader::new();
-    let first = messages.read_next(&mut reader).await?;
+    let first = tokio::time::timeout(Duration::from_secs(5), messages.read_next(&mut reader)).await??;
+    // Windows identifies the client of the last message read from this pipe.
+    verify_user_pipe_client_handle(HANDLE(handle as _))?;
     match first {
         SocketReqResMessage::RequestUnary {
             proc_id,
@@ -193,6 +207,50 @@ async fn handle_user_unary<W: AsyncWrite + Unpin>(
     context: &UserProcessServerContext,
     writer: &mut W,
 ) -> Result<()> {
+    if ProcId::from_u64(proc_id) == Some(ProcId::OperateUserTrash) {
+        let result = match payload.as_deref().map(UserTrashRequest::decode) {
+            Some(Ok(request)) => tokio::task::spawn_blocking(move || {
+                let current = current_process_session_id().map_err(operation_failed)?;
+                if active_console_session_id().map_err(operation_failed)? != current {
+                    return Err(ServiceError::PermissionDenied);
+                }
+                crate::fs::operate_trash(request)
+            })
+            .await
+            .map_err(operation_failed)?,
+            _ => {
+                return write_unary_error(
+                    writer,
+                    stream_id,
+                    IpcProcError::Rejected {
+                        message: "Invalid Windows Recycle Bin request".into(),
+                    },
+                )
+                .await;
+            }
+        };
+        return match result {
+            Ok(response) => write_user_unary_response(writer, stream_id, response.encode()).await,
+            Err(ServiceError::PermissionDenied) => {
+                write_unary_error(
+                    writer,
+                    stream_id,
+                    IpcProcError::PermissionDenied {
+                        message: "Windows Recycle Bin operation denied".into(),
+                    },
+                )
+                .await
+            }
+            Err(error) => {
+                write_unary_error(
+                    writer,
+                    stream_id,
+                    rieul_daemon_core::ipc::failed_error(error.to_string()),
+                )
+                .await
+            }
+        };
+    }
     if payload.is_some() {
         return write_unary_error(
             writer,
@@ -237,6 +295,14 @@ async fn handle_user_unary<W: AsyncWrite + Unpin>(
         }
     };
 
+    write_user_unary_response(writer, stream_id, response).await
+}
+
+async fn write_user_unary_response<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    stream_id: u64,
+    response: Vec<u8>,
+) -> Result<()> {
     write_messages(
         writer,
         &[
@@ -760,6 +826,69 @@ async fn open_active_user_pipe_async(profile_id: &str) -> Result<NamedPipeClient
     )))
 }
 
+pub(crate) async fn call_user_trash(
+    profile: &str,
+    request: UserTrashRequest,
+) -> Result<UserTrashResponse, ServiceError> {
+    let mut pipe = open_active_user_pipe_async(profile).await?;
+    let session = active_console_session_id().map_err(operation_failed)?;
+    crate::desktop_ipc::verify_server(pipe.as_raw_handle(), session)
+        .map_err(|_| ServiceError::PermissionDenied)?;
+    tokio::time::timeout(Duration::from_secs(45), async {
+        write_messages(
+            &mut pipe,
+            &[
+                SocketReqResMessage::RequestUnary {
+                    stream_id: STREAM_ID,
+                    proc_id: ProcId::OperateUserTrash.as_u64(),
+                    payload: Some(request.encode()),
+                },
+                SocketReqResMessage::RequestStreamEnd {
+                    stream_id: STREAM_ID,
+                },
+            ],
+        )
+        .await
+        .map_err(operation_failed)?;
+        let mut messages = AsyncSocketWireReader::new();
+        let response = messages
+            .read_next(&mut pipe)
+            .await
+            .map_err(operation_failed)?;
+        match messages
+            .read_next(&mut pipe)
+            .await
+            .map_err(operation_failed)?
+        {
+            SocketReqResMessage::ResponseStreamEnd {
+                stream_id: STREAM_ID,
+            } => {}
+            _ => return Err(operation_failed("invalid Windows Recycle Bin response end")),
+        }
+        if active_console_session_id().map_err(operation_failed)? != session {
+            return Err(ServiceError::PermissionDenied);
+        }
+        match response {
+            SocketReqResMessage::ResponseUnaryOk {
+                stream_id: STREAM_ID,
+                payload: Some(payload),
+            } => UserTrashResponse::decode(&payload).map_err(operation_failed),
+            SocketReqResMessage::ResponseUnaryError {
+                stream_id: STREAM_ID,
+                error,
+                ..
+            } => match IpcProcError::decode(&error).map_err(operation_failed)? {
+                IpcProcError::PermissionDenied { .. } => Err(ServiceError::PermissionDenied),
+                IpcProcError::Unsupported { .. } => Err(ServiceError::Unsupported),
+                error => Err(operation_failed(error.message())),
+            },
+            _ => Err(operation_failed("unexpected Windows Recycle Bin response")),
+        }
+    })
+    .await
+    .map_err(operation_failed)?
+}
+
 fn call_user_unary(profile_id: &str, proc_id: ProcId) -> Result<Vec<u8>, ServiceError> {
     let mut pipe = open_active_user_pipe(profile_id)?;
     pipe.write_all(&SocketReqResMessage::encode_sequence(&[
@@ -866,7 +995,11 @@ pub(crate) fn verify_user_pipe_server_handle(
 }
 
 pub(crate) fn verify_user_pipe_client(pipe: &NamedPipeServer) -> Result<()> {
-    let impersonation = NamedPipeClientImpersonation::start(pipe)?;
+    verify_user_pipe_client_handle(HANDLE(pipe.as_raw_handle()))
+}
+
+fn verify_user_pipe_client_handle(handle: HANDLE) -> Result<()> {
+    let impersonation = NamedPipeClientImpersonation::start(handle)?;
     let verification = verify_impersonated_pipe_client();
     impersonation.revert()?;
     verification
@@ -911,13 +1044,20 @@ fn token_user_is_local_system(token: HANDLE) -> Result<bool> {
     Ok(unsafe { IsWellKnownSid(token_user.User.Sid, WinLocalSystemSid).as_bool() })
 }
 
+pub(crate) fn running_as_local_system() -> Result<bool> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }?;
+    let token = OwnedTokenHandle(token);
+    token_user_is_local_system(token.0)
+}
+
 struct NamedPipeClientImpersonation {
     active: bool,
 }
 
 impl NamedPipeClientImpersonation {
-    fn start(pipe: &NamedPipeServer) -> Result<Self> {
-        unsafe { ImpersonateNamedPipeClient(HANDLE(pipe.as_raw_handle())) }
+    fn start(pipe: HANDLE) -> Result<Self> {
+        unsafe { ImpersonateNamedPipeClient(pipe) }
             .context("impersonate user process IPC client")?;
         Ok(Self { active: true })
     }

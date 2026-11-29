@@ -50,6 +50,7 @@ jobs:
         shell: pwsh
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RIEUL_WINDOWS_UPDATE_PUBLIC_KEY: ${{ vars.RIEUL_WINDOWS_UPDATE_PUBLIC_KEY }}
         run: |
           if ($env:RELEASE_TAG -notmatch '^desktop-(?<version>\d+\.\d+\.\d+(?:-rc\.\d+)?)$') {
             throw "Release tag must match desktop-x.y.z or desktop-x.y.z-rc.n. Got: $env:RELEASE_TAG"
@@ -70,15 +71,25 @@ jobs:
           "$hash  rieul-windows-desktop.msi" |
             Set-Content -LiteralPath $checksumPath -Encoding ascii
 
+      - name: Sign stable Windows update metadata
+        if: vars.RIEUL_WINDOWS_UPDATE_PUBLIC_KEY != '' && !github.event.release.prerelease
+        shell: pwsh
+        env:
+          RIEUL_WINDOWS_UPDATE_PUBLIC_KEY: ${{ vars.RIEUL_WINDOWS_UPDATE_PUBLIC_KEY }}
+          RIEUL_WINDOWS_UPDATE_PRIVATE_KEY: ${{ secrets.RIEUL_WINDOWS_UPDATE_PRIVATE_KEY }}
+        run: node scripts/windows/sign-update.mjs $env:WINDOWS_RELEASE_VERSION dist/windows/rieul-windows-desktop.msi
+
       - name: Upload Windows installer to release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          gh release upload "${{ github.event.release.tag_name }}" `
-            dist/windows/rieul-windows-desktop.msi `
-            dist/windows/rieul-windows-desktop.msi.sha256 `
-            --clobber
+          $assets = @('dist/windows/rieul-windows-desktop.msi', 'dist/windows/rieul-windows-desktop.msi.sha256')
+          if (Test-Path -LiteralPath 'dist/windows/rieul-windows-update.sig') {
+            $assets += @('dist/windows/rieul-windows-update.json', 'dist/windows/rieul-windows-update.sig')
+          }
+          gh release upload $env:RELEASE_TAG @assets --clobber
 
   macos:
     name: Build macOS arm64 installers

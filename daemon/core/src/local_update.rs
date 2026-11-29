@@ -2,6 +2,8 @@
 //! system-helper socket. One socket-wire message per big-endian length frame.
 use crate::{generated::ipc::ProcId, socket_wire::SocketReqResMessage as Message};
 pub const MAX_FRAME: usize = 64 * 1024;
+#[cfg(windows)]
+pub const WINDOWS_PIPE: &str = r"\\.\pipe\rieul-installed-updater-v1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Subscribe,

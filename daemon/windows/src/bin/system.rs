@@ -27,6 +27,12 @@ struct Args {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    #[cfg(windows)]
+    #[command(hide = true)]
+    InternalUpdateWorker {
+        #[arg(long)]
+        install: bool,
+    },
     Run {
         #[arg(long)]
         listen: Option<SocketAddr>,
@@ -80,6 +86,10 @@ fn main() -> Result<()> {
         .init();
 
     match Args::parse().command {
+        #[cfg(windows)]
+        Command::InternalUpdateWorker { install } => {
+            rieul_windows_daemon::update::worker::run(install)
+        }
         Command::Run { listen, config } => run_system_server_blocking(
             listen,
             config.unwrap_or_else(windows_program_data_config_path),
@@ -122,10 +132,11 @@ fn run_system_server_blocking(listen: Option<SocketAddr>, config_path: PathBuf) 
     let terminal_backend =
         WindowsUserTerminalBackend::new(profile_id_for_config_path(&config_path));
     let desktop_backend=rieul_windows_daemon::desktop_ipc::proxy(&config_path);
+    let files = Arc::new(WindowsFileService::new(&config_path));
     runtime.block_on(run_system_server(
         listen,
         config_path,
-        Arc::new(WindowsFileService),
+        files,
         Some(Arc::new(window_service)),
         Some(Arc::new(WindowsProcessResourcesInUseService)),
         Some(Arc::new(WindowsProcessSocketsInUseService)),

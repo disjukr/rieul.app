@@ -1012,7 +1012,7 @@ pub fn run() -> anyhow::Result<()> {
         },
         daemon_url,
     };
-    let update_bridge = rieul_gui::update_transport::Bridge::start(runtime.handle());
+    let update_bridge = rieul_gui::update_transport::Bridge::start(runtime.handle(), &path);
     application().with_assets(Icons).run(move |cx| {
         let bounds = Bounds::centered(None, size(px(640.), px(360.)), cx);
         cx.open_window(

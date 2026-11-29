@@ -59,11 +59,45 @@ pub struct Shell {
     class: Vec<u16>,
     instance: HINSTANCE,
     next_tray_check: Instant,
+    updates: UpdateMenu,
 }
+
+#[derive(Default)]
+struct UpdateMenu {
+    label: &'static str,
+    detail: Option<String>,
+    restart_label: String,
+    check: bool,
+    install: bool,
+    restart: bool,
+}
+
 impl Shell {
-    pub fn updates(&self, _model: &rieul_gui::updates::Updates) {}
-    pub fn confirm_update(&self, _title: &str, _force: bool) -> bool {
-        false
+    pub fn updates(&mut self, model: &rieul_gui::updates::Updates) {
+        self.updates = UpdateMenu {
+            label: model.label(),
+            detail: model.detail().map(str::to_owned),
+            restart_label: model.restart_label(),
+            check: model.can_check(),
+            install: model.can_install(),
+            restart: model.can_restart(),
+        };
+    }
+
+    pub fn confirm_update(&self, title: &str, force: bool) -> bool {
+        let body = if force {
+            "Force installation will disconnect clients and may interrupt active terminals, commands, or agent work. Install the verified update now?"
+        } else {
+            "The daemon will disconnect clients when it is ready. Continue?"
+        };
+        unsafe {
+            MessageBoxW(
+                self.tray,
+                wide(body).as_ptr(),
+                wide(title).as_ptr(),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND,
+            ) == IDYES
+        }
     }
 
     pub fn new(window: &gpui::Window, icon: &Path) -> Result<Self> {
@@ -86,6 +120,7 @@ impl Shell {
                 class: wide(&format!("RieulGPUITray-{}", std::process::id())),
                 instance: GetModuleHandleW(null()),
                 next_tray_check: Instant::now(),
+                updates: UpdateMenu::default(),
             };
             let mut class: WNDCLASSW = std::mem::zeroed();
             class.lpfnWndProc = Some(tray_proc);
@@ -235,12 +270,43 @@ impl Shell {
                 let menu = CreatePopupMenu();
                 if !menu.is_null() {
                     AppendMenuW(menu, MF_STRING, 1, wide("Daemon info").as_ptr());
+                    AppendMenuW(menu, MF_SEPARATOR, 0, null());
                     AppendMenuW(
                         menu,
                         MF_STRING | MF_GRAYED,
                         0,
-                        wide("Local updates and restart unsupported").as_ptr(),
+                        wide(if self.updates.label.is_empty() {
+                            "Updates unavailable"
+                        } else {
+                            self.updates.label
+                        })
+                        .as_ptr(),
                     );
+                    if let Some(detail) = &self.updates.detail {
+                        let detail: String = detail
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(100)
+                            .collect();
+                        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&detail).as_ptr());
+                    }
+                    for (id, label, enabled) in [
+                        (64, "Check for Updates", self.updates.check),
+                        (128, "Install Update…", self.updates.install),
+                        (512, "Force Install Update…", self.updates.install),
+                        (
+                            256,
+                            self.updates.restart_label.as_str(),
+                            self.updates.restart,
+                        ),
+                    ] {
+                        AppendMenuW(
+                            menu,
+                            MF_STRING | if enabled { 0 } else { MF_GRAYED },
+                            id,
+                            wide(label).as_ptr(),
+                        );
+                    }
                     AppendMenuW(menu, MF_SEPARATOR, 0, null());
                     AppendMenuW(menu, MF_STRING, 2, wide("Quit").as_ptr());
                     let point = self.menu_position();
@@ -262,12 +328,13 @@ impl Shell {
                     events |= match command {
                         1 => 4,
                         2 => 8,
+                        64 | 128 | 256 | 512 => command as u32,
                         _ => 0,
                     };
                 }
             }
         }
-        events & 15
+        events & !(TASKBAR_CHANGED | TRAY_MENU)
     }
     pub fn notify(&self, title: &str, body: &str) {
         let mut data = self.data();

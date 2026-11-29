@@ -28,7 +28,7 @@ fn valid_profile(profile: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
-fn verify_server(handle: std::os::windows::io::RawHandle, session: u32) -> Result<(), Error> {
+pub(crate) fn verify_server(handle: std::os::windows::io::RawHandle, session: u32) -> Result<(), Error> {
     crate::terminal_ipc::verify_user_pipe_server_handle(handle, session)
         .map_err(|_| Error::Unauthorized)?;
     let mut pid = 0;

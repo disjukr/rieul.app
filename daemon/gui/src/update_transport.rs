@@ -1,7 +1,15 @@
 //! Fixed installed-helper transport. No web credentials or configurable command.
 use crate::updates::{Action, Request};
+#[cfg(target_os = "macos")]
+use macos::exchange;
 use rieul_daemon_core::generated::rpc::UpdateStatus;
+use std::path::Path;
 use tokio::sync::mpsc;
+#[cfg(windows)]
+use windows::exchange;
+
+#[cfg(windows)]
+mod windows;
 pub enum Event {
     Connecting,
     Snapshot(UpdateStatus),
@@ -14,12 +22,14 @@ pub struct Bridge {
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 impl Bridge {
-    pub fn start(runtime: &tokio::runtime::Handle) -> Self {
+    pub fn start(runtime: &tokio::runtime::Handle, config: &Path) -> Self {
         let (tx, events) = mpsc::channel(16);
         let (commands, mut requests) = mpsc::channel::<Request>(1);
         let mut tasks = vec![];
-        if std::env::var("RIEUL_PAIRING_AUTOMATION").as_deref() != Ok("1") {
-            #[cfg(target_os = "macos")]
+        if std::env::var("RIEUL_PAIRING_AUTOMATION").as_deref() != Ok("1")
+            && installed_profile(config)
+        {
+            #[cfg(any(windows, target_os = "macos"))]
             {
                 let subscription = tx.clone();
                 tasks.push(runtime.spawn(async move {
@@ -27,7 +37,7 @@ impl Bridge {
                         if subscription.send(Event::Connecting).await.is_err() {
                             break;
                         }
-                        let result = macos::exchange("subscribe", Some(&subscription)).await;
+                        let result = exchange("subscribe", Some(&subscription)).await;
                         if subscription
                             .send(Event::Disconnected(
                                 result
@@ -51,16 +61,14 @@ impl Bridge {
                             Action::ForceInstall => "force-install",
                             Action::Restart => "restart",
                         };
-                        let result = macos::exchange(action, None)
-                            .await
-                            .map_err(|e| e.to_string());
+                        let result = exchange(action, None).await.map_err(|e| e.to_string());
                         if tx.send(Event::Complete(request, result)).await.is_err() {
                             break;
                         }
                     }
                 }));
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(windows, target_os = "macos")))]
             {
                 let _ = (&runtime, &mut requests);
                 let _ = tx.try_send(Event::Disconnected(
@@ -86,6 +94,18 @@ impl Drop for Bridge {
             task.abort();
         }
     }
+}
+
+#[cfg(windows)]
+fn installed_profile(config: &Path) -> bool {
+    use rieul_daemon_core::config::{profile_id_for_config_path, windows_program_data_config_path};
+    profile_id_for_config_path(config)
+        == profile_id_for_config_path(windows_program_data_config_path())
+}
+
+#[cfg(not(windows))]
+fn installed_profile(_config: &Path) -> bool {
+    true
 }
 #[cfg(target_os = "macos")]
 mod macos {
