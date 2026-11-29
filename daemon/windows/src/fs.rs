@@ -685,7 +685,10 @@ mod tests {
 
     #[tokio::test]
     async fn recycle_bin_moves_and_restores_a_fixture_file() {
-        let directory = tempfile::tempdir().unwrap();
+        // Use the interactive user's profile volume, regardless of the runner's TEMP location.
+        let profile = std::env::var_os("USERPROFILE").expect("interactive user profile");
+        let directory = tempfile::tempdir_in(profile).unwrap();
+        let original_parent = directory.path().canonicalize().unwrap();
         let path = directory.path().join("rieul-recycle-bin-fixture.txt");
         fs::write(&path, b"fixture").unwrap();
         let files = WindowsFileService::default();
@@ -699,7 +702,13 @@ mod tests {
             .await
             .unwrap()
             .into_iter()
-            .find(|item| Path::new(&item.original_parent).join(&item.name) == path)
+            .find(|item| {
+                // The Shell can report a different spelling of the same directory.
+                item.name == "rieul-recycle-bin-fixture.txt"
+                    && Path::new(&item.original_parent)
+                        .canonicalize()
+                        .is_ok_and(|parent| parent == original_parent)
+            })
             .expect("fixture listed in Windows Recycle Bin");
         files.restore_trash_item(item.id).await.unwrap();
         assert_eq!(fs::read(path).unwrap(), b"fixture");
