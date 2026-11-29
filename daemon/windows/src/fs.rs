@@ -689,8 +689,7 @@ mod tests {
         let profile = std::env::var_os("USERPROFILE").expect("interactive user profile");
         let directory = tempfile::tempdir_in(profile).unwrap();
         let original_parent = directory.path().canonicalize().unwrap();
-        // Explorer's filename extension display setting varies across user profiles.
-        let name = "rieul-recycle-bin-fixture";
+        let name = "rieul-recycle-bin-fixture.txt";
         let path = directory.path().join(name);
         fs::write(&path, b"fixture").unwrap();
         let files = WindowsFileService::default();
@@ -699,26 +698,19 @@ mod tests {
             .await
             .unwrap();
         assert!(!path.exists());
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        let item = loop {
-            let mut rows = files.trash_items().await.unwrap();
-            let count = rows.len();
-            // The Shell can report a different spelling of the same directory.
-            rows.retain(|item| {
-                Path::new(&item.original_parent)
-                    .canonicalize()
-                    .is_ok_and(|parent| parent == original_parent)
-            });
-            if let Some(index) = rows.iter().position(|item| item.name == name) {
-                break rows.swap_remove(index);
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "fixture missing from Windows Recycle Bin ({count} total items, names from fixture directory: {:?})",
-                rows.iter().map(|item| &item.name).collect::<Vec<_>>(),
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        };
+        let item = files
+            .trash_items()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|item| {
+                // Shell paths may use a different spelling of the same directory.
+                item.name == name
+                    && Path::new(&item.original_parent)
+                        .canonicalize()
+                        .is_ok_and(|parent| parent == original_parent)
+            })
+            .expect("fixture listed in Windows Recycle Bin with its original extension");
         files.restore_trash_item(item.id).await.unwrap();
         assert_eq!(fs::read(path).unwrap(), b"fixture");
     }
