@@ -3330,6 +3330,7 @@ dependencies = [
  "libc",
  "qrcode",
  "rand 0.9.5",
+ "raw-window-handle",
  "rieul-daemon-core",
  "rieul-windows-close-guard",
  "serde",

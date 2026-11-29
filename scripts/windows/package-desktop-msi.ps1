@@ -382,6 +382,7 @@ $guiDirectorySource
             Id="StartMenuShortcut"
             Name="Rieul Desktop"
             Target="[#GuiExe]"
+            Arguments="--show"
             WorkingDirectory="GuiBundleFolder"
             Icon="RieulGuiIcon.ico" />
           <RemoveFolder Id="RemoveProgramMenuAppFolder" On="uninstall" />

@@ -30,20 +30,30 @@ struct View {
     feedback: String,
     copied: bool,
     error: String,
+    #[cfg(target_os = "macos")]
     notification: Option<(u64, u32, Instant)>,
     backdrop: Arc<RenderImage>,
     qr: Option<(String, Arc<RenderImage>)>,
 }
 impl View {
+    fn show(&self, window: &mut Window) {
+        window.activate_window();
+        self.shell.visible(true);
+    }
+
     fn effects(&mut self, effects: Vec<Effect>, window: &mut Window) {
         for effect in effects {
             match effect {
-                Effect::Show => {
-                    window.activate_window();
-                    self.shell.visible(true);
-                }
+                Effect::Show => self.show(window),
                 Effect::Hide => self.shell.visible(false),
                 Effect::Title(title) => window.set_window_title(title),
+                #[cfg(windows)]
+                Effect::Notify { title, body, .. } => {
+                    // Pairing requires local input even if Windows shows a banner.
+                    self.show(window);
+                    self.shell.notify(&title, &body);
+                }
+                #[cfg(target_os = "macos")]
                 Effect::Notify {
                     generation,
                     title,
@@ -137,6 +147,7 @@ impl View {
             self.controller.dispose();
             self.quit(cx);
         }
+        #[cfg(target_os = "macos")]
         if let Some((generation, token, started)) = self.notification {
             let result = if token == 0 {
                 -1
@@ -1033,17 +1044,12 @@ pub fn run() -> anyhow::Result<()> {
                             "/../../pairing/assets"
                         ))
                     };
-                    let shell = Shell::new(
-                        resources
-                            .join(if cfg!(windows) {
-                                "icon.ico"
-                            } else {
-                                "tray.png"
-                            })
-                            .to_str()
-                            .unwrap(),
-                    )
-                    .expect("native shell");
+                    #[cfg(windows)]
+                    let shell = Shell::new(window, &resources.join("icon.ico"))
+                        .expect("native Windows shell");
+                    #[cfg(target_os = "macos")]
+                    let shell = Shell::new(resources.join("tray.png").to_str().unwrap())
+                        .expect("native AppKit shell");
                     let show = args.iter().any(|s| s == "--show");
                     if show {
                         // Windows defers the requested bounds until GPUI activates
@@ -1100,6 +1106,7 @@ pub fn run() -> anyhow::Result<()> {
                         feedback: String::new(),
                         copied: false,
                         error: String::new(),
+                        #[cfg(target_os = "macos")]
                         notification: None,
                         backdrop: backdrop(),
                         qr: None,
@@ -1254,6 +1261,10 @@ impl View {
                     self.shell.close();
                     Ok(serde_json::json!(true))
                 }
+                #[cfg(windows)]
+                "trayRegistered" => Ok(serde_json::json!(self.shell.tray_registered())),
+                #[cfg(windows)]
+                "removeTrayIcon" => Ok(serde_json::json!(self.shell.remove_tray_icon())),
                 "quit" => {
                     self.quit(cx);
                     Ok(serde_json::json!(true))

@@ -169,6 +169,30 @@ const evidence = {
 };
 try {
   const app = await launch("primary");
+  if (process.platform === "win32") {
+    assert.equal(await app.call("removeTrayIcon"), true);
+    const trayDeadline = Date.now() + 8000;
+    while (!(await app.call("trayRegistered"))) {
+      assert(
+        Date.now() < trayDeadline,
+        "Windows tray icon did not recover after removal",
+      );
+      await delay(100);
+    }
+    evidence.checks.push("Windows tray registration recovers without restarting the GUI");
+
+    await app.call("close");
+    await app.wait((state) => !state.visible);
+    const pending = app.confirm("12");
+    const approval = await app.wait((state) => state.route.kind === "confirmPairing");
+    assert.equal(approval.visible, true);
+    await app.call("close");
+    assert.equal(accepted(await pending.result), false);
+    await app.wait((state) => !state.visible);
+    await app.activate();
+    await app.wait((state) => state.visible);
+    evidence.checks.push("Windows opens a hidden approval window without a tray interaction");
+  }
   await app.screenshot("info");
   const info = await app.snapshot();
   assert.equal(info.route.daemonUrl, "https://fixture.invalid:19019");

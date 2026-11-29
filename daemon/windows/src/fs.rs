@@ -4,11 +4,20 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use rieul_daemon_core::rpc::{
-    CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, ReadFileReq,
+    CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, MAX_U53, ReadFileReq,
     TrashItem as RpcTrashItem, TrashItemSize as RpcTrashItemSize, WriteFileChunk, WriteFileMode,
-    WriteFileResult, WriteFileStart, MAX_U53,
+    WriteFileResult, WriteFileStart,
 };
 use rieul_daemon_core::traits::{BoxFutureResult, FileService, ServiceError, WriteFileChunkSource};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use windows::{
+    Win32::{
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE},
+        System::RemoteDesktop::WTSQueryUserToken,
+        UI::Shell::GetUserProfileDirectoryW,
+    },
+    core::PWSTR,
+};
 
 #[derive(Debug, Default, Clone)]
 pub struct WindowsFileService;
@@ -16,7 +25,9 @@ pub struct WindowsFileService;
 impl FileService for WindowsFileService {
     fn home_directory(&self) -> BoxFutureResult<'_, String> {
         Box::pin(async {
-            require_interactive_file_user()?;
+            if crate::terminal_ipc::current_process_session_id().map_err(home_lookup_error)? == 0 {
+                return active_user_home().map_err(home_lookup_error);
+            }
             Ok(rieul_daemon_core::rpc::DaemonEnvironment::current().home_directory)
         })
     }
@@ -194,6 +205,59 @@ impl FileService for WindowsFileService {
     }
 }
 
+fn home_lookup_error(error: anyhow::Error) -> ServiceError {
+    ServiceError::OperationFailed(format!("Could not locate the Windows user home: {error:#}"))
+}
+
+fn active_user_home() -> anyhow::Result<String> {
+    use anyhow::{Context, ensure};
+
+    let session = crate::terminal_ipc::active_console_session_id()?;
+    ensure!(
+        session != 0,
+        "Windows has no active interactive login session"
+    );
+    let mut token = HANDLE::default();
+    unsafe { WTSQueryUserToken(session, &mut token) }.context("query active user token")?;
+    // The service uses the token only to read the profile path and owns the handle.
+    let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let home = user_profile_directory(&token)?;
+    ensure!(
+        crate::terminal_ipc::active_console_session_id()? == session,
+        "the active Windows login session changed during home lookup"
+    );
+    Ok(home)
+}
+
+fn user_profile_directory(token: &OwnedHandle) -> anyhow::Result<String> {
+    use anyhow::{Context, ensure};
+
+    let token = HANDLE(token.as_raw_handle());
+    let mut size = 0;
+    let result = unsafe { GetUserProfileDirectoryW(token, None, &mut size) };
+    if let Err(error) = result {
+        if error.code() != ERROR_INSUFFICIENT_BUFFER.to_hresult() {
+            return Err(error).context("measure the Windows user profile path");
+        }
+    }
+    ensure!(size > 0, "Windows returned an empty user profile path");
+
+    let mut buffer = vec![0u16; size as usize];
+    unsafe { GetUserProfileDirectoryW(token, Some(PWSTR(buffer.as_mut_ptr())), &mut size) }
+        .context("read the Windows user profile path")?;
+    let end = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    let path =
+        String::from_utf16(&buffer[..end]).context("decode the Windows user profile path")?;
+    ensure!(
+        Path::new(&path).is_absolute(),
+        "Windows returned a non-absolute user profile path"
+    );
+    Ok(path)
+}
+
 fn require_interactive_file_user() -> Result<(), ServiceError> {
     let session = crate::terminal_ipc::current_process_session_id()
         .map_err(|error| ServiceError::OperationFailed(error.to_string()))?;
@@ -201,7 +265,9 @@ fn require_interactive_file_user() -> Result<(), ServiceError> {
 }
 fn check_file_user_session(session: u32) -> Result<(), ServiceError> {
     if session == 0 {
-        return Err(ServiceError::OperationFailed("Home and Trash require an interactive user session; the system service profile is not a user home. Windows user-session file routing is not available yet.".into()));
+        return Err(ServiceError::OperationFailed(
+            "Trash requires an interactive Windows user session.".into(),
+        ));
     }
     Ok(())
 }
@@ -509,9 +575,29 @@ mod tests {
     }
 
     #[test]
-    fn system_session_cannot_expose_service_home_or_recycle_bin() {
+    fn system_session_cannot_expose_service_recycle_bin() {
         assert!(check_file_user_session(0).is_err());
         assert!(check_file_user_session(1).is_ok());
+    }
+
+    #[test]
+    fn reads_home_from_a_windows_user_token() {
+        use windows::Win32::{
+            Security::TOKEN_QUERY,
+            System::Threading::{GetCurrentProcess, OpenProcessToken},
+        };
+
+        let mut token = HANDLE::default();
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.unwrap();
+        let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+        let home = user_profile_directory(&token).unwrap();
+        assert!(Path::new(&home).is_dir());
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            assert_eq!(
+                Path::new(&home).canonicalize().unwrap(),
+                Path::new(&profile).canonicalize().unwrap()
+            );
+        }
     }
 
     #[tokio::test]
