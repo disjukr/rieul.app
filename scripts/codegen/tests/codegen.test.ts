@@ -101,8 +101,8 @@ const rustBaseline = {
     "72af8be28ae16e56d51180ab97c92e6884d7f25a810570e02e7bacf8b3b61109",
   // Additive display inventory, bidi dispatcher, and socket proxy associations; existing tags unchanged.
   rpc: "abec96e784878a3bc9cadbf9466f7dbcf8616ab1669144d0fcf17922d85e42f3",
-  // Additive bidi dispatcher and streaming handler output; existing tags unchanged.
-  ipc: "e806f6d5a92be769f0fcff362167030141d0f623ede24839eef33b49f38a3487",
+  // Additive user-session Recycle Bin procedure at ID 16; existing tags unchanged.
+  ipc: "231ffe64f1498a8f5cf1bc553a0b8f1f5cee14c264f07efb22cbb0d90c8a01bf",
 };
 for (const [schema, hash] of Object.entries(rustBaseline))
   test(`Node Rust codegen preserves ${schema} baseline and is deterministic`, async () =>
