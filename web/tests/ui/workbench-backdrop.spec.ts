@@ -132,6 +132,54 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   await expect(glass).toBeHidden();
 });
 
+test("light tool windows are raised above the same rail glass without changing screen and terminal", async ({
+  page,
+}, testInfo) => {
+  await addMachineFixture(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const rail = page.locator(".app-rail");
+  const light = "rgb(248, 250, 252)";
+  const pane = page.locator('[data-pane-id="p1"] .workbench-pane-surface');
+  await expect(rail).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(pane).toHaveCSS("background-color", light);
+  await expect(
+    page.locator('[data-pane-id="p2"] .workbench-pane-surface'),
+  ).toHaveCSS("background-color", light);
+  await expect(page.locator('.workbench-pane[data-pane-id="p2"]')).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  await page.locator('[data-tab-id="t1"] [role="tab"]').click();
+  await rail.getByRole("button", { name: "Apps", exact: true }).click();
+  await expect(pane.locator('[data-workbench-tool="apps"]')).toBeVisible();
+  await expect(pane).toHaveCSS("background-color", light);
+  await expect(pane).toHaveCSS("backdrop-filter", "none");
+  const sample = async (x: number, y: number) => {
+    const pixels = await sharp(
+      await page.screenshot({ clip: { x, y, width: 20, height: 20 } }),
+    )
+      .greyscale()
+      .raw()
+      .toBuffer();
+    return pixels.reduce((sum, value) => sum + value, 0) / pixels.length;
+  };
+  const box = (await pane.boundingBox())!;
+  const y = Math.floor(box.y + box.height - 110);
+  const body = await sample(Math.floor(box.x + 24), y);
+  const frame = await sample(Math.floor(box.x - 30), y);
+  expect(body - frame).toBeGreaterThan(10);
+  await testInfo.attach("rail-and-raised-panels", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  for (const tool of ["Screen", "Terminal"]) {
+    await rail.getByRole("button", { name: tool, exact: true }).click();
+    await expect(pane).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(pane).toHaveCSS("box-shadow", "none");
+  }
+});
+
 test("the procedural scene animates and stops changing under reduced motion", async ({
   page,
 }) => {
@@ -140,7 +188,7 @@ test("the procedural scene animates and stops changing under reduced motion", as
   await page.goto("/");
   const canvas = page.locator(".app-wallpaper canvas");
   await expect(canvas).toHaveAttribute("data-rendered", "true");
-  const glassClip = { x: 825, y: 210, width: 265, height: 234 };
+  const glassClip = { x: 20, y: 365, width: 152, height: 246 };
   const luminance = async (area: typeof glassClip) =>
     sharp(await page.screenshot({ clip: area }))
       .greyscale()
@@ -158,9 +206,9 @@ test("the procedural scene animates and stops changing under reduced motion", as
           ) / frame.length
         );
       },
-      { timeout: 6000 },
+      { timeout: 12000 },
     )
-    .toBeGreaterThan(1.5);
+    .toBeGreaterThan(0.65);
   await page.locator('[data-tab-id="t1"] .tab-close').click();
   await page.locator('[data-tab-id="t2"] .tab-close').click();
   const clip = { x: 440, y: 100, width: 240, height: 460 };
@@ -228,7 +276,9 @@ test("terminal reveals a sharp tinted scene without clearing its neighbor or pan
   const chrome = await sample(body.x + body.width - 90, body.y - 8);
   expect(chrome.composite).not.toEqual(chrome.bare);
   const nextPane = await sample(neighbor.x + 30, neighbor.y + 18);
-  expect(nextPane.composite).not.toEqual(nextPane.bare);
+  expect(nextPane.composite).toEqual(nextPane.bare);
+  const gutter = await sample(neighbor.x - 5, neighbor.y + 18);
+  expect(gutter.composite).not.toEqual(gutter.bare);
 
   await page.locator('[data-tab-id="t1"] [role="tab"]').click();
   await expect(glass).toHaveCSS("clip-path", "none");

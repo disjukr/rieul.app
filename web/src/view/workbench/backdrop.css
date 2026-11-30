@@ -6,6 +6,7 @@
     var(--rail-width) + var(--workspace-frame-inset)
   );
   --workspace-pane: rgb(241 245 250 / 0.22);
+  --workspace-tool-pane: #f8fafc;
   --workspace-bar: rgb(249 251 254 / 0.42);
   --workspace-card: rgb(251 253 255 / 0.54);
   --workspace-list: rgb(251 253 255 / 0.7);
@@ -76,6 +77,20 @@
   background-color: rgb(24 41 58 / 0.025);
 }
 
+/* Document-like tools use an opaque reading surface above the shared glass.
+   Screen and Terminal keep their separate media treatment. */
+.app-shell[data-workspace-wallpaper]
+  .workbench-pane-surface:has(
+    :is(
+      [data-workbench-tool="daemon"],
+      [data-workbench-tool="files"],
+      [data-workbench-tool="apps"]
+    ):not([hidden])
+  ) {
+  background-color: var(--workspace-tool-pane);
+  box-shadow: 0 5px 19px rgb(26 40 61 / 0.13);
+}
+
 .app-shell[data-workspace-wallpaper] .workbench-mobile-header {
   background-color: transparent;
   border-bottom-color: transparent;
@@ -94,9 +109,15 @@
   background-color: transparent;
 }
 
+/* Dim only the controls of an inactive pane, not the selected material. */
 .app-shell[data-workspace-wallpaper]
   .workbench-pane:has(
-    [data-workbench-tool]:not([hidden]) [data-workbench-clear-scene]
+    [data-workbench-tool]:not([hidden]) [data-workbench-clear-scene],
+    :is(
+      [data-workbench-tool="daemon"],
+      [data-workbench-tool="files"],
+      [data-workbench-tool="apps"]
+    ):not([hidden])
   ) {
   opacity: 1;
 }
@@ -183,6 +204,7 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .app-shell[data-workspace-wallpaper] {
     --workspace-pane: var(--rieul-bg-canvas);
+    --workspace-tool-pane: var(--rieul-bg-primary);
     --workspace-bar: var(--rieul-bg-header);
     --workspace-card: var(--rieul-bg-primary);
     --workspace-list: var(--rieul-bg-primary);

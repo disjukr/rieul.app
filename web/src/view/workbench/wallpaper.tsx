@@ -78,8 +78,9 @@ function start(canvas: HTMLCanvasElement) {
     if (!shader || !width || !height || document.hidden || forcedColors.matches)
       return;
     if (!lastDraw || now - lastDraw >= 1000 / 24 - 1) {
-      if (lastDraw && !motion.matches)
-        elapsed += Math.min(0.1, (now - lastDraw) / 1000);
+      // Use wall time rather than slowing the camera on low-power renderers.
+      // refresh() resets lastDraw when the document is hidden or motion changes.
+      if (lastDraw && !motion.matches) elapsed += (now - lastDraw) / 1000;
       lastDraw = now;
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
