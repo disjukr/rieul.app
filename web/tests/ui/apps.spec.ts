@@ -159,3 +159,33 @@ test("shows a cached catalog before revalidating and keeps it on failure", async
   await expect(page.getByRole("alert")).toContainText("Catalog offline");
   await expect(catalog.getByText("Fresh editor")).toBeVisible();
 });
+
+test("Apps tabs share an in-flight revalidation, but a later refresh makes a new request", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/apps.html?catalog=changed");
+  const open = page.getByRole("button", { name: "Apps", exact: true });
+  await open.click();
+  await open.click();
+  await open.click();
+
+  const tabs = page.locator('[data-workbench-tool="apps"]');
+  await expect(
+    tabs.locator('button[title="Refresh apps"][disabled]'),
+  ).toHaveCount(3);
+  await page.waitForFunction(
+    () => typeof (window as any).fixtureCompleteCatalog === "function",
+  );
+  const calls = () =>
+    page.evaluate(() => (window as any).fixtureAppMethods.length as number);
+  expect(await calls()).toBe(1);
+  await page.evaluate(() => (window as any).fixtureCompleteCatalog());
+  await expect(tabs.getByText("Fresh editor", { exact: true })).toHaveCount(3);
+
+  await page.getByRole("button", { name: "Refresh apps", exact: true }).click();
+  await expect.poll(calls).toBe(2);
+  await page.evaluate(() => (window as any).fixtureCompleteCatalog());
+  await expect(
+    page.getByRole("button", { name: "Refresh apps", exact: true }),
+  ).toBeEnabled();
+});

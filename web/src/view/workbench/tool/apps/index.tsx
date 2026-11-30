@@ -10,7 +10,6 @@ import {
 } from "solid-js";
 import {
   addCustomApp,
-  listApps,
   removeCustomApp,
 } from "../../../../protocol/generated/client.ts";
 import {
@@ -34,6 +33,7 @@ import { TextField } from "../../../ui/field.tsx";
 import { IconButton } from "../../../ui/icon-button.tsx";
 
 import { readCachedApps, writeCachedApps } from "./catalog-cache.ts";
+import { requestAppsCatalog } from "./catalog-request.ts";
 
 export function AppsTool() {
   const session = useBunja(rpcSessionBunja);
@@ -160,8 +160,8 @@ function AppsCatalog(props: {
     }
   }
 
-  async function fetchApps(transport: WebTransport) {
-    const result = await listApps(transport);
+  async function fetchApps(transport: WebTransport, afterMutation = false) {
+    const result = await requestAppsCatalog(transport, cacheKey, afterMutation);
     if (current()) saveApps(result.apps);
   }
 
@@ -190,7 +190,7 @@ function AppsCatalog(props: {
       const previous = apps();
       if (previous)
         saveApps([...previous.filter((entry) => entry.id !== app.id), app]);
-      await fetchApps(transport);
+      await fetchApps(transport, true);
     });
   }
 
@@ -202,7 +202,7 @@ function AppsCatalog(props: {
       if (!current()) return;
       setPendingRemove(undefined);
       if (apps()) saveApps(apps()!.filter((entry) => entry.id !== app.id));
-      await fetchApps(transport);
+      await fetchApps(transport, true);
     });
   }
 
