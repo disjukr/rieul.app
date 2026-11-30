@@ -1,4 +1,9 @@
-import type { ClusterState } from "../../../../protocol/generated/rpc.ts";
+import {
+  ProcId,
+  type ClusterHealth,
+  type ClusterState,
+} from "../../../../protocol/generated/rpc.ts";
+import { getClusterHealth } from "../../../../protocol/generated/client.ts";
 import {
   equalHead,
   hex,
@@ -93,6 +98,93 @@ export function ClusterSection() {
       return undefined;
     return history;
   });
+  const supportsHealth = createMemo(() => {
+    const info = session().daemonInfo();
+    return info.phase === "ready"
+      ? info.daemonInfo.supportedProcIds.includes(ProcId.GetClusterHealth)
+      : undefined;
+  });
+  const healthKey = createMemo(() => {
+    const current = memberState(),
+      snapshot = topology(),
+      selected = machines().selected();
+    return current && snapshot && selected && supportsHealth()
+      ? JSON.stringify([
+          selected.id,
+          selected.baseUrl,
+          hex(current.localAdmissionId),
+          hex(snapshot.head.entryHash),
+        ])
+      : undefined;
+  });
+  const [probe, setProbe] = createSignal<{
+    key: string;
+    generation: number;
+    state: "checking" | "ready" | "failed";
+    report?: ClusterHealth;
+  }>();
+  let probeGeneration = 0;
+  const currentProbe = () => {
+    const current = probe();
+    return current?.key === healthKey() ? current : undefined;
+  };
+  async function refreshHealth() {
+    const key = healthKey();
+    const current = currentProbe();
+    if (
+      !key ||
+      (current?.state === "checking" && current.generation === probeGeneration)
+    )
+      return;
+    const boundSession = session(),
+      generation = ++probeGeneration;
+    setProbe({ key, generation, state: "checking" });
+    const relevant = () =>
+      generation === probeGeneration && key === healthKey();
+    try {
+      const transport = await boundSession.webTransport();
+      if (!relevant()) return;
+      const report = await getClusterHealth(transport);
+      if (!relevant()) return;
+      const current = memberState(),
+        snapshot = topology();
+      if (
+        !current ||
+        !snapshot ||
+        !equalHead(report.head, snapshot.head) ||
+        hex(report.localAdmissionId) !== hex(current.localAdmissionId)
+      ) {
+        setProbe({ key, generation, state: "failed" });
+        return;
+      }
+      setProbe({ key, generation, state: "ready", report });
+    } catch {
+      if (relevant()) setProbe({ key, generation, state: "failed" });
+    }
+  }
+  createEffect(healthKey, (key) => {
+    if (key)
+      queueMicrotask(() => {
+        if (key === healthKey()) void refreshHealth();
+      });
+    return () => {
+      probeGeneration++;
+    };
+  });
+  const health = createMemo(() => {
+    const current = currentProbe();
+    return (
+      current?.state ?? (supportsHealth() === false ? "unsupported" : "unknown")
+    );
+  });
+  function peerHealth(admissionId: string) {
+    return currentProbe()?.report?.peers.find(
+      (peer) => hex(peer.admissionId) === admissionId,
+    )?.status.type;
+  }
+  function refreshTopology() {
+    void Promise.allSettled([session().refreshCluster(), refreshHealth()]);
+  }
   const transferTargets = createMemo(() =>
     machines()
       .machines()
@@ -246,7 +338,9 @@ export function ClusterSection() {
               transferLabel={transferLabel}
               onTransfer={confirmTransfer}
               onLeave={() => setConfirmation("leave")}
-              onRefresh={() => void session().refreshCluster()}
+              health={health()}
+              peerHealth={peerHealth}
+              onRefresh={refreshTopology}
             />
           ) : null}
           <div {...styles.actions()}>

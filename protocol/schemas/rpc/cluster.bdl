@@ -562,3 +562,35 @@ union ClusterOriginalPrincipal {
 @ id - 117
 @ stream - unary
 proc RenewClusterClientGrant = void -> ClusterHistory throws ClusterError
+
+// Outbound WebTransport probes originate on this daemon, never in the browser.
+@ id - 118
+@ stream - unary
+proc GetClusterHealth = void -> ClusterHealth throws ClusterError
+
+struct ClusterHealth {
+  @ id - 1
+  head: ClusterHead,
+  @ id - 2
+  localAdmissionId: bytes,
+  @ id - 3
+  peers: ClusterPeerHealth[],
+}
+
+struct ClusterPeerHealth {
+  @ id - 1
+  admissionId: bytes,
+  @ id - 2
+  status: ClusterPeerHealthStatus,
+}
+
+union ClusterPeerHealthStatus {
+  @ id - 1
+  Reachable,
+  @ id - 2
+  Unreachable,
+  @ id - 3
+  Unverified,
+  @ id - 4
+  NotChecked,
+}

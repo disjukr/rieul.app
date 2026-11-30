@@ -1342,6 +1342,7 @@ fn build_rpc_handlers(
             .authenticate_detached_client(HostRpcHandler::authenticate_detached_client_rpc)
             .execute_cluster_peer_request(HostRpcHandler::execute_cluster_peer_request_rpc)
             .get_cluster_state(HostRpcHandler::get_cluster_state_rpc)
+            .get_cluster_health(HostRpcHandler::get_cluster_health_rpc)
             .begin_cluster_client_adoption(HostRpcHandler::begin_cluster_client_adoption_rpc)
             .finalize_cluster_client_promotion(HostRpcHandler::finalize_cluster_client_promotion_rpc)
             .renew_cluster_client_grant(HostRpcHandler::renew_cluster_client_grant_rpc)

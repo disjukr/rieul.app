@@ -124,6 +124,7 @@ import {
   getDetachedClientChallengeProc,
   setDaemonNameProc,
   renewClusterClientGrantProc,
+  getClusterHealthProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -157,6 +158,7 @@ import type {
   CloseTerminalSessionReq,
   ClusterClientAdoptionChallenge,
   ClusterClientAdoptionState,
+  ClusterHealth,
   ClusterHistory,
   ClusterJoinConsent,
   ClusterJournalEntry,
@@ -742,4 +744,8 @@ export function setDaemonName(transport: WebTransport, request: SetDaemonNameReq
 
 export function renewClusterClientGrant(transport: WebTransport): Promise<ClusterHistory> {
   return callUnary(transport, renewClusterClientGrantProc, undefined);
+}
+
+export function getClusterHealth(transport: WebTransport): Promise<ClusterHealth> {
+  return callUnary(transport, getClusterHealthProc, undefined);
 }

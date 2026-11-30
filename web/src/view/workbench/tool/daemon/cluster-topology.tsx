@@ -4,7 +4,10 @@ import {
   hex,
   type VerifiedCluster,
 } from "../../../../cluster/trust.ts";
-import type { ClusterPrimaryTransition } from "../../../../protocol/generated/rpc.ts";
+import type {
+  ClusterPeerHealthStatus,
+  ClusterPrimaryTransition,
+} from "../../../../protocol/generated/rpc.ts";
 import {
   inferMachineNameFromUrl,
   type Machine,
@@ -27,6 +30,10 @@ interface ClusterTopologyProps {
   canLeave: boolean;
   transferLabel: (admissionId: string) => string | undefined;
   onTransfer: (admissionId: string) => void;
+  health: "checking" | "ready" | "failed" | "unsupported" | "unknown";
+  peerHealth: (
+    admissionId: string,
+  ) => ClusterPeerHealthStatus["type"] | undefined;
   onRefresh: () => void;
   onLeave: () => void;
 }
@@ -70,6 +77,21 @@ export function ClusterTopology(props: ClusterTopologyProps) {
         : local() && props.transition === "awaitingActivation"
           ? "Awaiting activation"
           : undefined;
+    const peerHealth = () => props.peerHealth(node.admissionId);
+    const healthLabel = () => {
+      if (props.health === "checking") return "Checking";
+      if (props.health === "unsupported") return "Unsupported";
+      switch (peerHealth()) {
+        case "reachable":
+          return "Reachable";
+        case "unreachable":
+          return "Unreachable";
+        case "unverified":
+          return "Identity not verified";
+        default:
+          return "Unknown";
+      }
+    };
     const content = () => (
       <>
         <span {...styles.icon()}>
@@ -82,6 +104,11 @@ export function ClusterTopology(props: ClusterTopologyProps) {
             {local() ? " · This daemon" : ""}
             {transition() ? ` · ${transition()}` : ""}
           </small>
+          {!local() ? (
+            <span {...styles.healthChip()} data-health={peerHealth()}>
+              {healthLabel()}
+            </span>
+          ) : null}
         </span>
       </>
     );
@@ -147,7 +174,7 @@ export function ClusterTopology(props: ClusterTopologyProps) {
             className={styles.iconButton().class}
             aria-label="Refresh cluster status"
             title="Refresh cluster status"
-            disabled={props.busy}
+            disabled={props.busy || props.health === "checking"}
             onClick={props.onRefresh}
           >
             <RefreshCw size={16} aria-hidden="true" />
@@ -169,11 +196,37 @@ export function ClusterTopology(props: ClusterTopologyProps) {
       ) : (
         <p {...styles.note()}>No replicas yet.</p>
       )}
+      {replicas().length ? (
+        <p {...styles.note()}>
+          {props.health === "failed"
+            ? "Health check did not complete."
+            : "Checked from this daemon."}
+        </p>
+      ) : null}
     </figure>
   );
 }
 
 namespace styles {
+  export const healthChip = style({
+    justifySelf: "start",
+    padding: "1px 5px",
+    marginTop: "2px",
+    borderRadius: theme.radiusSm,
+    background: theme.bgMuted,
+    color: theme.textSecondary,
+    fontSize: "11px",
+    selectors: {
+      '&[data-health="reachable"]': {
+        background: theme.successSoft,
+        color: theme.success,
+      },
+      '&[data-health="unreachable"], &[data-health="unverified"]': {
+        background: theme.warningSoft,
+        color: theme.textStrong,
+      },
+    },
+  });
   export const graph = style({
     display: "grid",
     gap: "10px",

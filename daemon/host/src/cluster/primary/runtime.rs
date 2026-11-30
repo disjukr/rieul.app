@@ -3,6 +3,7 @@ mod adoption;
 pub(crate) mod client;
 pub(crate) mod detached;
 pub(crate) mod join;
+pub(crate) mod health;
 pub(crate) mod peer;
 pub(crate) mod renewal;
 pub(crate) mod worker;

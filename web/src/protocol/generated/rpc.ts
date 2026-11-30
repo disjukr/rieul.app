@@ -118,6 +118,7 @@ export enum ProcId {
   GetDetachedClientChallenge = 115,
   SetDaemonName = 116,
   RenewClusterClientGrant = 117,
+  GetClusterHealth = 118,
 }
 
 export interface SubscribeWindowDetailReq {
@@ -1811,6 +1812,24 @@ export type ClusterOriginalPrincipal =
   | { type: "localPairing"; clientId: string }
   | { type: "clusterGrant"; clusterId: Uint8Array; grantId: Uint8Array; clientPublicKey: Uint8Array }
   | { type: "node" }
+;
+
+export interface ClusterHealth {
+  head: ClusterHead;
+  localAdmissionId: Uint8Array;
+  peers: ClusterPeerHealth[];
+}
+
+export interface ClusterPeerHealth {
+  admissionId: Uint8Array;
+  status: ClusterPeerHealthStatus;
+}
+
+export type ClusterPeerHealthStatus =
+  | { type: "reachable" }
+  | { type: "unreachable" }
+  | { type: "unverified" }
+  | { type: "notChecked" }
 ;
 
 export interface CreateAgentProjectReq {
@@ -3810,6 +3829,18 @@ export const renewClusterClientGrantProc: ProcCodec<undefined, ClusterHistory, C
   decodeError: decodeClusterErrorValue,
 };
 
+export const getClusterHealthProc: ProcCodec<undefined, ClusterHealth, ClusterError> = {
+  id: ProcId.GetClusterHealth,
+  name: "GetClusterHealth",
+  stream: "unary",
+  requestType: "void",
+  responseType: "ClusterHealth",
+  errorType: "ClusterError",
+  encodeRequest: encodeVoidValue,
+  decodeResponse: decodeClusterHealthValue,
+  decodeError: decodeClusterErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -3926,6 +3957,7 @@ export const procs = {
   [ProcId.GetDetachedClientChallenge]: getDetachedClientChallengeProc,
   [ProcId.SetDaemonName]: setDaemonNameProc,
   [ProcId.RenewClusterClientGrant]: renewClusterClientGrantProc,
+  [ProcId.GetClusterHealth]: getClusterHealthProc,
 } as const;
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -11234,6 +11266,82 @@ export function decodeClusterOriginalPrincipalValue(value: CborValue): ClusterOr
   throw new Error(`unknown ClusterOriginalPrincipal variant ${variantId}`);
 }
 
+export function encodeClusterHealthValue(value: ClusterHealth): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, encodeClusterHeadValue(required(value.head, "ClusterHealth.head")));
+  fields.set(2, bytes(required(value.localAdmissionId, "ClusterHealth.localAdmissionId")));
+  fields.set(3, required(value.peers, "ClusterHealth.peers").map((item) => encodeClusterPeerHealthValue(item)));
+  return fields;
+}
+
+export function decodeClusterHealthValue(value: CborValue): ClusterHealth {
+  const fields = expectMap(value);
+  return {
+    head: fieldOrDefault(fields.get(1), (value) => decodeClusterHeadValue(value), () => defaultClusterHead()),
+    localAdmissionId: fieldOrDefault(fields.get(2), (value) => bytesValue(value), () => new Uint8Array()),
+    peers: fieldOrDefault(fields.get(3), (value) => array(value).map((item) => decodeClusterPeerHealthValue(item)), () => []),
+  };
+}
+
+export function encodeClusterPeerHealthValue(value: ClusterPeerHealth): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, bytes(required(value.admissionId, "ClusterPeerHealth.admissionId")));
+  fields.set(2, encodeClusterPeerHealthStatusValue(required(value.status, "ClusterPeerHealth.status")));
+  return fields;
+}
+
+export function decodeClusterPeerHealthValue(value: CborValue): ClusterPeerHealth {
+  const fields = expectMap(value);
+  return {
+    admissionId: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+    status: fieldOrDefault(fields.get(2), (value) => decodeClusterPeerHealthStatusValue(value), () => defaultClusterPeerHealthStatus()),
+  };
+}
+
+export function encodeClusterPeerHealthStatusValue(value: ClusterPeerHealthStatus): CborValue {
+  switch (value.type) {
+    case "reachable": {
+      const fields = new Map<number, CborValue>();
+      return [1, fields];
+    }
+    case "unreachable": {
+      const fields = new Map<number, CborValue>();
+      return [2, fields];
+    }
+    case "unverified": {
+      const fields = new Map<number, CborValue>();
+      return [3, fields];
+    }
+    case "notChecked": {
+      const fields = new Map<number, CborValue>();
+      return [4, fields];
+    }
+  }
+}
+
+export function decodeClusterPeerHealthStatusValue(value: CborValue): ClusterPeerHealthStatus {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "reachable",
+      };
+    case 2:
+      return {
+        type: "unreachable",
+      };
+    case 3:
+      return {
+        type: "unverified",
+      };
+    case 4:
+      return {
+        type: "notChecked",
+      };
+  }
+  throw new Error(`unknown ClusterPeerHealthStatus variant ${variantId}`);
+}
+
 export function encodeCreateAgentProjectReqValue(value: CreateAgentProjectReq): CborValue {
   const fields = new Map<number, CborValue>();
   fields.set(1, text(required(value.rootPath, "CreateAgentProjectReq.rootPath")));
@@ -15561,6 +15669,27 @@ function defaultClusterOriginalPrincipal(): ClusterOriginalPrincipal {
   return {
     type: "localPairing",
     clientId: "",
+  };
+}
+
+function defaultClusterHealth(): ClusterHealth {
+  return {
+    head: defaultClusterHead(),
+    localAdmissionId: new Uint8Array(),
+    peers: [],
+  };
+}
+
+function defaultClusterPeerHealth(): ClusterPeerHealth {
+  return {
+    admissionId: new Uint8Array(),
+    status: defaultClusterPeerHealthStatus(),
+  };
+}
+
+function defaultClusterPeerHealthStatus(): ClusterPeerHealthStatus {
+  return {
+    type: "reachable",
   };
 }
 

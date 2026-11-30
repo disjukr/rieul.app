@@ -20,6 +20,7 @@ pub(super) fn is_cluster_proc(proc: u64) -> bool {
                 | ProcId::GetClusterPeerChallenge
                 | ProcId::ExecuteClusterPeerRequest
                 | ProcId::GetClusterState
+                | ProcId::GetClusterHealth
                 | ProcId::CreateCluster
                 | ProcId::PrepareClusterJoin
                 | ProcId::AdmitClusterMember
@@ -90,6 +91,57 @@ pub(super) fn bounded_payload(bytes: &[u8]) -> bool {
     item(bytes, &mut at, 0, &mut budget).is_some() && at == bytes.len()
 }
 impl HostRpcHandler {
+    pub(super) fn get_cluster_health_rpc<'a>(
+        &'a mut self,
+        _: (),
+    ) -> RpcHandlerFuture<'a, Result<UnaryRpcOutcome>> {
+        Box::pin(async move {
+            let proc = ProcId::GetClusterHealth.as_u64();
+            if !self.cluster_health_authorized().await? {
+                return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
+            }
+            let path = runtime::database_path(&self.config_path)
+                .ok_or_else(|| anyhow::anyhow!("cluster storage location unavailable"))?;
+            let result = runtime::health::probe(path).await;
+            if !self.cluster_health_authorized().await? {
+                return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
+            }
+            Ok(match result {
+                Ok(report) => RpcResponse::GetClusterHealth(report).into(),
+                Err(RuntimeError::InvalidState) => UnaryRpcOutcome::Message(error_message(
+                    proc, "invalid_state", "Daemon is not an active cluster member",
+                )),
+                Err(RuntimeError::Limit) => UnaryRpcOutcome::Message(error_message(
+                    proc, "limit_exceeded", "Cluster health checks are busy",
+                )),
+                Err(_) => UnaryRpcOutcome::Message(error_message(
+                    proc, "failed", "Cluster health could not be checked",
+                )),
+            })
+        })
+    }
+
+    async fn cluster_health_authorized(&self) -> Result<bool> {
+        let Some(client) = authenticated_client_id(&self.session_state).await else {
+            return Ok(false);
+        };
+        {
+            let state = self.session_state.lock().await;
+            if state.detached_principal.is_some() {
+                return Ok(false);
+            }
+            if state.cluster_principal.is_some() {
+                return Ok(true); // authenticated_client_id revalidated this grant.
+            }
+        }
+        // Don't run the mutating credential reconciliation used by membership
+        // operations. Check only the live credential from disk.
+        let records = load_client_credentials_or_default(&self.credentials_path)?;
+        Ok(records.clients.iter().any(|record| {
+            record.client_id == client && record.expires_at_unix > now_unix()
+        }))
+    }
+
     async fn cluster_call(&mut self, request: RpcRequest) -> Result<UnaryRpcOutcome> {
         let proc = request.proc_id().as_u64();
         let forwarding = runtime::peer::forwarding_payload(&request);
@@ -323,6 +375,55 @@ handler!(
 mod tests {
     use super::super::desktop_rpc::tests::Fixture;
     use super::*;
+
+    #[tokio::test]
+    async fn cluster_health_is_authenticated_and_exact_peer_identity_fences_reachability() {
+        let f = Fixture::new().await;
+        assert!(matches!(
+            f.unary(ProcId::GetClusterHealth, None).await,
+            ReqResMessage::ResponseUnaryError { .. }
+        ));
+        f.authenticate().await;
+        let (genesis, head, local_admission_id) = member(
+            ClusterState::decode(
+                &ok(&f, ProcId::CreateCluster, Some(CreateClusterReq {
+                    operation_id: vec![1; 32],
+                    confirmed: true,
+                }.encode())).await
+            ).unwrap()
+        );
+        let report = ClusterHealth::decode(&ok(&f, ProcId::GetClusterHealth, None).await).unwrap();
+        assert_eq!(report.head, head);
+        assert_eq!(report.local_admission_id, local_admission_id);
+        assert!(report.peers.is_empty());
+
+        let cert = std::fs::read(f._dir.path().join("synthetic-cert.der")).unwrap();
+        let client = web_transport_quinn::ClientBuilder::new()
+            .with_server_certificates(vec![rustls::pki_types::CertificateDer::from(cert)])
+            .unwrap();
+        let cluster = head.cluster_id.try_into().unwrap();
+        let mut target = ClusterMember {
+            admission_id: local_admission_id,
+            node_public_key: genesis.root_public_key.clone(),
+            endpoint: genesis.root_endpoint,
+        };
+        assert!(matches!(
+            runtime::health::check_peer(&client, cluster, &target).await,
+            ClusterPeerHealthStatus::Reachable
+        ));
+        // Keep the same trusted TLS listener but pin a different cluster key.
+        target.node_public_key[0] ^= 1;
+        assert!(matches!(
+            runtime::health::check_peer(&client, cluster, &target).await,
+            ClusterPeerHealthStatus::Unverified
+        ));
+        drop(f);
+        target.node_public_key = genesis.root_public_key;
+        assert!(matches!(
+            runtime::health::check_peer(&client, cluster, &target).await,
+            ClusterPeerHealthStatus::Unreachable
+        ));
+    }
 
     #[tokio::test]
     async fn promotion_retires_only_the_proven_direct_pairing_after_cluster_login() {

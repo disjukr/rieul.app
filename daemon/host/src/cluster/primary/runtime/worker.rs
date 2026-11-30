@@ -26,7 +26,7 @@ async fn dispatch_guard(
         Ok(None)
     }
 }
-struct Session(web_transport_quinn::Session);
+pub(super) struct Session(web_transport_quinn::Session);
 impl Drop for Session {
     fn drop(&mut self) {
         self.0.close(0, b"cluster exchange complete");
@@ -162,37 +162,61 @@ pub(crate) async fn verify_renewal_capabilities(
     for (public, url) in check.peers.iter().cloned() {
         let client = client.clone();
         probes.spawn(async move {
-            validate_endpoint(&url)?;
             tokio::time::timeout(Duration::from_secs(6), async {
-                let session = Session(
-                    client.connect(web_transport_quinn::proto::ConnectRequest::new(
-                        url::Url::parse(&url).map_err(|_| RuntimeError::InvalidProof)?
-                    )).await.map_err(|_| RuntimeError::PrimaryUnavailable)?
-                );
-                let challenge = ClusterPeerChallenge::decode(
-                    &unary(&session.0, ProcId::GetClusterPeerChallenge, None).await?
-                ).map_err(|_| RuntimeError::InvalidProof)?;
-                verify(
-                    public,
-                    &peer::server_body(
-                        cluster, public, counter(challenge.connection_id)?, id(&challenge.nonce)?,
-                    ),
-                    &challenge.server_proof,
-                )?;
-                let info = DaemonInfo::decode(
-                    &unary(&session.0, ProcId::GetDaemonInfo, None).await?
-                ).map_err(|_| RuntimeError::InvalidProof)?;
-                if !info.supported_proc_ids.contains(&ProcId::RenewClusterClientGrant.as_u64()) {
+                let session = connect_verified_peer(&client, cluster, public, &url).await?;
+                let info =
+                    DaemonInfo::decode(&unary(&session.0, ProcId::GetDaemonInfo, None).await?)
+                        .map_err(|_| RuntimeError::InvalidProof)?;
+                if !info
+                    .supported_proc_ids
+                    .contains(&ProcId::RenewClusterClientGrant.as_u64())
+                {
                     return Err(RuntimeError::InvalidState);
                 }
                 Ok(())
-            }).await.map_err(|_| RuntimeError::PrimaryUnavailable)?
+            })
+            .await
+            .map_err(|_| RuntimeError::PrimaryUnavailable)?
         });
     }
     while let Some(result) = probes.join_next().await {
         result.map_err(|_| RuntimeError::Storage)??;
     }
     Ok(())
+}
+
+/// Authenticate the responder against its public key from the signed journal.
+/// Callers bound the exchange with a deadline and provide a system-root client.
+pub(super) async fn connect_verified_peer(
+    client: &web_transport_quinn::Client,
+    cluster: Id,
+    public: Id,
+    url: &str,
+) -> Result<Session, RuntimeError> {
+    validate_endpoint(url)?;
+    let session = Session(
+        client
+            .connect(web_transport_quinn::proto::ConnectRequest::new(
+                url::Url::parse(url).map_err(|_| RuntimeError::InvalidProof)?,
+            ))
+            .await
+            .map_err(|_| RuntimeError::PrimaryUnavailable)?,
+    );
+    let challenge = ClusterPeerChallenge::decode(
+        &unary(&session.0, ProcId::GetClusterPeerChallenge, None).await?,
+    )
+    .map_err(|_| RuntimeError::InvalidProof)?;
+    verify(
+        public,
+        &peer::server_body(
+            cluster,
+            public,
+            counter(challenge.connection_id)?,
+            id(&challenge.nonce)?,
+        ),
+        &challenge.server_proof,
+    )?;
+    Ok(session)
 }
 async fn join_tick(
     path: &Path,

@@ -1,0 +1,61 @@
+import { expect, test } from "@playwright/test";
+
+interface HealthFixture {
+  calls: { membership: number; health: number };
+  enable(): void;
+  result(type: "reachable" | "unreachable" | "unverified"): void;
+  wrongReporter(): void;
+}
+
+test("cluster health refresh reports outbound peer status from the selected daemon", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/tests/fixtures/cluster-health.html");
+  const graph = page.getByRole("figure", { name: "Cluster topology" });
+  const replica = graph.getByRole("list", { name: "Replicas" });
+  const refresh = graph.getByRole("button", { name: "Refresh cluster status" });
+  await expect(replica.getByText("Unsupported", { exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { healthFixture: HealthFixture }).healthFixture
+          .calls.health,
+    ),
+  ).toBe(0);
+  await page.evaluate(() =>
+    (
+      window as unknown as { healthFixture: HealthFixture }
+    ).healthFixture.enable(),
+  );
+  await expect(replica.getByText("Reachable", { exact: true })).toBeVisible();
+  await expect(graph).toContainText("Checked from this daemon.");
+  for (const [type, label] of [
+    ["unreachable", "Unreachable"],
+    ["unverified", "Identity not verified"],
+  ] as const) {
+    await page.evaluate(
+      (type) =>
+        (
+          window as unknown as { healthFixture: HealthFixture }
+        ).healthFixture.result(type),
+      type,
+    );
+    await refresh.click();
+    await expect(replica.getByText(label, { exact: true })).toBeVisible();
+  }
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { healthFixture: HealthFixture }).healthFixture
+          .calls,
+    ),
+  ).toEqual({ membership: 2, health: 3 });
+  await page.evaluate(() =>
+    (
+      window as unknown as { healthFixture: HealthFixture }
+    ).healthFixture.wrongReporter(),
+  );
+  await refresh.click();
+  await expect(replica.getByText("Unknown", { exact: true })).toBeVisible();
+});
