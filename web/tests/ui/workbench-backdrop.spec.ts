@@ -75,6 +75,9 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   await expect(glass).toHaveCSS("clip-path", "none");
   await expect(rail).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(rail).toHaveCSS("backdrop-filter", "none");
+  await expect(
+    rail.getByRole("button", { name: "Apps", exact: true }),
+  ).toHaveCSS("color", "rgb(51, 65, 85)");
   await expect(page.locator(".workbench-pane-surface").first()).toHaveCSS(
     "backdrop-filter",
     "none",
@@ -133,9 +136,31 @@ test("the procedural scene animates and stops changing under reduced motion", as
   page,
 }) => {
   await addMachineFixture(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   const canvas = page.locator(".app-wallpaper canvas");
   await expect(canvas).toHaveAttribute("data-rendered", "true");
+  const glassClip = { x: 825, y: 210, width: 265, height: 234 };
+  const luminance = async (area: typeof glassClip) =>
+    sharp(await page.screenshot({ clip: area }))
+      .greyscale()
+      .raw()
+      .toBuffer();
+  const initial = await luminance(glassClip);
+  await expect
+    .poll(
+      async () => {
+        const frame = await luminance(glassClip);
+        return (
+          frame.reduce(
+            (sum, value, index) => sum + Math.abs(value - initial[index]!),
+            0,
+          ) / frame.length
+        );
+      },
+      { timeout: 6000 },
+    )
+    .toBeGreaterThan(1.5);
   await page.locator('[data-tab-id="t1"] .tab-close').click();
   await page.locator('[data-tab-id="t2"] .tab-close').click();
   const clip = { x: 440, y: 100, width: 240, height: 460 };
@@ -198,6 +223,8 @@ test("terminal reveals a sharp tinted scene without clearing its neighbor or pan
   });
   const within = await sample(body.x + 30, body.y + 18);
   expect(within.composite).toEqual(within.bare);
+  const corner = await sample(body.x + 2, body.y + body.height - 3);
+  expect(corner.composite).not.toEqual(corner.bare);
   const chrome = await sample(body.x + body.width - 90, body.y - 8);
   expect(chrome.composite).not.toEqual(chrome.bare);
   const nextPane = await sample(neighbor.x + 30, neighbor.y + 18);

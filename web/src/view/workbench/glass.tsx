@@ -29,7 +29,20 @@ function observeOpenings(glass: HTMLDivElement) {
         Math.min(rect.bottom, page.bottom) - bounds.top,
       );
       if (right <= x || bottom <= y) return [];
-      return [`M${x} ${y}H${right}V${bottom}H${x}Z`];
+      const style = getComputedStyle(node);
+      const maxRadius = Math.min(right - x, bottom - y) / 2;
+      const radius = (value: string) =>
+        Math.min(maxRadius, parseFloat(value) || 0);
+      const tl = radius(style.borderTopLeftRadius);
+      const tr = radius(style.borderTopRightRadius);
+      const bl = radius(style.borderBottomLeftRadius);
+      const br = radius(style.borderBottomRightRadius);
+      return [
+        `M${x + tl} ${y}H${right - tr}Q${right} ${y} ${right} ${y + tr}` +
+          `V${bottom - br}Q${right} ${bottom} ${right - br} ${bottom}` +
+          `H${x + bl}Q${x} ${bottom} ${x} ${bottom - bl}` +
+          `V${y + tl}Q${x} ${y} ${x + tl} ${y}Z`,
+      ];
     });
     const path = paths.length
       ? `path(evenodd, "M0 0H${bounds.width}V${bounds.height}H0Z${paths.join("")}")`

@@ -40,6 +40,16 @@ for (const portrait of [false, true]) {
         box.height / source.height,
       );
       const imageHeight = source.height * scale;
+      const backing = page.locator(".rieul-desktop-monitor-backing");
+      await expect(backing).toHaveCSS("background-color", "rgb(0, 0, 0)");
+      const fitted = (await backing.boundingBox())!;
+      expect(fitted.height).toBeCloseTo(imageHeight, 0);
+      expect(fitted.width).toBeCloseTo(source.width * scale, 0);
+      expect(fitted.y + fitted.height / 2).toBeCloseTo(
+        box.y + box.height / 2,
+        0,
+      );
+      expect(fitted.x + fitted.width / 2).toBeCloseTo(box.x + box.width / 2, 0);
       const bar =
         box.height - imageHeight > 2
           ? { x: box.x + box.width / 2, y: box.y + 1 }

@@ -12,7 +12,6 @@
   --workspace-dark: rgb(0 0 0 / 0.79);
   --workspace-table-head: #eff3f8;
   --workspace-screen-base: transparent;
-  --workspace-monitor: rgb(0 0 0 / 0.24);
   --workspace-video-fill: transparent;
 }
 
@@ -57,6 +56,24 @@
 
 .app-shell[data-workspace-wallpaper] > .workbench {
   background-color: transparent;
+}
+
+.app-shell[data-workspace-wallpaper] > .app-rail {
+  --rieul-text-secondary: #26364a;
+  --rieul-text-tertiary: #334155;
+}
+
+.app-shell[data-workspace-wallpaper] .daemon-overview-properties {
+  background-color: var(--workspace-card);
+}
+
+.app-shell[data-workspace-wallpaper] .daemon-overview-properties > div,
+.app-shell[data-workspace-wallpaper] .daemon-overview-properties > div > dd {
+  background-color: transparent;
+}
+
+.app-shell[data-workspace-wallpaper] .daemon-overview-properties > div > dt {
+  background-color: rgb(24 41 58 / 0.025);
 }
 
 .app-shell[data-workspace-wallpaper] .workbench-mobile-header {
@@ -171,7 +188,6 @@
     --workspace-list: var(--rieul-bg-primary);
     --workspace-dark: #10141c;
     --workspace-table-head: var(--rieul-bg-header);
-    --workspace-monitor: var(--rieul-bg-inverse);
     --workspace-video-fill: var(--rieul-bg-inverse);
   }
   .app-shell[data-workspace-wallpaper] > .app-glass {

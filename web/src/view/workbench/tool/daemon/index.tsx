@@ -707,7 +707,7 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
                 aria-label="Daemon information"
               >
                 <h2 {...daemonOverviewHeading()}>Daemon information</h2>
-                <PropertyList>
+                <PropertyList className="daemon-overview-properties">
                   <DaemonNameRow
                     name={props.daemonName}
                     endpoint={props.endpoint}
@@ -1674,7 +1674,7 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "rgb(216 221 231 / 1)",
     borderRadius: "8px",
-    backgroundColor: "var(--workspace-card, var(--rieul-bg-subtle))",
+    backgroundColor: "var(--workspace-card, var(--rieul-bg-primary))",
     paddingLeft: "1rem",
     paddingRight: "1rem",
     paddingTop: "1rem",

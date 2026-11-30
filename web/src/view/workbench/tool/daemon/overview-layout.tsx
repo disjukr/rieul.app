@@ -28,6 +28,12 @@ export const daemonOverviewHeading = style({
   color: theme.textSecondary,
 });
 
+export const daemonOverviewCard = style({
+  backgroundColor: "var(--workspace-card, var(--rieul-bg-primary))",
+  border: `1px solid ${theme.borderLight}`,
+  borderRadius: "0.5rem",
+});
+
 const entry = style({
   minWidth: 0,
   alignSelf: "start",

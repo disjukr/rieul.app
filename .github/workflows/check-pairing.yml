@@ -162,6 +162,8 @@ jobs:
         run: |
           cargo build -p rieul-windows-daemon --release --bin rieul-windows-system --bin rieul-windows-user --locked
           if ($LASTEXITCODE) { throw 'Daemon build failed' }
+          cargo test -p rieul-daemon-host --lib --release --locked windows_icon_lookup_reads_real_executable
+          if ($LASTEXITCODE) { throw 'Optimized process icon test failed' }
           dotnet tool restore
           dotnet tool run wix -- eula accept wix7
           $gui = Join-Path $PWD 'target/release/rieul-windows-gui'

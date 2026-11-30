@@ -277,7 +277,7 @@ namespace styles {
     alignContent: "start",
     gap: "0.5rem",
     padding: "0.5rem",
-    backgroundColor: theme.bgSubtle,
+    backgroundColor: "var(--workspace-card, var(--rieul-bg-primary))",
     borderColor: theme.borderLight,
     borderWidth: "1px",
     borderRadius: "0.5rem",

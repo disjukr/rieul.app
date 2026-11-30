@@ -263,12 +263,15 @@ namespace styles {
     textAlign: "left",
     color: theme.textPrimary,
     background: "var(--workspace-card, var(--rieul-bg-primary))",
-    border: `1px solid ${theme.borderSubtle}`,
-    borderRadius: theme.radiusMd,
+    border: `1px solid ${theme.borderLight}`,
+    borderRadius: "0.5rem",
     selectors: {
       '&[data-local="true"]': {
-        background: theme.accentSoft,
         borderColor: theme.accent,
+        "& > span:first-child": {
+          background: theme.accentSoft,
+          color: "var(--rieul-link)",
+        },
       },
     },
   });

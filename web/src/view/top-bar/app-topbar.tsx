@@ -1150,7 +1150,6 @@ namespace styles {
       },
       "& svg": {
         flex: "0 0 auto",
-        opacity: 0.86,
       },
       "&:hover": {
         backgroundColor: "rgb(255 255 255 / 0.18)",
@@ -1214,7 +1213,6 @@ namespace styles {
     },
     padding: "0",
     color: "inherit",
-    opacity: 0.72,
     "@media (max-width: 680px)": {
       height: "100%",
     },

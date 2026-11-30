@@ -724,6 +724,20 @@ function DesktopSurface(props: { track: DesktopTrack; viewer: symbol }) {
       data-viewport-id={props.track.viewport.viewportId}
     >
       <div {...styles.frame({ className: "rieul-desktop-frame" })}>
+        {contentRect() ? (
+          <div
+            {...styles.monitorBacking({
+              className: "rieul-desktop-monitor-backing",
+            })}
+            aria-hidden="true"
+            style={{
+              left: `${contentRect()!.left}px`,
+              top: `${contentRect()!.top}px`,
+              width: `${contentRect()!.width}px`,
+              height: `${contentRect()!.height}px`,
+            }}
+          />
+        ) : null}
         <canvas
           ref={setCanvas}
           class="rieul-desktop-canvas"
@@ -810,7 +824,7 @@ namespace styles {
     boxSizing: "border-box",
     padding: "0",
     overflow: "hidden",
-    backgroundColor: "var(--workspace-monitor, var(--rieul-bg-inverse))",
+    backgroundColor: "#000",
     border: "0",
     borderRadius: "0",
     cursor: "pointer",
@@ -1014,6 +1028,11 @@ namespace styles {
     position: "relative",
     backgroundColor: "var(--workspace-video-fill, var(--rieul-bg-inverse))",
   });
+  export const monitorBacking = style({
+    position: "absolute",
+    pointerEvents: "none",
+    backgroundColor: "#000",
+  });
   export const cursor = style({
     position: "absolute",
     pointerEvents: "none",
@@ -1039,6 +1058,7 @@ global({
     pointerEvents: "none",
   },
   ".rieul-desktop-canvas": {
+    position: "relative",
     display: "block",
     width: "100%",
     height: "100%",

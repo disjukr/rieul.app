@@ -1211,11 +1211,13 @@ namespace styles {
     overflow: "hidden",
     borderBottomLeftRadius: "12px",
     borderBottomRightRadius: "12px",
+    clipPath: "inset(0 round 0 0 12px 12px)",
     backgroundColor: "var(--workspace-dark, #0b0f16)",
     color: "rgb(216 222 233 / 1)",
 
     "@media (max-width: 680px)": {
       borderRadius: "0",
+      clipPath: "none",
     },
   });
   export const terminalSurface = style({
@@ -1242,8 +1244,15 @@ namespace styles {
     alignContent: "center",
     justifyItems: "center",
     gap: "10px",
+    borderBottomLeftRadius: "12px",
+    borderBottomRightRadius: "12px",
+    clipPath: "inset(0 round 0 0 12px 12px)",
     backgroundColor: "var(--workspace-dark, #0b0f16)",
     color: "rgb(154 166 184 / 1)",
+    "@media (max-width: 680px)": {
+      borderRadius: "0",
+      clipPath: "none",
+    },
   });
   export const terminalFooter = style({
     boxSizing: "border-box",
@@ -1255,8 +1264,6 @@ namespace styles {
     gap: "12px",
     borderTopWidth: "1px",
     borderTopColor: "rgb(255 255 255 / 0.08)",
-    borderBottomLeftRadius: "12px",
-    borderBottomRightRadius: "12px",
     backgroundColor: "rgb(0 0 0 / 0.14)",
     paddingLeft: "8px",
     paddingRight: "8px",

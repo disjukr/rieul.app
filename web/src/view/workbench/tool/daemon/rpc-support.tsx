@@ -7,7 +7,10 @@ import {
 } from "../../../../protocol/rpc-support.ts";
 import { ChevronRight } from "../../../../solid/icons.tsx";
 import { Button } from "../../../ui/button.tsx";
-import { daemonOverviewHeading } from "./overview-layout.tsx";
+import {
+  daemonOverviewCard,
+  daemonOverviewHeading,
+} from "./overview-layout.tsx";
 
 export function RpcSupportOverview(props: {
   supportedProcIds?: readonly number[];
@@ -24,7 +27,7 @@ export function RpcSupportOverview(props: {
   return (
     <section {...styles.section()} aria-label="RPC support">
       <h2 {...daemonOverviewHeading()}>RPC support</h2>
-      <div {...styles.card()}>
+      <div {...daemonOverviewCard()}>
         <div {...styles.overview()}>
           <RpcSupportDonut
             total={aggregate().total}

@@ -102,11 +102,14 @@ fn render_icon(icon: HICON) -> Option<Vec<u8>> {
         if !previous.is_null() && previous as isize != -1 {
             // Paint on black and white to recover alpha, including legacy icons
             // that encode transparency in an AND mask instead of an alpha channel.
-            let pixels =
-                unsafe { std::slice::from_raw_parts_mut(pixels.cast::<u8>(), SIDE * SIDE * 4) };
+            // GDI mutates this mapped storage through the selected bitmap.
+            // Do not hold a Rust mutable slice across that external write:
+            // optimized builds could otherwise read the pre-draw fill bytes.
+            let address = pixels.cast::<u8>();
+            let byte_count = SIDE * SIDE * 4;
             let result = (|| {
-                let draw = |pixels: &mut [u8], bg: u8| -> Option<Vec<u8>> {
-                    pixels.fill(bg);
+                let draw = |bg: u8| -> Option<Vec<u8>> {
+                    unsafe { std::ptr::write_bytes(address, bg, byte_count) };
                     let drawn = unsafe {
                         DrawIconEx(
                             dc,
@@ -123,11 +126,13 @@ fn render_icon(icon: HICON) -> Option<Vec<u8>> {
                     unsafe {
                         GdiFlush();
                     }
-                    (drawn != 0).then(|| pixels.to_vec())
+                    (drawn != 0).then(|| unsafe {
+                        std::slice::from_raw_parts(address, byte_count).to_vec()
+                    })
                 };
-                let black = draw(pixels, 0)?;
-                let white = draw(pixels, 255)?;
-                let mut rgba = Vec::with_capacity(pixels.len());
+                let black = draw(0)?;
+                let white = draw(255)?;
+                let mut rgba = Vec::with_capacity(byte_count);
                 for (dark, light) in black.chunks_exact(4).zip(white.chunks_exact(4)) {
                     let alpha = 255 - light[1].saturating_sub(dark[1]);
                     for ix in [2, 1, 0] {

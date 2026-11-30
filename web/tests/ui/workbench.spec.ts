@@ -60,6 +60,38 @@ test.beforeEach(async ({ page }) => {
 async function state(page: Page) {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), key);
 }
+test("new tab button stays clear of the tab scroller and blends into the header", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const pane = page.locator('[data-pane-id="p1"].workbench-pane');
+  const button = pane.getByRole("button", { name: "New tab", exact: true });
+  await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(button.locator("..")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await button.click();
+  await expect(
+    page.getByRole("menuitem", { name: "New Daemon Tab" }),
+  ).toBeVisible();
+  await page.getByRole("menuitem", { name: "New Daemon Tab" }).click();
+  await page.setViewportSize({ width: 980, height: 680 });
+  for (let i = 0; i < 5; i++) {
+    await page.getByRole("button", { name: "Daemon", exact: true }).click();
+  }
+  const strip = pane.getByRole("tablist").first();
+  await expect
+    .poll(() => strip.evaluate((node) => node.scrollWidth > node.clientWidth))
+    .toBe(true);
+  const tabsBox = (await strip.boundingBox())!;
+  const buttonBox = (await button.boundingBox())!;
+  expect(tabsBox.x + tabsBox.width).toBeLessThanOrEqual(buttonBox.x);
+  await button.click();
+  await expect(
+    page.getByRole("menuitem", { name: "New Files Tab" }),
+  ).toBeVisible();
+});
 test("closing every tab leaves a blank workbench after reload and the rail opens a new tab", async ({
   page,
 }) => {
@@ -591,6 +623,12 @@ test("daemon overview puts cluster beside basic info only when the pane is wide"
   });
   await expect(cluster).toBeVisible();
   await expect(info).toBeVisible();
+  const surface = "rgba(251, 253, 255, 0.54)";
+  await expect(info.locator("dl")).toHaveCSS("background-color", surface);
+  await expect(info.locator("dl dd").first()).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
   await expect
     .poll(async () => {
       const a = (await info.boundingBox())!,

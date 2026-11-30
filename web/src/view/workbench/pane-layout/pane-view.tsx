@@ -151,14 +151,9 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
         ".workbench-tab.active",
       );
       if (!activeTab) return;
-      const stickyAddButtonWidth = paneCreateMenuRef.current?.offsetWidth ?? 0;
       const gap = 4;
       const visibleLeft = tabScroller.scrollLeft;
-      const visibleRight =
-        tabScroller.scrollLeft +
-        tabScroller.clientWidth -
-        stickyAddButtonWidth -
-        gap;
+      const visibleRight = tabScroller.scrollLeft + tabScroller.clientWidth;
       const tabLeft = activeTab.offsetLeft;
       const tabRight = activeTab.offsetLeft + activeTab.offsetWidth;
       if (tabLeft < visibleLeft) {
@@ -170,7 +165,7 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
       }
       if (tabRight > visibleRight) {
         tabScroller.scrollTo({
-          left: tabRight - tabScroller.clientWidth + stickyAddButtonWidth + gap,
+          left: tabRight - tabScroller.clientWidth + gap,
           behavior: "smooth",
         });
       }
@@ -431,35 +426,39 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                   <GripVertical size={13} strokeWidth={1.8} />
                 </button>
                 <div
-                  {...styles.workbenchTabs({ className: "workbench-tabs" })}
-                  ref={(element) => {
-                    tabsRef.current = element;
-                  }}
+                  {...styles.workbenchTabStrip()}
                   data-tab-strip
                   data-pane-id={paneState().paneId}
-                  role="tablist"
                 >
-                  <For each={pane()?.tabs.map((tab) => tab.id)}>
-                    {(tabId, index) => (
-                      <WorkbenchTabIdContext value={() => tabId}>
-                        <WorkbenchTabItem
-                          dragging={props.draggingTabId === tabId}
-                          dropPosition={
-                            props.tabDropTarget?.tabId === tabId
-                              ? props.tabDropTarget.position
-                              : props.tabDropTarget?.position === "end" &&
-                                  index() === pane()!.tabs.length - 1
-                                ? "after"
-                                : undefined
-                          }
-                          nodeId={props.nodeId}
-                          paneActive={active()}
-                          onClose={() => requestCloseWorkbenchTab(tabId)}
-                          onContextMenu={openTabContextMenu}
-                        />
-                      </WorkbenchTabIdContext>
-                    )}
-                  </For>
+                  <div
+                    {...styles.workbenchTabs({ className: "workbench-tabs" })}
+                    ref={(element) => {
+                      tabsRef.current = element;
+                    }}
+                    role="tablist"
+                  >
+                    <For each={pane()?.tabs.map((tab) => tab.id)}>
+                      {(tabId, index) => (
+                        <WorkbenchTabIdContext value={() => tabId}>
+                          <WorkbenchTabItem
+                            dragging={props.draggingTabId === tabId}
+                            dropPosition={
+                              props.tabDropTarget?.tabId === tabId
+                                ? props.tabDropTarget.position
+                                : props.tabDropTarget?.position === "end" &&
+                                    index() === pane()!.tabs.length - 1
+                                  ? "after"
+                                  : undefined
+                            }
+                            nodeId={props.nodeId}
+                            paneActive={active()}
+                            onClose={() => requestCloseWorkbenchTab(tabId)}
+                            onContextMenu={openTabContextMenu}
+                          />
+                        </WorkbenchTabIdContext>
+                      )}
+                    </For>
+                  </div>
                   <div
                     {...styles.paneAddTabButtonWrap()}
                     ref={(element) => (paneCreateMenuRef.current = element)}
@@ -470,7 +469,7 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                       variant="ghost"
                       className={className(
                         styles.compactIconButton().class,
-                        styles.standaloneButton().class,
+                        styles.newTabButton().class,
                       )}
                       onClick={() => {
                         setPaneOverflowMenuOpen(false);
@@ -892,6 +891,13 @@ namespace styles {
       display: "none",
     },
   });
+  export const workbenchTabStrip = style({
+    display: "flex",
+    alignItems: "center",
+    gap: "4px",
+    minWidth: "0",
+    height: "100%",
+  });
   export const workbenchTabs = style({
     scrollbarWidth: "none",
     selectors: {
@@ -902,23 +908,25 @@ namespace styles {
     height: "100%",
     minWidth: "0",
     display: "flex",
-    flex: "1 1 0%",
+    position: "relative",
+    flex: "0 1 auto",
     alignItems: "center",
     gap: "4px",
     overflowX: "auto",
     overflowY: "visible",
   });
   export const paneAddTabButtonWrap = style({
-    position: "sticky",
-    right: "0",
-    zIndex: 12,
+    position: "relative",
     height: "28px",
     display: "flex",
     flex: "0 0 auto",
-    backgroundColor: "rgba(248, 248, 249, 0.86)",
-    paddingLeft: "4px",
-    boxShadow:
-      "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), -10px 0 14px rgba(248, 248, 249, 0.86)",
+  });
+  export const newTabButton = style({
+    selectors: {
+      '&:hover, &:focus-visible, &[aria-expanded="true"]': {
+        backgroundColor: "rgb(255 255 255 / 0.43) !important",
+      },
+    },
   });
   export const paneActions = style({
     display: "flex",
