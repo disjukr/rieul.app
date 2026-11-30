@@ -28,7 +28,7 @@ export function DirectoryContent() {
   const selectedEntry = () => explorer().selectedEntry();
   const selectedPath = () => explorer().selectedPath();
   return (
-    <div {...styles.directoryContent()}>
+    <div {...styles.directoryContent()} data-files-directory="">
       <div {...styles.browserLayout({ className: "browser-layout" })}>
         <FileTable
           rows={rows()}
@@ -93,9 +93,8 @@ namespace styles {
     minWidth: "0",
     width: "100%",
     overflow: "hidden",
-    borderRadius: "12px",
     backgroundColor: "transparent",
-    padding: "4px",
+    paddingBottom: "4px",
   });
   export const browserLayout = style({
     gridTemplateColumns: "minmax(0,1fr) minmax(220px,28%)",

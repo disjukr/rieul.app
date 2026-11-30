@@ -311,6 +311,7 @@ namespace styles {
       "minmax(220px,1fr) minmax(96px,130px) minmax(88px,120px) minmax(140px,190px)",
     position: "relative",
     display: "grid",
+    gridTemplateRows: "21px",
     gridAutoRows: "25px",
     minHeight: "0",
     minWidth: "0",
@@ -322,9 +323,9 @@ namespace styles {
     overflow: "auto",
     borderWidth: "1px",
     borderColor: "rgb(255 255 255 / 0.56)",
-    borderRadius: "8px",
+    borderTopWidth: "0",
+    borderRadius: "0 0 8px 8px",
     backgroundColor: "var(--workspace-list, var(--rieul-bg-primary))",
-    paddingTop: "2px",
     lineHeight: 1.38,
   });
   export const fileHead = style({

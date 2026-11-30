@@ -189,6 +189,13 @@ test("light tool windows are raised above the same rail glass without changing s
     contentType: "image/png",
   });
   const tabBar = pane.locator(".workbench-pane-head");
+  const paneBody = pane.locator(".workbench-pane-body");
+  await expect(paneBody).toHaveCSS("border-top-left-radius", "0px");
+  await expect(paneBody).toHaveCSS("border-top-right-radius", "0px");
+  expect((await paneBody.boundingBox())!.y).toBeCloseTo(
+    (await tabBar.boundingBox())!.y + (await tabBar.boundingBox())!.height,
+    1,
+  );
   await expect(tabBar).toHaveCSS(
     "background-color",
     "rgba(249, 251, 254, 0.42)",

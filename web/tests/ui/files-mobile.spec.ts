@@ -59,6 +59,14 @@ for (const width of [320, 375, 390, 600, 1280]) {
       });
     });
     expect(alignment.every((difference) => difference < 1)).toBe(true);
+    await expect(page.locator("[data-files-address-bar]")).toHaveCSS(
+      "border-top-left-radius",
+      "0px",
+    );
+    const toolbar = (await page
+      .locator("[data-files-address-bar]")
+      .boundingBox())!;
+    expect(after!.y).toBeCloseTo(toolbar.y + toolbar.height, 1);
     const stickyTop = after!.y;
     await table.evaluate((element) => {
       element.scrollTop = element.scrollHeight;

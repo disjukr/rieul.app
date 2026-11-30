@@ -23,7 +23,7 @@ export function FilesNavbar() {
     () => currentPath() !== undefined && !specialLocation(),
   );
   return (
-    <div {...styles.pathToolbar()}>
+    <div {...styles.pathToolbar()} data-files-address-bar="">
       <div {...styles.pathToolbarButtonGroup()}>
         <Button
           onClick={actions().goBack}
@@ -62,7 +62,6 @@ namespace styles {
     overflow: "visible",
     borderWidth: "1px",
     borderColor: "transparent",
-    borderRadius: "8px",
     backgroundColor: "var(--workspace-bar, rgb(248 248 249 / 0.32))",
     paddingLeft: "5px",
     paddingRight: "5px",

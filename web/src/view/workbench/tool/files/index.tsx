@@ -809,6 +809,9 @@ namespace styles {
     overflow: "hidden",
     backgroundColor: "transparent",
     padding: "6px",
+    selectors: {
+      "&:has(> [data-files-directory])": { rowGap: "0" },
+    },
   });
   export const modalBackdrop = style({
     position: "fixed",

@@ -1038,8 +1038,9 @@ namespace styles {
     width: "100%",
     overflow: "hidden",
     borderWidth: "1px",
+    borderTopWidth: "0",
     borderColor: "rgb(255 255 255 / 0.58)",
-    borderRadius: "12px",
+    borderRadius: "0 0 12px 12px",
     backgroundColor: "transparent",
     "@media (max-width: 680px)": {
       borderLeftWidth: "0px",
