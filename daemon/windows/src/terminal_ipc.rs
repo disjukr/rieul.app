@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::windows::io::{AsRawHandle, RawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -328,7 +328,7 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let start = match decode_user_command(payload.as_deref()) {
+    let mut start = match decode_user_command(payload.as_deref()) {
         Ok(UserTerminalCommand::Start {
             cols,
             rows,
@@ -366,6 +366,22 @@ where
         }
     };
 
+    // Resolve the cwd in the process that actually launches ConPTY. Using
+    // the LocalSystem service's profile or the helper's inherited cwd would
+    // start the interactive shell in the wrong account or install directory.
+    start.cwd = match terminal_start_directory(start.cwd.take(), interactive_terminal_home) {
+        Ok(cwd) => Some(cwd),
+        Err(err) => {
+            return write_stream_error(
+                &mut writer,
+                stream_id,
+                IpcProcError::Failed {
+                    message: format!("Could not locate the Windows terminal home: {err:#}"),
+                },
+            )
+            .await;
+        }
+    };
     let mut hosted = match backend.spawn(&start) {
         Ok(hosted) => hosted,
         Err(err) => {
@@ -1051,6 +1067,26 @@ pub(crate) fn running_as_local_system() -> Result<bool> {
     token_user_is_local_system(token.0)
 }
 
+fn interactive_terminal_home() -> Result<String> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+        .context("open the terminal host process token")?;
+    let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    if current_process_session_id()? == 0
+        || token_user_is_local_system(HANDLE(token.as_raw_handle()))?
+    {
+        bail!("terminal host does not belong to an interactive user");
+    }
+    crate::fs::user_profile_directory(&token)
+}
+
+fn terminal_start_directory(
+    explicit: Option<String>,
+    user_home: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    explicit.map_or_else(user_home, Ok)
+}
+
 struct NamedPipeClientImpersonation {
     active: bool,
 }
@@ -1371,6 +1407,8 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("user process terminal startup timed out")
             .expect("spawn terminal through user process IPC");
+        let profile = interactive_terminal_home().expect("read interactive profile");
+        assert_eq!(hosted.initial_cwd.as_deref(), Some(profile.as_str()));
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut output = Vec::new();
         let mut sent_command = false;
@@ -1390,7 +1428,9 @@ mod tests {
                         if !sent_command {
                             hosted
                                 .control
-                                .write_input(b"whoami\r\nexit\r\n")
+                                .write_input(
+                                    b"whoami\r\n[Console]::WriteLine('RIEUL_CWD_'+($PWD.Path -ieq [Environment]::GetFolderPath('UserProfile')))\r\nexit\r\n",
+                                )
                                 .expect("write user process terminal input");
                             sent_command = true;
                         }
@@ -1408,5 +1448,26 @@ mod tests {
         let output = String::from_utf8_lossy(&output).to_ascii_lowercase();
         assert!(!output.trim().is_empty());
         assert!(!output.contains(r"nt authority\system"));
+        assert!(
+            output.contains("rieul_cwd_true"),
+            "shell did not start in its home: {output}"
+        );
+    }
+
+    #[test]
+    fn terminal_start_directory_preserves_explicit_cwd_and_requires_home_otherwise() {
+        let explicit = r"C:\projects\rieul".to_string();
+        assert_eq!(
+            terminal_start_directory(Some(explicit.clone()), || panic!(
+                "home lookup was unnecessary"
+            ))
+            .unwrap(),
+            explicit
+        );
+        assert_eq!(
+            terminal_start_directory(None, || Ok(r"C:\Users\interactive".into())).unwrap(),
+            r"C:\Users\interactive"
+        );
+        assert!(terminal_start_directory(None, || bail!("no interactive profile")).is_err());
     }
 }

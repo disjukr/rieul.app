@@ -249,7 +249,7 @@ fn active_user_home() -> anyhow::Result<String> {
     Ok(home)
 }
 
-fn user_profile_directory(token: &OwnedHandle) -> anyhow::Result<String> {
+pub(crate) fn user_profile_directory(token: &OwnedHandle) -> anyhow::Result<String> {
     use anyhow::{Context, ensure};
 
     let token = HANDLE(token.as_raw_handle());
