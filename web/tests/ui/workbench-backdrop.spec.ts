@@ -1,4 +1,8 @@
 import { expect, test } from "@playwright/test";
+import sharp from "sharp";
+
+// Playwright CI runs against local fixtures on machines without a GPU.
+test.use({ launchOptions: { args: ["--enable-unsafe-swiftshader"] } });
 
 async function addMachineFixture(page: import("@playwright/test").Page) {
   await page.addInitScript(() => {
@@ -51,50 +55,104 @@ async function addMachineFixture(page: import("@playwright/test").Page) {
   });
 }
 
-test("one full-page wallpaper stays sharp beneath an empty workbench while the app rail stays frosted", async ({
+test("one glass sheet opens a rounded window over the procedural scene only when all tabs are closed", async ({
   page,
-  request,
-}) => {
+}, testInfo) => {
   await addMachineFixture(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
 
   const art = page.locator(".app-wallpaper");
-  const frost = page.locator(".workbench-backdrop");
+  const glass = page.locator(".app-glass");
+  const opening = page.locator(".workbench-opening");
   const rail = page.locator(".app-rail");
   await expect(art).toHaveCount(1);
   await expect(art).toHaveCSS("pointer-events", "none");
-  await expect(art).toHaveCSS("background-image", /workbench-coast\.webp/);
-  expect(
-    (await request.get("/workbench-coast.webp")).headers()["content-type"],
-  ).toContain("image/webp");
-  await expect(frost).toHaveCount(1);
-  await expect(frost).toHaveCSS("pointer-events", "none");
-  await expect(frost).toHaveAttribute("data-frosted", "true");
-  await expect(frost).toHaveCSS("backdrop-filter", /blur\(28px\)/);
-  await expect(rail).toHaveCSS("backdrop-filter", /blur\(28px\)/);
+  await expect(art.locator("canvas")).toHaveAttribute("data-rendered", "true");
+  await expect(glass).toHaveCount(1);
+  await expect(glass).toHaveCSS("pointer-events", "none");
+  await expect(glass).toHaveCSS("backdrop-filter", /blur\(28px\)/);
+  await expect(glass).toHaveCSS("clip-path", "none");
+  await expect(rail).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(rail).toHaveCSS("backdrop-filter", "none");
   await expect(page.locator(".workbench-pane-surface").first()).toHaveCSS(
     "backdrop-filter",
     "none",
   );
 
   await page.locator('[data-tab-id="t1"] .tab-close').click();
-  await expect(frost).toHaveAttribute("data-frosted", "true");
+  await expect(opening).toHaveCount(0);
   await page.locator('[data-tab-id="t2"] .tab-close').click();
-  await expect(frost).toHaveAttribute("data-frosted", "false");
-  await expect(frost).toHaveCSS("backdrop-filter", /blur\(0px\)/);
-  await expect(frost).toHaveCSS("transition-property", "none");
-  await expect(rail).toHaveCSS("backdrop-filter", /blur\(28px\)/);
+  await expect(opening).toBeVisible();
+  await expect(opening).toHaveCSS("border-radius", "14px");
+  await expect(glass).toHaveCSS("clip-path", /shape\(evenodd/);
+  await expect(glass).toHaveCSS("backdrop-filter", /blur\(28px\)/);
   await expect(art).toHaveCount(1);
 
+  // Compare the actual composited pixels to the scene-only pixels. Both
+  // sides of the rail boundary and the outside of the rounded corner
+  // must retain the glass, while the scene is sharp inside the opening.
+  const box = (await opening.boundingBox())!;
+  const composite = await page.screenshot();
+  await testInfo.attach("workbench-cutout", {
+    body: composite,
+    contentType: "image/png",
+  });
+  await glass.evaluate((node) => node.style.setProperty("display", "none"));
+  const bare = await page.screenshot();
+  await glass.evaluate((node) => node.style.removeProperty("display"));
+  async function pixel(png: Buffer, x: number, y: number) {
+    return sharp(png)
+      .extract({ left: Math.floor(x), top: Math.floor(y), width: 1, height: 1 })
+      .raw()
+      .toBuffer();
+  }
+  for (const [x, y] of [
+    [box.x - 21, box.y + 7],
+    [box.x - 5, box.y + 7],
+    [box.x + 2, box.y + 2],
+  ]) {
+    expect(await pixel(composite, x, y)).not.toEqual(await pixel(bare, x, y));
+  }
+  expect(await pixel(composite, box.x + 25, box.y + 25)).toEqual(
+    await pixel(bare, box.x + 25, box.y + 25),
+  );
+
   await rail.getByRole("button", { name: "Daemon", exact: true }).click();
-  await expect(frost).toHaveAttribute("data-frosted", "true");
+  await expect(opening).toHaveCount(0);
+  await expect(glass).toHaveCSS("clip-path", "none");
   await expect(
     page.getByRole("tab", { name: "Daemon", exact: true }),
   ).toBeVisible();
   await page.emulateMedia({ forcedColors: "active" });
   await expect(art).toBeHidden();
-  await expect(rail).toHaveCSS("backdrop-filter", "none");
+  await expect(glass).toBeHidden();
+});
+
+test("the procedural scene animates and stops changing under reduced motion", async ({
+  page,
+}) => {
+  await addMachineFixture(page);
+  await page.goto("/");
+  const canvas = page.locator(".app-wallpaper canvas");
+  await expect(canvas).toHaveAttribute("data-rendered", "true");
+  await page.locator('[data-tab-id="t1"] .tab-close').click();
+  await page.locator('[data-tab-id="t2"] .tab-close').click();
+  const clip = { x: 440, y: 100, width: 240, height: 460 };
+  const before = await page.screenshot({ clip });
+  await expect
+    .poll(async () => (await page.screenshot({ clip })).equals(before))
+    .toBe(false);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  const stopped = await page.screenshot({ clip });
+  await page.waitForTimeout(200);
+  expect(await page.screenshot({ clip })).toEqual(stopped);
 });
 
 test("mobile workspace keeps the wallpaper fixed across the rail and workbench pages", async ({
@@ -121,6 +179,18 @@ test("mobile workspace keeps the wallpaper fixed across the rail and workbench p
   await expect(
     page.getByRole("button", { name: "Back to app rail" }),
   ).toBeInViewport();
+  // Leave the workbench empty while it is snapped into the viewport.
+  await page.locator(".workbench-tab .tab-close").first().click();
+  await page.locator(".workbench-tab .tab-close").first().click();
+  await page.locator(".workbench-tab .tab-close").first().click();
+  const opening = page.locator(".workbench-opening");
+  await expect(opening).toBeInViewport();
+  expect(await opening.boundingBox()).toMatchObject({
+    x: 10,
+    y: 54,
+    width: 370,
+  });
+  expect((await page.locator(".app-glass").boundingBox())?.width).toBe(780);
 });
 
 test("machine setup does not put wallpaper behind the form", async ({
@@ -130,7 +200,7 @@ test("machine setup does not put wallpaper behind the form", async ({
   await expect(
     page.getByRole("heading", { name: "Add machine" }),
   ).toBeVisible();
-  await expect(page.locator(".app-wallpaper, .workbench-backdrop")).toHaveCount(
-    0,
-  );
+  await expect(
+    page.locator(".app-wallpaper, .app-glass, .workbench-opening"),
+  ).toHaveCount(0);
 });

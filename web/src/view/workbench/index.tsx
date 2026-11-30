@@ -21,8 +21,16 @@ const workbenchRegionBunja = bunja(() => {
 });
 export function WorkbenchRegion() {
   const _model = useBunja(workbenchRegionBunja);
+  const workbench = useBunja(workbenchBunja);
   const hasMachines = () => _model().hasMachines();
   const selected = () => _model().selected();
+  const emptyWorkspace = createMemo(
+    () =>
+      Boolean(selected()) &&
+      workbench()
+        .panes()
+        .every((pane) => pane.tabs.length === 0),
+  );
   return (
     <>
       {(() => {
@@ -32,13 +40,16 @@ export function WorkbenchRegion() {
               styles.workbench({ className: "workbench" }).class,
               !hasMachines() && styles.section().class,
             )}
+            data-empty-workspace={emptyWorkspace() ? "" : undefined}
           >
             <MobileWorkbenchHeader
               machineName={selected()?.name ?? "No machine"}
             />
             {hasMachines() ? (
               <>
-                {selected() ? <WorkbenchBackdrop /> : null}
+                {emptyWorkspace() ? (
+                  <div class="workbench-opening" aria-hidden="true" />
+                ) : null}
                 <WorkbenchPaneLayout />
               </>
             ) : (
@@ -52,27 +63,16 @@ export function WorkbenchRegion() {
     </>
   );
 }
-function WorkbenchBackdrop() {
-  const workbench = useBunja(workbenchBunja);
-  const hasTabs = createMemo(() =>
-    workbench()
-      .panes()
-      .some((pane) => pane.tabs.length > 0),
-  );
-  return (
-    <div
-      class="workbench-backdrop"
-      data-frosted={hasTabs() ? "true" : "false"}
-      aria-hidden="true"
-    />
-  );
-}
 function MobileWorkbenchHeader(props: { machineName: string }) {
   return (
     <>
       {(() => {
         return (
-          <header {...styles.mobileWorkbenchHeader()}>
+          <header
+            {...styles.mobileWorkbenchHeader({
+              className: "workbench-mobile-header",
+            })}
+          >
             <button
               type="button"
               {...styles.mobileBackButton()}

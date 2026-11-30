@@ -1,15 +1,47 @@
+.app-shell[data-workspace-wallpaper] {
+  --workspace-frame-inset: 16px;
+  --workspace-frame-top: 16px;
+  --workspace-frame-radius: 14px;
+  --workspace-frame-left: calc(
+    var(--rail-width) + var(--workspace-frame-inset)
+  );
+}
+
 .app-shell[data-workspace-wallpaper] > .app-wallpaper {
-  /* Fixed so the same image stays behind both mobile scroll-snap pages. */
+  /* The scene never moves with the mobile rail/workbench scroll-snap pages. */
   position: fixed;
   z-index: 0;
   inset: 0;
   pointer-events: none;
-  background: var(--rieul-bg-canvas) url("/workbench-coast.webp") center / cover
-    no-repeat;
+  background: linear-gradient(
+    to bottom,
+    #506d85,
+    #cbb1a3 53%,
+    #536d78 54%,
+    #263e47
+  );
 }
 
-.app-shell[data-workspace-wallpaper] > .app-rail {
-  /* Keep the dark rail icons and text readable even over the darkest sky. */
+.app-wallpaper canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+}
+
+.app-wallpaper canvas[data-rendered] {
+  visibility: visible;
+}
+
+.app-shell[data-workspace-wallpaper] > .app-glass {
+  /* One sheet of glass across both columns. Its mobile cutout scrolls
+     with the workbench; the scene behind it stays viewport-relative. */
+  position: absolute;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  z-index: 0;
+  inset: 0;
+  pointer-events: none;
   background-color: rgb(248 249 251 / 0.95);
 }
 
@@ -17,68 +49,102 @@
   background-color: transparent;
 }
 
-.workbench-backdrop {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background-color: rgb(248 249 251 / 0);
-  transition: background-color 220ms ease;
+.app-shell[data-workspace-wallpaper] .workbench-mobile-header {
+  background-color: transparent;
+  border-bottom-color: transparent;
 }
 
-.workbench-backdrop[data-frosted="true"] {
-  /* Keep a strong tint even on browsers that cannot blur the backdrop. */
-  background-color: rgb(248 249 251 / 0.95);
+.workbench[data-empty-workspace] > .workbench-pane-root {
+  visibility: hidden;
+}
+
+.app-shell:has(> .workbench[data-empty-workspace]) > .app-glass {
+  --left: var(--workspace-frame-left);
+  --right: calc(100% - var(--workspace-frame-inset));
+  --top: var(--workspace-frame-top);
+  --bottom: calc(100% - var(--workspace-frame-inset));
+  --radius: var(--workspace-frame-radius);
+  --left-arc: calc(var(--left) + var(--radius));
+  --right-arc: calc(var(--right) - var(--radius));
+  --top-arc: calc(var(--top) + var(--radius));
+  --bottom-arc: calc(var(--bottom) - var(--radius));
+
+  /* Square fallback for browsers without responsive rounded shape(). */
+  clip-path: polygon(
+    evenodd,
+    0 0,
+    100% 0,
+    100% 100%,
+    0 100%,
+    0 0,
+    var(--left) var(--top),
+    var(--right) var(--top),
+    var(--right) var(--bottom),
+    var(--left) var(--bottom),
+    var(--left) var(--top)
+  );
+}
+
+@supports (clip-path: shape(from 0 0, hline to 100%, close)) {
+  .app-shell:has(> .workbench[data-empty-workspace]) > .app-glass {
+    clip-path: shape(
+      evenodd from 0 0,
+      hline to 100%,
+      vline to 100%,
+      hline to 0,
+      close,
+      move to var(--left-arc) var(--top),
+      hline to var(--right-arc),
+      arc to var(--right) var(--top-arc) of var(--radius) cw,
+      vline to var(--bottom-arc),
+      arc to var(--right-arc) var(--bottom) of var(--radius) cw,
+      hline to var(--left-arc),
+      arc to var(--left) var(--bottom-arc) of var(--radius) cw,
+      vline to var(--top-arc),
+      arc to var(--left-arc) var(--top) of var(--radius) cw,
+      close
+    );
+  }
+}
+
+.workbench-opening {
+  position: absolute;
+  inset: var(--workspace-frame-top) var(--workspace-frame-inset)
+    var(--workspace-frame-inset);
+  border: 1px solid rgb(255 255 255 / 0.45);
+  border-radius: var(--workspace-frame-radius);
+  box-shadow: inset 0 0 0 1px rgb(22 34 44 / 0.12);
+  pointer-events: none;
 }
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .app-shell[data-workspace-wallpaper] > .app-rail {
+  .app-shell[data-workspace-wallpaper] > .app-glass {
     -webkit-backdrop-filter: blur(28px) saturate(0.8);
     backdrop-filter: blur(28px) saturate(0.8);
-    background-color: rgb(248 249 251 / 0.78);
-  }
-
-  .workbench-backdrop {
-    -webkit-backdrop-filter: blur(0) saturate(1);
-    backdrop-filter: blur(0) saturate(1);
-    transition:
-      background-color 220ms ease,
-      -webkit-backdrop-filter 220ms ease,
-      backdrop-filter 220ms ease;
-  }
-
-  .workbench-backdrop[data-frosted="true"] {
-    -webkit-backdrop-filter: blur(28px) saturate(0.8);
-    backdrop-filter: blur(28px) saturate(0.8);
-    background-color: rgb(248 249 251 / 0.65);
+    background-color: rgb(248 249 251 / 0.74);
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .workbench-backdrop {
-    transition: none;
+@media (max-width: 680px) {
+  .app-shell[data-workspace-wallpaper] {
+    --workspace-frame-inset: 10px;
+    --workspace-frame-top: 54px;
+    --workspace-frame-left: calc(50% + var(--workspace-frame-inset));
   }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .app-shell[data-workspace-wallpaper] > .app-rail,
-  .workbench-backdrop[data-frosted="true"] {
+  .app-shell[data-workspace-wallpaper] > .app-glass {
     background-color: var(--rieul-bg-canvas);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-    transition: none;
   }
 }
 
 @media (forced-colors: active) {
   .app-shell[data-workspace-wallpaper] > .app-wallpaper,
-  .workbench-backdrop {
+  .app-shell[data-workspace-wallpaper] > .app-glass,
+  .workbench-opening {
     display: none;
-  }
-
-  .app-shell[data-workspace-wallpaper] > .app-rail {
-    background-color: Canvas;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
 }

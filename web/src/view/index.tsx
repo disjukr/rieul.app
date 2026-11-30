@@ -12,6 +12,7 @@ import { MachineModalHost } from "./machine-panel/index.tsx";
 import { layoutBunja } from "./state.tsx";
 import { TopBarRegion } from "./top-bar/index.tsx";
 import { WorkbenchRegion } from "./workbench/index.tsx";
+import { WorkbenchWallpaper } from "./workbench/wallpaper.tsx";
 import "./workbench/backdrop.css";
 
 export default function View() {
@@ -77,7 +78,12 @@ function Layout(componentProps: LayoutProps) {
         } as JSX.CSSProperties
       }
     >
-      {hasWorkspace() ? <div class="app-wallpaper" aria-hidden="true" /> : null}
+      {hasWorkspace() ? (
+        <>
+          <WorkbenchWallpaper />
+          <div class="app-glass" aria-hidden="true" />
+        </>
+      ) : null}
       <div {...styles.mobileRailSnapAnchor()} aria-hidden="true" />
       {machinePanelCollapsed() ? null : (
         <div
