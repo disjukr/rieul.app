@@ -80,7 +80,6 @@ export function ClusterTopology(props: ClusterTopologyProps) {
     const peerHealth = () => props.peerHealth(node.admissionId);
     const healthLabel = () => {
       if (props.health === "checking") return "Checking";
-      if (props.health === "unsupported") return "Unsupported";
       switch (peerHealth()) {
         case "reachable":
           return "Reachable";
@@ -104,7 +103,7 @@ export function ClusterTopology(props: ClusterTopologyProps) {
             {local() ? " · This daemon" : ""}
             {transition() ? ` · ${transition()}` : ""}
           </small>
-          {!local() ? (
+          {!local() && props.health !== "unsupported" ? (
             <span {...styles.healthChip()} data-health={peerHealth()}>
               {healthLabel()}
             </span>
@@ -196,7 +195,7 @@ export function ClusterTopology(props: ClusterTopologyProps) {
       ) : (
         <p {...styles.note()}>No replicas yet.</p>
       )}
-      {replicas().length ? (
+      {replicas().length && props.health !== "unsupported" ? (
         <p {...styles.note()}>
           {props.health === "failed"
             ? "Health check did not complete."

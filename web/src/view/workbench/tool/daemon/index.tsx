@@ -897,12 +897,17 @@ function ClientAccessRow(props: ClientAccessRowProps) {
     <>
       <div {...styles.clientNameRow()}>
         <strong>{props.label}</strong>
-        <em {...styles.clientScopeBadge()}>{props.scope}</em>
         {props.current ? (
           <em {...styles.currentClientBadge()}>This client</em>
         ) : null}
       </div>
-      <span title={props.id}>{props.detail ?? props.id}</span>
+      <div {...styles.clientAccessMetadata()} title={props.detail ?? props.id}>
+        <span {...styles.clientAccessScope()}>
+          {props.scope === "Cluster" ? "Cluster access" : "Direct pairing"}
+        </span>
+        <span aria-hidden="true">·</span>
+        <span>{props.detail ?? props.id}</span>
+      </div>
     </>
   );
   return (
@@ -1747,15 +1752,15 @@ namespace styles {
     flexWrap: "wrap",
     gap: "0.125rem 0.5rem",
   });
-  export const clientScopeBadge = style({
+  export const clientAccessMetadata = style({
+    display: "flex",
+    alignItems: "baseline",
+    gap: "6px",
+    minWidth: "0",
+  });
+  export const clientAccessScope = style({
     flex: "0 0 auto",
-    padding: "1px 7px",
-    borderRadius: "999px",
-    backgroundColor: "rgb(238 243 251 / 1)",
-    color: "rgb(52 64 84 / 1)",
-    fontSize: "12px",
-    fontStyle: "normal",
-    fontWeight: 650,
+    fontWeight: 600,
   });
   export const clientScopeIssue = style({ overflowWrap: "anywhere" });
   export const currentClientBadge = style({

@@ -15,14 +15,22 @@ test("cluster health refresh reports outbound peer status from the selected daem
   const graph = page.getByRole("figure", { name: "Cluster topology" });
   const replica = graph.getByRole("list", { name: "Replicas" });
   const refresh = graph.getByRole("button", { name: "Refresh cluster status" });
-  await expect(replica.getByText("Unsupported", { exact: true })).toBeVisible();
+  await expect(replica).toBeVisible();
+  await expect(
+    graph.getByText(
+      /^(Unsupported|Unknown|Checking|Reachable|Unreachable|Identity not verified)$/,
+    ),
+  ).toHaveCount(0);
+  await expect(graph).not.toContainText("Checked from this daemon.");
+  await expect(refresh).toBeEnabled();
+  await refresh.click();
   expect(
     await page.evaluate(
       () =>
         (window as unknown as { healthFixture: HealthFixture }).healthFixture
-          .calls.health,
+          .calls,
     ),
-  ).toBe(0);
+  ).toEqual({ membership: 1, health: 0 });
   await page.evaluate(() =>
     (
       window as unknown as { healthFixture: HealthFixture }
@@ -50,7 +58,7 @@ test("cluster health refresh reports outbound peer status from the selected daem
         (window as unknown as { healthFixture: HealthFixture }).healthFixture
           .calls,
     ),
-  ).toEqual({ membership: 2, health: 3 });
+  ).toEqual({ membership: 3, health: 3 });
   await page.evaluate(() =>
     (
       window as unknown as { healthFixture: HealthFixture }

@@ -164,8 +164,14 @@ test("Clients combines direct and cluster access while keeping removal scoped", 
   ).toHaveCount(0);
   const direct = clients.getByRole("article", { name: "Firefox" });
   const grant = clients.getByRole("article", { name: /Cluster client/ });
-  await expect(direct).toContainText("This daemon");
-  await expect(grant).toContainText("Cluster");
+  await expect(
+    direct.getByText("Direct pairing", { exact: true }),
+  ).toBeVisible();
+  await expect(direct.getByText("This daemon", { exact: true })).toHaveCount(0);
+  await expect(
+    grant.getByText("Cluster access", { exact: true }),
+  ).toBeVisible();
+  await expect(grant.getByText("Cluster", { exact: true })).toHaveCount(0);
   await expect(grant).toContainText("This client");
   const removeLocal = direct.getByRole("button", { name: "Remove Firefox" });
   const removeCluster = grant.getByRole("button", {
