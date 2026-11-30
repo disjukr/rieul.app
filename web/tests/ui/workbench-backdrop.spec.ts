@@ -214,6 +214,48 @@ test("light tool windows are raised above the same rail glass without changing s
   }
 });
 
+test("Screen only clears the glass inside the pane's rounded bottom corners", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1800, height: 800 });
+  await addMachineFixture(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page
+    .locator(".app-rail")
+    .getByRole("button", { name: "Screen", exact: true })
+    .click();
+
+  const stage = page.locator(
+    '[data-pane-id="p1"] [data-workbench-clear-scene]:visible',
+  );
+  const glass = page.locator(".app-glass");
+  await expect(stage).toHaveCSS("background-color", "rgba(0, 0, 0, 0.79)");
+  await expect(glass).toHaveCSS("clip-path", /path\(evenodd/);
+  const box = (await stage.boundingBox())!;
+  const composed = await page.screenshot();
+  await glass.evaluate((node) => node.style.setProperty("clip-path", "none"));
+  const uncut = await page.screenshot();
+  const sample = (image: Buffer, x: number) =>
+    sharp(image)
+      .extract({
+        left: Math.floor(x),
+        top: Math.floor(box.y + box.height - 2),
+        width: 1,
+        height: 1,
+      })
+      .raw()
+      .toBuffer();
+
+  for (const x of [box.x + 1, box.x + box.width - 2]) {
+    expect(await sample(composed, x)).toEqual(await sample(uncut, x));
+  }
+  const center = box.x + box.width / 2;
+  expect(await sample(composed, center)).not.toEqual(
+    await sample(uncut, center),
+  );
+});
+
 test("the procedural scene animates and stops changing under reduced motion", async ({
   page,
 }) => {

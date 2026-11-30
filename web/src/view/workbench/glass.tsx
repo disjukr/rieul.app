@@ -2,12 +2,14 @@ import { onCleanup } from "solid-js";
 
 const opening = "[data-workbench-clear-scene]";
 const toolPage = "[data-workbench-tool]";
+const paneBody = ".workbench-pane-body";
 
 function observeOpenings(glass: HTMLDivElement) {
   const parent = glass.closest(".app-shell");
   if (!parent) return;
   const shell = parent;
   let targets: HTMLElement[] = [];
+  let observed = new Set<Element>();
   let frame = 0;
   let previous = "";
 
@@ -18,15 +20,31 @@ function observeOpenings(glass: HTMLDivElement) {
       const rect = node.getBoundingClientRect();
       if (!rect.width || !rect.height) return [];
       const page = node.closest(toolPage)?.getBoundingClientRect() ?? rect;
-      const x = Math.max(0, Math.max(rect.left, page.left) - bounds.left);
+      const pane = node.closest(paneBody);
+      const paneRect = pane?.getBoundingClientRect();
+      const paneStyle = pane && getComputedStyle(pane);
+      const px = (value?: string) => parseFloat(value ?? "") || 0;
+      const paneLeft = paneRect
+        ? paneRect.left + px(paneStyle?.borderLeftWidth)
+        : page.left;
+      const paneRight = paneRect
+        ? paneRect.right - px(paneStyle?.borderRightWidth)
+        : page.right;
+      const paneBottom = paneRect
+        ? paneRect.bottom - px(paneStyle?.borderBottomWidth)
+        : page.bottom;
+      const x = Math.max(
+        0,
+        Math.max(rect.left, page.left, paneLeft) - bounds.left,
+      );
       const y = Math.max(0, Math.max(rect.top, page.top) - bounds.top);
       const right = Math.min(
         bounds.width,
-        Math.min(rect.right, page.right) - bounds.left,
+        Math.min(rect.right, page.right, paneRight) - bounds.left,
       );
       const bottom = Math.min(
         bounds.height,
-        Math.min(rect.bottom, page.bottom) - bounds.top,
+        Math.min(rect.bottom, page.bottom, paneBottom) - bounds.top,
       );
       if (right <= x || bottom <= y) return [];
       const style = getComputedStyle(node);
@@ -35,12 +53,46 @@ function observeOpenings(glass: HTMLDivElement) {
         Math.min(maxRadius, parseFloat(value) || 0);
       const tl = radius(style.borderTopLeftRadius);
       const tr = radius(style.borderTopRightRadius);
-      const bl = radius(style.borderBottomLeftRadius);
-      const br = radius(style.borderBottomRightRadius);
+      // The glass is a sibling of the panes, so CSS overflow doesn't clip its
+      // openings. Preserve the pane's inner corners even on square Screen stages.
+      const bottomInset = paneBottom - bounds.top - bottom;
+      const paneBottomRadius = (
+        value: string | undefined,
+        sideInset: number,
+        border: number,
+      ) => {
+        const r = Math.max(0, px(value) - border);
+        return sideInset >= r || bottomInset >= r
+          ? 0
+          : r - Math.min(sideInset, bottomInset);
+      };
+      const bottomBorder = px(paneStyle?.borderBottomWidth);
+      const bl = Math.min(
+        maxRadius,
+        Math.max(
+          radius(style.borderBottomLeftRadius),
+          paneBottomRadius(
+            paneStyle?.borderBottomLeftRadius,
+            x + bounds.left - paneLeft,
+            Math.min(bottomBorder, px(paneStyle?.borderLeftWidth)),
+          ),
+        ),
+      );
+      const br = Math.min(
+        maxRadius,
+        Math.max(
+          radius(style.borderBottomRightRadius),
+          paneBottomRadius(
+            paneStyle?.borderBottomRightRadius,
+            paneRight - bounds.left - right,
+            Math.min(bottomBorder, px(paneStyle?.borderRightWidth)),
+          ),
+        ),
+      );
       return [
         `M${x + tl} ${y}H${right - tr}Q${right} ${y} ${right} ${y + tr}` +
-          `V${bottom - br}Q${right} ${bottom} ${right - br} ${bottom}` +
-          `H${x + bl}Q${x} ${bottom} ${x} ${bottom - bl}` +
+          `V${bottom - br}A${br} ${br} 0 0 1 ${right - br} ${bottom}` +
+          `H${x + bl}A${bl} ${bl} 0 0 1 ${x} ${bottom - bl}` +
           `V${y + tl}Q${x} ${y} ${x + tl} ${y}Z`,
       ];
     });
@@ -58,9 +110,14 @@ function observeOpenings(glass: HTMLDivElement) {
   const sizes = new ResizeObserver(schedule);
   sizes.observe(glass);
   function reconcile() {
-    for (const node of targets) sizes.unobserve(node);
+    for (const node of observed) sizes.unobserve(node);
     targets = Array.from(shell.querySelectorAll<HTMLElement>(opening));
-    for (const node of targets) sizes.observe(node);
+    observed = new Set(targets);
+    for (const node of targets) {
+      const pane = node.closest(paneBody);
+      if (pane) observed.add(pane);
+    }
+    for (const node of observed) sizes.observe(node);
     schedule();
   }
   function containsOpening(node: Node) {
