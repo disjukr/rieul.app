@@ -13,6 +13,26 @@
 proc GetDaemonInfo = void -> DaemonInfo throws GetDaemonInfoError
 
 @ description
+| Sets the authenticated daemon's display name. An empty name restores
+| the endpoint-derived default. It does not change the endpoint or identity.
+@ id - 116
+@ stream - unary
+proc SetDaemonName = SetDaemonNameReq -> void throws SetDaemonNameError
+
+struct SetDaemonNameReq {
+  @ id - 1
+  name: string,
+}
+
+union SetDaemonNameError {
+  @ id - 0
+  Failed(
+    @ id - 1
+    message: string,
+  ),
+}
+
+@ description
 | Returns environment-derived daemon defaults. These values are sampled from the
 | daemon host environment and may differ across users, service accounts, and
 | daemon restarts.
@@ -69,6 +89,10 @@ struct DaemonInfo {
   | Epoch millisecond timestamp sampled by the daemon while producing this
   | response.
   serverTimeMs: u53,
+
+  @ id - 7
+  @ description - Explicitly configured display name; omitted when using the endpoint fallback.
+  daemonName?: string,
 }
 
 @ description - Environment-derived defaults visible to the daemon process.

@@ -27,6 +27,7 @@ const overrides = [
     return {
       cluster: () => ({ supported: false, message: "fixture" }),
       refreshCluster: async () => {},
+      refreshDaemonInfo: async () => {},
       closeRpcSession: unused,
       reconnect: unused,
       resetController: unused,

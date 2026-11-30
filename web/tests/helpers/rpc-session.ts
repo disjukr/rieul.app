@@ -12,6 +12,7 @@ export function rpcSessionStub(values: Partial<RpcSession>): RpcSession {
   return {
     cluster: () => ({ supported: false, message: "fixture" }),
     refreshCluster: async () => {},
+    refreshDaemonInfo: async () => {},
     closeRpcSession: unused,
     reconnect: unused,
     resetController: unused,

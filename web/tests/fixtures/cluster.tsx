@@ -8,7 +8,7 @@ import { rpcSessionStub } from "../helpers/rpc-session.ts";
 import { rpcSessionBunja } from "../../src/state/rpc-session.ts";
 import { machineStoreBunja } from "../../src/state/machine-store.ts";
 import { ClusterSection } from "../../src/view/workbench/tool/daemon/cluster.tsx";
-import { ClusterAccessSection } from "../../src/view/workbench/tool/daemon/cluster-access.tsx";
+import { ClientsSection } from "../../src/view/workbench/tool/daemon/index.tsx";
 import type { ClusterStatus } from "../../src/cluster/connection.ts";
 import "../../src/theme.css";
 import { fixture, id } from "../helpers/cluster-history.ts";
@@ -19,9 +19,11 @@ const [status, setStatus] = createSignal<ClusterStatus>({
   message: "Not in a cluster.",
 });
 const counters = { refreshCount: 0, mutationAttempts: 0 };
+const localRemovals: string[] = [];
 Object.assign(window, {
   clusterFixture: {
     counters,
+    localRemovals,
     async management(
       transition: "active" | "sealed" | "awaitingActivation" | "replica",
     ) {
@@ -118,9 +120,23 @@ render(
       ]}
     >
       <TopologyFixture />
-      <section aria-label="Clients">
-        <ClusterAccessSection />
-      </section>
+      <ClientsSection
+        clientsState={{
+          phase: "ready",
+          clients: [
+            {
+              label: "Firefox",
+              clientId: "direct",
+              createdAtUnix: 100,
+              expiresAtUnix: 200,
+            },
+          ],
+        }}
+        onOpenClient={() => {}}
+        onRemoveClient={async (id) => {
+          localRemovals.push(id);
+        }}
+      />
     </TestBunjaStoreProvider>
   ),
   document.getElementById("root")!,

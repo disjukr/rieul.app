@@ -96,6 +96,10 @@ export const machineModalBunja = bunja(() => {
       name:
         untrack(machineName).trim() ||
         inferMachineNameFromUrl(normalizedBaseUrl),
+      nameSource:
+        untrack(machineNameEdited) && untrack(machineName).trim()
+          ? "client"
+          : "daemon",
       baseUrl: normalizedBaseUrl,
     };
     machines.addMachine(machine);
@@ -194,6 +198,7 @@ export const machineModalBunja = bunja(() => {
     machines.updateMachine(selected.id, (machine) => ({
       ...machine,
       name,
+      nameSource: name === machine.name ? machine.nameSource : "client",
       baseUrl: normalizedBaseUrl,
     }));
     setMachineFormError("");

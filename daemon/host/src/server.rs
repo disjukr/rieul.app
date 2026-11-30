@@ -1,6 +1,8 @@
 mod bidi;
 mod cluster_rpc;
+mod daemon_name_rpc;
 mod desktop_rpc;
+mod promotion_rpc;
 mod socket_proxy;
 mod udp_proxy;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -192,6 +194,7 @@ struct RpcSessionState {
     session_id: RpcSessionId,
     authenticated_client_id: Option<String>,
     cluster_principal: Option<(PathBuf, crate::cluster::runtime::client::Principal)>,
+    detached_principal: Option<(PathBuf, String)>,
 }
 
 pub async fn run_system_server(
@@ -1110,6 +1113,7 @@ async fn run_rpc_session(
         udp: Default::default(),
         session_id: next_rpc_session_id(),
         cluster_principal: None,
+        detached_principal: None,
         authenticated_client_id: None,
     }));
     let udp = session_state.lock().await.udp.clone();
@@ -1124,10 +1128,24 @@ async fn run_rpc_session(
         tokio::select! {
             _ = stream_tasks.join_next(), if !stream_tasks.is_empty() => {}
             _=desktop_tick.tick()=>{
-                let cluster_session = session_state.lock().await.cluster_principal.is_some();
+                let (cluster_session, direct_client) = {
+                    let state = session_state.lock().await;
+                    let cluster = state.cluster_principal.is_some() || state.detached_principal.is_some();
+                    (cluster, (!cluster).then(|| state.authenticated_client_id.clone()).flatten())
+                };
                 if cluster_session && !is_authenticated(&session_state).await {
                     session.close(0, b"Cluster authorization expired");
                     return Ok(());
+                }
+                if let Some(client_id) = direct_client {
+                    // Promotion/removal makes the persisted credential unusable
+                    // for new sessions and also tears down existing connections.
+                    let still_paired = client_credentials.lock().await.clients.iter()
+                        .any(|record| record.client_id == client_id && record.expires_at_unix > now_unix());
+                    if !still_paired {
+                        session.close(0, b"Local pairing no longer valid");
+                        return Ok(());
+                    }
                 }
                 desktop_rpc::expire(&desktop, &credentials_path, &client_credentials, &config_path).await;
             }
@@ -1240,6 +1258,7 @@ fn build_rpc_handlers(
 ) -> HostRpcHandlers {
     let mut handlers = RpcHandlers::new()
         .get_daemon_info(HostRpcHandler::get_daemon_info_rpc)
+        .set_daemon_name(HostRpcHandler::set_daemon_name_rpc)
         .get_desktop_capabilities(HostRpcHandler::get_desktop_capabilities_rpc)
         .list_displays(HostRpcHandler::list_displays_rpc)
         .attach_desktop(HostRpcHandler::attach_desktop_rpc)
@@ -1319,9 +1338,13 @@ fn build_rpc_handlers(
             .leave_cluster(HostRpcHandler::leave_cluster_rpc)
             .get_cluster_removal_proof(HostRpcHandler::get_cluster_removal_proof_rpc)
             .get_cluster_peer_challenge(HostRpcHandler::get_cluster_peer_challenge_rpc)
+            .get_detached_client_challenge(HostRpcHandler::get_detached_client_challenge_rpc)
+            .authenticate_detached_client(HostRpcHandler::authenticate_detached_client_rpc)
             .execute_cluster_peer_request(HostRpcHandler::execute_cluster_peer_request_rpc)
             .get_cluster_state(HostRpcHandler::get_cluster_state_rpc)
             .begin_cluster_client_adoption(HostRpcHandler::begin_cluster_client_adoption_rpc)
+            .finalize_cluster_client_promotion(HostRpcHandler::finalize_cluster_client_promotion_rpc)
+            .renew_cluster_client_grant(HostRpcHandler::renew_cluster_client_grant_rpc)
             .complete_cluster_client_adoption(HostRpcHandler::complete_cluster_client_adoption_rpc)
             .get_cluster_client_adoption(HostRpcHandler::get_cluster_client_adoption_rpc)
             .adopt_cluster_client(HostRpcHandler::adopt_cluster_client_rpc)
@@ -2204,7 +2227,8 @@ impl HostRpcHandler {
         let client_credentials_events = self.client_credentials_events.clone();
         let send = self.response_stream();
         let mut send = send.lock().await;
-        stream_clients_subscription(&mut send, client_credentials_events).await
+        let path = crate::cluster::runtime::database_path(&self.config_path);
+        stream_clients_subscription(&mut send, client_credentials_events, path).await
     }
 
     async fn subscribe_trash_items(&mut self, _: ()) -> Result<()> {
@@ -2757,9 +2781,13 @@ async fn stream_terminal_sessions_subscription(
 async fn stream_clients_subscription(
     send: &mut web_transport_quinn::SendStream,
     client_credentials_events: SharedClientCredentialsEvents,
+    cluster_path: Option<PathBuf>,
 ) -> Result<()> {
     let mut receiver = client_credentials_events.subscribe();
-    let mut rows = client_infos_from_credentials(&receiver.borrow().clone());
+    let mut rows = subscription_client_rows(&receiver, cluster_path.as_ref()).await?;
+    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    tick.tick().await;
     write_reqres_message(
         send,
         stream_start_payload_message(ClientsTableEvent::Snapshot { rows: rows.clone() }.encode()),
@@ -2767,15 +2795,34 @@ async fn stream_clients_subscription(
     .await?;
 
     loop {
-        if receiver.changed().await.is_err() {
-            return Ok(());
+        tokio::select! {
+            event = receiver.changed() => {
+                if event.is_err() { return Ok(()); }
+            }
+            _ = tick.tick(), if cluster_path.is_some() => {}
         }
-        let next_rows = client_infos_from_credentials(&receiver.borrow().clone());
+        let next_rows = subscription_client_rows(&receiver, cluster_path.as_ref()).await?;
         if let Some(event) = clients_patch(&rows, &next_rows) {
             write_reqres_message(send, stream_chunk_payload_message(event.encode())).await?;
             rows = next_rows;
         }
     }
+}
+async fn subscription_client_rows(
+    receiver: &watch::Receiver<ClientCredentials>,
+    cluster_path: Option<&PathBuf>,
+) -> Result<Vec<ClientInfo>> {
+    let mut rows = client_infos_from_credentials(&receiver.borrow().clone());
+    if let Some(path) = cluster_path.cloned() {
+        let detached = tokio::task::spawn_blocking(move || {
+            crate::cluster::runtime::detached::clients(&path)
+        }).await?;
+        // Unavailable cluster storage must not hide unrelated direct pairings.
+        if let Ok(detached) = detached {
+            rows.extend(detached);
+        }
+    }
+    Ok(rows)
 }
 
 async fn stream_jobs_subscription(
@@ -4557,12 +4604,13 @@ impl From<RpcResponse> for UnaryRpcOutcome {
 
 impl HostRpcHandler {
     async fn get_daemon_info(&mut self, _: ()) -> Result<UnaryRpcOutcome> {
-        Ok(
-            RpcResponse::GetDaemonInfo(DaemonInfo::current_with_supported_procs(
-                self.rpc_handlers.supported_procs(),
-            ))
-            .into(),
-        )
+        let mut info = DaemonInfo::current_with_supported_procs(self.rpc_handlers.supported_procs());
+        if authenticated_client_id(&self.session_state).await.is_some() {
+            info.daemon_name = rieul_daemon_core::config::read_daemon_name(&self.config_path)
+                .ok()
+                .flatten();
+        }
+        Ok(RpcResponse::GetDaemonInfo(info).into())
     }
 
     async fn get_daemon_environment(&mut self, _: ()) -> Result<UnaryRpcOutcome> {
@@ -4734,31 +4782,30 @@ impl HostRpcHandler {
             pairing
         };
 
-        let mut state =
-            load_runtime_client_credentials(&self.credentials_path, &self.client_credentials)
-                .await?;
-        let existing_record = pairing.client_id.as_deref().and_then(|client_id| {
-            state
-                .clients
-                .iter()
-                .find(|record| record.client_id == client_id)
-                .cloned()
-        });
-        let issued = match existing_record {
-            Some(record) => reissue_client_secret(&record, &pairing.client_label, now),
-            None => issue_client_secret(&pairing.client_label, now),
-        };
-        let client_id = issued.client_id.clone();
-        let client_credential_expires_at_unix = issued.record.expires_at_unix;
-        state.clients.retain(|record| record.client_id != client_id);
-        state.clients.push(issued.record);
-        store_runtime_client_credentials(
+        let mut current = self.client_credentials.lock().await;
+        let response = edit_runtime_client_credentials(
             &self.credentials_path,
-            &self.client_credentials,
             &self.client_credentials_events,
-            state,
-        )
-        .await?;
+            &mut current,
+            |state| {
+                let existing_record = pairing.client_id.as_deref().and_then(|client_id| {
+                    state.clients.iter().find(|record| record.client_id == client_id)
+                });
+                let issued = match existing_record {
+                    Some(record) => reissue_client_secret(record, &pairing.client_label, now),
+                    None => issue_client_secret(&pairing.client_label, now),
+                };
+                let response = CompletePairingResponse {
+                    client_id: issued.client_id,
+                    client_secret: issued.client_secret,
+                    client_credential_expires_at_unix: issued.record.expires_at_unix,
+                };
+                state.clients.retain(|record| record.client_id != response.client_id);
+                state.clients.push(issued.record);
+                (response, true)
+            },
+        )?;
+        drop(current);
 
         if let Some(notifier) = self.pairing_notifier.as_ref() {
             if let Err(err) = notifier.notify_pairing_completed().await {
@@ -4769,39 +4816,45 @@ impl HostRpcHandler {
             }
         }
 
-        Ok(RpcResponse::CompletePairing(CompletePairingResponse {
-            client_id,
-            client_secret: issued.client_secret,
-            client_credential_expires_at_unix,
-        })
-        .into())
+        Ok(RpcResponse::CompletePairing(response).into())
     }
 
     async fn renew_client_credential(&mut self, _: ()) -> Result<UnaryRpcOutcome> {
         let proc_id = ProcId::RenewClientCredential.as_u64();
+        let detached = self.session_state.lock().await.detached_principal.clone();
+        if let Some((path, subject)) = detached {
+            let _credentials = self.client_credentials.lock().await;
+            let expiry = tokio::task::spawn_blocking(move || {
+                crate::cluster::runtime::detached::renew(&path, &subject)
+            }).await?;
+            if let Ok(Some(expires)) = expiry {
+                self.client_credentials_events.send_modify(|_| {});
+                return Ok(RpcResponse::RenewClientCredential(RenewClientCredentialResponse {
+                    client_credential_expires_at_unix: expires,
+                }).into());
+            }
+            return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc_id)));
+        }
         let Some(client_id) = authenticated_client_id(&self.session_state).await else {
             return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc_id)));
         };
         let now = now_unix();
-        let mut state =
-            load_runtime_client_credentials(&self.credentials_path, &self.client_credentials)
-                .await?;
-        let Some(record) = state
-            .clients
-            .iter_mut()
-            .find(|record| record.client_id == client_id)
-        else {
+        let mut current = self.client_credentials.lock().await;
+        let result = edit_runtime_client_credentials(
+            &self.credentials_path,
+            &self.client_credentials_events,
+            &mut current,
+            |state| {
+                let Some(record) = state.clients.iter_mut().find(|record| record.client_id == client_id) else {
+                    return (None, false);
+                };
+                renew_client_credential(record, now);
+                (Some(record.expires_at_unix), true)
+            },
+        )?;
+        let Some(client_credential_expires_at_unix) = result else {
             return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc_id)));
         };
-        renew_client_credential(record, now);
-        let client_credential_expires_at_unix = record.expires_at_unix;
-        store_runtime_client_credentials(
-            &self.credentials_path,
-            &self.client_credentials,
-            &self.client_credentials_events,
-            state,
-        )
-        .await?;
         Ok(
             RpcResponse::RenewClientCredential(RenewClientCredentialResponse {
                 client_credential_expires_at_unix,
@@ -4812,27 +4865,42 @@ impl HostRpcHandler {
 
     async fn remove_client(&mut self, request: RemoveClientReq) -> Result<UnaryRpcOutcome> {
         let proc_id = ProcId::RemoveClient.as_u64();
-        let mut state =
-            load_runtime_client_credentials(&self.credentials_path, &self.client_credentials)
-                .await?;
-        let previous_len = state.clients.len();
-        state
-            .clients
-            .retain(|record| record.client_id != request.client_id);
-        if state.clients.len() == previous_len {
+        if crate::cluster::runtime::detached::is_subject(&request.client_id) {
+            let _credentials = self.client_credentials.lock().await;
+            let Some(path) = crate::cluster::runtime::database_path(&self.config_path) else {
+                return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc_id)));
+            };
+            let removed = tokio::task::spawn_blocking(move || {
+                crate::cluster::runtime::detached::remove(&path, &request.client_id)
+            }).await?;
+            return match removed {
+                Ok(true) => {
+                    self.client_credentials_events.send_modify(|_| {});
+                    Ok(RpcResponse::RemoveClient.into())
+                }
+                Ok(false) => Ok(UnaryRpcOutcome::Message(error_message(proc_id, "not_found", "paired client not found"))),
+                Err(_) => Ok(UnaryRpcOutcome::Message(error_message(proc_id, "operation_failed", "could not remove detached pairing"))),
+            };
+        }
+        let mut current = self.client_credentials.lock().await;
+        let removed = edit_runtime_client_credentials(
+            &self.credentials_path,
+            &self.client_credentials_events,
+            &mut current,
+            |state| {
+                let previous_len = state.clients.len();
+                state.clients.retain(|record| record.client_id != request.client_id);
+                let changed = state.clients.len() != previous_len;
+                (changed, changed)
+            },
+        )?;
+        if !removed {
             return Ok(UnaryRpcOutcome::Message(error_message(
                 proc_id,
                 "not_found",
                 "paired client not found",
             )));
         }
-        store_runtime_client_credentials(
-            &self.credentials_path,
-            &self.client_credentials,
-            &self.client_credentials_events,
-            state,
-        )
-        .await?;
         Ok(RpcResponse::RemoveClient.into())
     }
 
@@ -5176,7 +5244,10 @@ impl HostRpcHandler {
     }
 
     async fn updater_authorized(&self) -> Result<bool> {
-        let cluster_session = self.session_state.lock().await.cluster_principal.is_some();
+        let cluster_session = {
+            let state = self.session_state.lock().await;
+            state.cluster_principal.is_some() || state.detached_principal.is_some()
+        };
         if cluster_session {
             return Ok(is_authenticated(&self.session_state).await);
         }
@@ -5540,6 +5611,8 @@ fn requires_authentication(proc_id: u64) -> bool {
     proc_id != ProcId::GetDaemonInfo.as_u64()
         && proc_id != ProcId::GetClusterPeerChallenge.as_u64()
         && proc_id != ProcId::AuthenticateClusterClient.as_u64()
+        && proc_id != ProcId::GetDetachedClientChallenge.as_u64()
+        && proc_id != ProcId::AuthenticateDetachedClient.as_u64()
         && proc_id != ProcId::ExecuteClusterPeerRequest.as_u64()
         && proc_id != ProcId::ReadClusterJoinHistory.as_u64()
         && proc_id != ProcId::StartPairing.as_u64()
@@ -5624,6 +5697,12 @@ fn notify_trash_changed(trash_events: &SharedTrashEvents) {
 
 async fn is_authenticated(session_state: &SharedRpcSessionState) -> bool {
     let state = session_state.lock().await;
+    if let Some((path, subject)) = state.detached_principal.clone() {
+        drop(state);
+        return tokio::task::spawn_blocking(move || {
+            crate::cluster::runtime::detached::active(&path, &subject).unwrap_or(false)
+        }).await.unwrap_or(false);
+    }
     if let Some((path, principal)) = state.cluster_principal.clone() {
         drop(state);
         return tokio::task::spawn_blocking(move || {
@@ -5792,17 +5871,24 @@ fn clients_patch(previous: &[ClientInfo], next: &[ClientInfo]) -> Option<Clients
     }
 }
 
-async fn store_runtime_client_credentials(
+// Caller retains the shared credential lock through the read and replacement:
+// otherwise an overlapping renewal may restore a just-retired pairing.
+fn edit_runtime_client_credentials<T>(
     credentials_path: &Path,
-    client_credentials: &SharedClientCredentials,
     client_credentials_events: &SharedClientCredentialsEvents,
-    state: ClientCredentials,
-) -> Result<()> {
-    let mut current = client_credentials.lock().await;
-    save_client_credentials(credentials_path, &state)?;
-    *current = state.clone();
-    let _ = client_credentials_events.send(state);
-    Ok(())
+    current: &mut ClientCredentials,
+    edit: impl FnOnce(&mut ClientCredentials) -> (T, bool),
+) -> Result<T> {
+    let mut next = load_client_credentials_or_default(credentials_path)?;
+    let (outcome, changed) = edit(&mut next);
+    if changed {
+        save_client_credentials(credentials_path, &next)?;
+    }
+    if changed || next != *current {
+        *current = next.clone();
+        client_credentials_events.send_replace(next);
+    }
+    Ok(outcome)
 }
 
 fn unauthorized_message(proc_id: u64) -> ReqResMessage {
@@ -6327,6 +6413,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn daemon_name_requires_a_paired_session_and_can_be_cleared() {
+        use rieul_daemon_core::generated::rpc::SetDaemonNameReq;
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("rieul.yaml");
+        let credentials_path = client_credentials_path(&config_path);
+        let credential = issue_client_secret("test browser", now_unix());
+        let client_id = credential.client_id.clone();
+        let credentials = ClientCredentials {
+            clients: vec![credential.record],
+        };
+        save_client_credentials(&credentials_path, &credentials).unwrap();
+        let credentials = Arc::new(Mutex::new(credentials));
+        let invoke = |request, authenticated_client_id| {
+            handle_rpc_messages(
+                vec![request],
+                &config_path,
+                &credentials_path,
+                Arc::new(Mutex::new(SystemConfig::default())),
+                credentials.clone(),
+                test_pairing_challenge(),
+                Arc::new(Mutex::new(RpcSessionState {
+                    authenticated_client_id,
+                    ..RpcSessionState::default()
+                })),
+                test_files(),
+                test_terminals(),
+                None,
+            )
+        };
+        let set_name = |name: &str| {
+            request_message(
+                ProcId::SetDaemonName,
+                Some(SetDaemonNameReq { name: name.into() }.encode()),
+            )
+        };
+        let rejected = invoke(set_name("unauthenticated"), None).await.unwrap();
+        assert!(matches!(rejected[0], ReqResMessage::ResponseUnaryError { .. }));
+        let accepted = invoke(set_name("  Main Studio  "), Some(client_id.clone()))
+            .await
+            .unwrap();
+        assert!(matches!(accepted[0], ReqResMessage::ResponseUnaryOk { .. }));
+        let get_info = || request_message(ProcId::GetDaemonInfo, None);
+        let public = invoke(get_info(), None).await.unwrap();
+        assert_eq!(
+            DaemonInfo::decode(payload(&public[0])).unwrap().daemon_name,
+            None
+        );
+        let paired = invoke(get_info(), Some(client_id.clone())).await.unwrap();
+        assert_eq!(
+            DaemonInfo::decode(payload(&paired[0])).unwrap().daemon_name.as_deref(),
+            Some("Main Studio")
+        );
+        let reset = invoke(set_name(""), Some(client_id.clone()))
+            .await
+            .unwrap();
+        assert!(matches!(reset[0], ReqResMessage::ResponseUnaryOk { .. }));
+        let paired = invoke(get_info(), Some(client_id)).await.unwrap();
+        assert_eq!(
+            DaemonInfo::decode(payload(&paired[0])).unwrap().daemon_name,
+            None
+        );
+    }
+
+    #[tokio::test]
     async fn create_agent_session_reports_unavailable_agent_process() {
         let dir = tempfile::tempdir().unwrap();
         let config_path = dir.path().join("rieul.yaml");
@@ -6366,6 +6516,7 @@ mod tests {
                 udp: Default::default(),
                 session_id: 1,
                 cluster_principal: None,
+                detached_principal: None,
                 authenticated_client_id: Some("arbitrary-client".to_string()),
             })),
             test_files(),
@@ -6460,6 +6611,7 @@ mod tests {
                     udp: Default::default(),
                     session_id: 1,
                     cluster_principal: None,
+                    detached_principal: None,
                     authenticated_client_id: if scenario == "unauthenticated" {
                         None
                     } else {
@@ -6505,6 +6657,7 @@ mod tests {
                 udp: Default::default(),
                 session_id: 1,
                 cluster_principal: None,
+                detached_principal: None,
                 authenticated_client_id: Some("test-client".to_string()),
             })),
             test_files(),
@@ -7211,6 +7364,7 @@ mod tests {
             udp: Default::default(),
             session_id: 0,
             cluster_principal: None,
+            detached_principal: None,
             authenticated_client_id: Some(client_id.clone()),
         }));
 
@@ -7290,6 +7444,7 @@ mod tests {
                 udp: Default::default(),
                 session_id: 0,
                 cluster_principal: None,
+                detached_principal: None,
                 authenticated_client_id: Some(current_client_id.clone()),
             })),
             test_files(),
@@ -7425,6 +7580,7 @@ mod tests {
             udp: Default::default(),
             session_id,
             cluster_principal: None,
+            detached_principal: None,
             authenticated_client_id: None,
         }))
     }

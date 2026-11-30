@@ -17,6 +17,11 @@ type CategoryId = (typeof rpcCategories)[number]["id"];
 // its category. Retired/unknown IDs never inflate a current category's total.
 export const rpcCategoryById: Record<ProcId, CategoryId> = {
   [ProcId.AuthenticateClusterClient]: "daemon",
+  [ProcId.SetDaemonName]: "daemon",
+  [ProcId.FinalizeClusterClientPromotion]: "daemon",
+  [ProcId.RenewClusterClientGrant]: "daemon",
+  [ProcId.AuthenticateDetachedClient]: "daemon",
+  [ProcId.GetDetachedClientChallenge]: "daemon",
   [ProcId.GetDaemonInfo]: "daemon",
   [ProcId.SocketProxy]: "daemon",
   [ProcId.AssociateUdpSocket]: "daemon",

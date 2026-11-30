@@ -1,8 +1,10 @@
 //! Opt-in management and primary-adopted client grants.
 mod adoption;
 pub(crate) mod client;
+pub(crate) mod detached;
 pub(crate) mod join;
 pub(crate) mod peer;
+pub(crate) mod renewal;
 pub(crate) mod worker;
 use super::*;
 use rieul_daemon_core::generated::rpc::*;
@@ -280,7 +282,10 @@ fn database(path: &Path, create: bool) -> Result<ClusterDb, RuntimeError> {
     CREATE TABLE IF NOT EXISTS node_join_scope(id INTEGER PRIMARY KEY CHECK(id=1),expires INTEGER NOT NULL,sync_enabled INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS node_endpoint(id INTEGER PRIMARY KEY CHECK(id=1),local TEXT NOT NULL,root TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS leaving(operation BLOB PRIMARY KEY,cluster BLOB NOT NULL,admission BLOB NOT NULL,UNIQUE(cluster,admission));
-    CREATE TABLE IF NOT EXISTS retired_local(operation BLOB PRIMARY KEY,cluster BLOB NOT NULL,admission BLOB NOT NULL);")?;
+    CREATE TABLE IF NOT EXISTS retired_local(operation BLOB PRIMARY KEY,cluster BLOB NOT NULL,admission BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS detached_history(cluster BLOB NOT NULL,admission BLOB NOT NULL,public BLOB NOT NULL,proof BLOB NOT NULL,PRIMARY KEY(cluster,admission));
+    CREATE TABLE IF NOT EXISTS detached_clients(subject TEXT PRIMARY KEY,cluster BLOB NOT NULL,admission BLOB NOT NULL,grant BLOB NOT NULL,public BLOB NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS detached_clients_archive ON detached_clients(cluster,admission);")?;
     Ok(ClusterDb {
         connection: db,
         _storage: storage,
@@ -747,6 +752,9 @@ fn import(
     } else {
         4
     };
+    if current.phase == 2 && phase == 4 {
+        detached::archive(&tx, &current, &entries)?;
+    }
     tx.execute("UPDATE node SET phase=?1 WHERE id=1", [phase])?;
     tx.commit()?;
     state(path)

@@ -3,9 +3,11 @@ import type { MachineStorage } from "./machine-storage.ts";
 export interface Machine {
   id: string;
   name: string;
+  nameSource?: "daemon" | "client";
   baseUrl: string;
   icon?: MachineIconName;
   cluster?: { id: string; admissionId: string };
+  detached?: { id: string; admissionId: string; grantId: string };
   clientId?: string;
   clientSecret?: string;
   clientCredentialExpiresAtUnix?: number;
@@ -79,7 +81,11 @@ export function inferMachineNameFromUrl(raw: string): string {
   try {
     const hostname = new URL(normalizeMachineUrl(raw)).hostname;
     const firstLabel = hostname.split(".")[0] ?? "";
-    if (hostname.includes(".") && /[a-z]/i.test(firstLabel)) {
+    if (
+      hostname.includes(".") &&
+      !hostname.startsWith("[") &&
+      !/^\d+\.\d+\.\d+\.\d+$/.test(hostname)
+    ) {
       return firstLabel;
     }
     return hostname;
@@ -105,9 +111,11 @@ function normalizeMachine(item: unknown): Machine | undefined {
   }
   try {
     const cluster = normalizeClusterBinding(record.cluster);
-    const baseUrl = cluster
-      ? normalizeClusterBaseUrl(record.baseUrl)
-      : normalizeMachineUrl(record.baseUrl);
+    const detached = normalizeDetachedBinding(record.detached);
+    const baseUrl =
+      cluster || detached
+        ? normalizeClusterBaseUrl(record.baseUrl)
+        : normalizeMachineUrl(record.baseUrl);
     return {
       id: record.id,
       name:
@@ -115,8 +123,13 @@ function normalizeMachine(item: unknown): Machine | undefined {
           ? record.name
           : new URL(baseUrl).hostname,
       baseUrl,
+      nameSource:
+        record.nameSource === "daemon" || record.nameSource === "client"
+          ? record.nameSource
+          : undefined,
       icon: normalizeMachineIcon(record.icon),
       cluster,
+      detached,
       clientId:
         typeof record.clientId === "string" ? record.clientId : undefined,
       clientSecret:
@@ -144,10 +157,20 @@ function normalizeMachineIcon(value: unknown): MachineIconName | undefined {
 function normalizeStoredMachine(machine: Machine): Machine {
   return {
     ...machine,
-    baseUrl: machine.cluster
-      ? normalizeClusterBaseUrl(machine.baseUrl)
-      : normalizeMachineUrl(machine.baseUrl),
+    baseUrl:
+      machine.cluster || machine.detached
+        ? normalizeClusterBaseUrl(machine.baseUrl)
+        : normalizeMachineUrl(machine.baseUrl),
   };
+}
+
+function normalizeDetachedBinding(value: unknown): Machine["detached"] {
+  const binding = normalizeClusterBinding(value);
+  if (!binding) return undefined;
+  const grantId = (value as Record<string, unknown>).grantId;
+  return typeof grantId === "string" && /^[a-f0-9]{64}$/.test(grantId)
+    ? { ...binding, grantId }
+    : undefined;
 }
 
 function normalizeClusterBinding(value: unknown): Machine["cluster"] {

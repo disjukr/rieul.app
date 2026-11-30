@@ -1,7 +1,11 @@
-import { ClusterAccessSection } from "./cluster-access.tsx";
+import { useClusterClientRows } from "./cluster-client-rows.ts";
+import { hex } from "../../../../cluster/trust.ts";
 import { ClusterSection } from "./cluster.tsx";
+import type { Machine } from "../../../../state/machines.ts";
 import { style } from "../../../../zyzz.config.ts";
 import { DaemonVersionRow } from "./updates.tsx";
+import { DaemonNameRow } from "./name.tsx";
+import { ProcId } from "../../../../protocol/generated/rpc.ts";
 import type {
   ClientsTableEvent,
   TerminalSessionInfo,
@@ -9,7 +13,7 @@ import type {
 } from "../../../../protocol/generated/rpc.ts";
 import type { ConnectionState } from "../../../../state/types.ts";
 import type { BreadcrumbItem } from "../../../ui/breadcrumb.tsx";
-import { createSignal, createMemo, createEffect } from "solid-js";
+import { createSignal, createMemo, createEffect, For } from "solid-js";
 
 import { useBunja } from "bunja/solid";
 import { nowBunja } from "../../../../state/now.ts";
@@ -376,6 +380,13 @@ export function DaemonTool() {
               {daemonInfo().phase === "ready" ? (
                 <DaemonInfoView
                   endpoint={machine()?.baseUrl}
+                  daemonName={readyDaemonInfo()!.daemonName}
+                  canEditDaemonName={
+                    isPaired() &&
+                    readyDaemonInfo()!.supportedProcIds.includes(
+                      ProcId.SetDaemonName,
+                    )
+                  }
                   instanceId={readyDaemonInfo()!.instanceId}
                   os={readyDaemonInfo()!.os}
                   serverTimeMs={daemonServerTimeMs()}
@@ -386,7 +397,7 @@ export function DaemonTool() {
                   clientsPageOpen={clientsPageOpen()}
                   clientsState={clientsState()}
                   clientDetailId={clientDetailId()}
-                  currentClientId={machine()?.clientId}
+                  currentClientId={localClientSubject(machine())}
                   terminalSessionsState={terminalSessionsState()}
                   onOpenClient={openClientDetail}
                   onOpenClients={openClientsPage}
@@ -520,6 +531,8 @@ interface DaemonInfoViewProps {
   clientsState: ClientsState;
   currentClientId?: string;
   endpoint?: string;
+  daemonName?: string;
+  canEditDaemonName: boolean;
   instanceId: string;
   onCloseTerminalSession: (terminalSessionId: string) => Promise<void>;
   onOpenClient: (clientId: string) => void;
@@ -586,6 +599,11 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
           <>
             <div {...styles.overviewColumns()}>
               <PropertyList>
+                <DaemonNameRow
+                  name={props.daemonName}
+                  endpoint={props.endpoint}
+                  editable={props.canEditDaemonName}
+                />
                 <PropertyListItem label="Endpoint">
                   <PropertyValue>{props.endpoint ?? "Unknown"}</PropertyValue>
                 </PropertyListItem>
@@ -672,10 +690,16 @@ interface ClientsOverviewContentProps {
   onOpenClients: () => void;
 }
 function ClientsOverviewContent(props: ClientsOverviewContentProps) {
+  const cluster = useClusterClientRows();
+  const clusterCount = () => cluster.grants()?.size ?? 0;
+  const isCurrentGrant = () => {
+    const id = cluster.currentGrant();
+    return Boolean(id && cluster.grants()?.has(id));
+  };
   return (
     <>
       {(() => {
-        if (props.clientsState.phase !== "ready") {
+        if (props.clientsState.phase !== "ready" && !clusterCount()) {
           return <span>{clientsOverviewLabel(props.clientsState)}</span>;
         }
         const currentClient = createMemo(() =>
@@ -688,15 +712,19 @@ function ClientsOverviewContent(props: ClientsOverviewContentProps) {
         if (!currentClient()) {
           return (
             <>
-              <span>{clientsOverviewLabel(props.clientsState)}</span>
-              <span {...styles.clientOverviewMeta()}>
-                This client is not in the daemon client list.
+              <span>
+                {clientsOverviewLabel(props.clientsState, clusterCount())}
               </span>
+              {isCurrentGrant() ? (
+                <span {...styles.clientOverviewMeta()}>
+                  This client has cluster access.
+                </span>
+              ) : null}
             </>
           );
         }
         const otherClientCount = createMemo(
-          () => props.clientsState.clients.length - 1,
+          () => props.clientsState.clients.length + clusterCount() - 1,
         );
         return (
           <>
@@ -742,7 +770,6 @@ function ClientsPage(props: ClientsPageProps) {
               onOpenClient={props.onOpenClient}
               onRemoveClient={props.onRemoveClient}
             />
-            <ClusterAccessSection />
           </section>
         );
       })()}
@@ -771,12 +798,15 @@ interface ClientsSectionProps {
   onOpenClient: (clientId: string) => void;
   onRemoveClient: (clientId: string) => Promise<void>;
 }
-function ClientsSection(props: ClientsSectionProps) {
+export function ClientsSection(props: ClientsSectionProps) {
+  const cluster = useClusterClientRows();
+  const grantIds = createMemo(() => Array.from(cluster.grants()?.keys() ?? []));
+  const localClients = () => props.clientsState.clients;
   return (
     <>
       {(() => {
         return (
-          <section {...styles.procSection()}>
+          <section {...styles.procSection()} aria-label="Clients">
             <div {...styles.procSectionTitle()}>Clients</div>
             {props.clientsState.phase === "error" ? (
               <InlineState
@@ -784,36 +814,70 @@ function ClientsSection(props: ClientsSectionProps) {
               />
             ) : props.clientsState.phase === "loading" ? (
               <InlineState message="Loading clients" />
-            ) : props.clientsState.clients.length === 0 ? (
+            ) : localClients().length === 0 && grantIds().length === 0 ? (
               <InlineState message="No paired clients" />
-            ) : (
+            ) : null}
+            {localClients().length || grantIds().length ? (
               <div {...styles.clientList()}>
-                {props.clientsState.clients.map((client) => (
-                  <ClientListItem
-                    client={client}
-                    currentClientId={props.currentClientId}
-                    onOpenClient={props.onOpenClient}
-                    onRemoveClient={props.onRemoveClient}
-                  />
-                ))}
+                <For each={localClients()}>
+                  {(client) => (
+                    <ClientAccessRow
+                      label={client.label || "Unnamed client"}
+                      id={client.clientId}
+                      scope="This daemon"
+                      current={client.clientId === props.currentClientId}
+                      onOpen={() => props.onOpenClient(client.clientId)}
+                      onRemove={() => props.onRemoveClient(client.clientId)}
+                    />
+                  )}
+                </For>
+                <For each={grantIds()}>
+                  {(id) => {
+                    const grant = () => cluster.grants()?.get(id);
+                    return (
+                      <ClientAccessRow
+                        label={`Cluster client ${id.slice(0, 12)}`}
+                        id={id}
+                        scope="Cluster"
+                        current={cluster.currentGrant() === id}
+                        detail={
+                          grant()
+                            ? `Approved by ${cluster.issuerName(grant()!.issuer)} · Expires ${new Date(grant()!.expires * 1000).toLocaleString()}`
+                            : undefined
+                        }
+                        onRemove={() => cluster.revoke(id)}
+                      />
+                    );
+                  }}
+                </For>
               </div>
-            )}
+            ) : null}
+            <For each={cluster.issues()}>
+              {(issue) => (
+                <p role="alert" {...styles.clientScopeIssue()}>
+                  Unresolved cancellation for approval {hex(issue.grantId)}.{" "}
+                  {issue.requiresActiveMember
+                    ? "An active member must revoke it; the removed issuer cannot finish cancellation automatically."
+                    : "Primary cancellation is pending."}
+                </p>
+              )}
+            </For>
           </section>
         );
       })()}
     </>
   );
 }
-interface ClientListItemProps {
-  client: ClientInfo;
-  currentClientId?: string;
-  onOpenClient: (clientId: string) => void;
-  onRemoveClient: (clientId: string) => Promise<void>;
+interface ClientAccessRowProps {
+  label: string;
+  id: string;
+  scope: "This daemon" | "Cluster";
+  current: boolean;
+  detail?: string;
+  onOpen?: () => void;
+  onRemove: () => Promise<void>;
 }
-function ClientListItem(props: ClientListItemProps) {
-  const isCurrent = createMemo(
-    () => props.client.clientId === props.currentClientId,
-  );
+function ClientAccessRow(props: ClientAccessRowProps) {
   const [removePhase, setRemovePhase] = createSignal<
     "idle" | "confirming" | "removing" | "error"
   >("idle");
@@ -822,32 +886,45 @@ function ClientListItem(props: ClientListItemProps) {
     setRemovePhase("removing");
     setRemoveError(undefined);
     try {
-      await props.onRemoveClient(props.client.clientId);
+      await props.onRemove();
+      setRemovePhase("idle");
     } catch (err) {
       setRemoveError(errorMessage(err));
       setRemovePhase("error");
     }
   }
+  const rowContent = () => (
+    <>
+      <div {...styles.clientNameRow()}>
+        <strong>{props.label}</strong>
+        <em {...styles.clientScopeBadge()}>{props.scope}</em>
+        {props.current ? (
+          <em {...styles.currentClientBadge()}>This client</em>
+        ) : null}
+      </div>
+      <span title={props.id}>{props.detail ?? props.id}</span>
+    </>
+  );
   return (
     <>
       {(() => {
         return (
-          <article {...styles.clientListItem()}>
-            <button
-              type="button"
-              {...styles.clientButton()}
-              onClick={() => props.onOpenClient(props.client.clientId)}
-            >
-              <div {...styles.clientNameRow()}>
-                <strong>{props.client.label || "Unnamed client"}</strong>
-                {isCurrent() ? (
-                  <em {...styles.currentClientBadge()}>This client</em>
-                ) : null}
+          <article {...styles.clientListItem()} aria-label={props.label}>
+            {props.onOpen ? (
+              <button
+                type="button"
+                {...styles.clientButton()}
+                onClick={props.onOpen}
+              >
+                {rowContent()}
+              </button>
+            ) : (
+              <div {...styles.clientButton({ className: "read-only" })}>
+                {rowContent()}
               </div>
-              <span>{props.client.clientId}</span>
-            </button>
+            )}
             <Button
-              aria-label={`Remove ${props.client.label || props.client.clientId}`}
+              aria-label={`Remove ${props.label}`}
               className={styles.clientListRemoveButton().class}
               disabled={removePhase() === "removing"}
               onClick={() => setRemovePhase("confirming")}
@@ -861,7 +938,9 @@ function ClientListItem(props: ClientListItemProps) {
             {removePhase() === "confirming" || removePhase() === "removing" ? (
               <div {...styles.clientListConfirmation()}>
                 <span {...styles.clientListConfirmationMessage()}>
-                  This client will need to pair again.
+                  {props.scope === "Cluster"
+                    ? "Remove this client’s cluster access from every member. Offline members apply the change when they synchronize. Separate direct pairings are not removed."
+                    : "Remove this client’s direct pairing from this daemon only. Cluster access is not changed."}
                 </span>
                 <Button
                   disabled={removePhase() === "removing"}
@@ -1293,13 +1372,28 @@ function commandName(command: string): string {
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
+function localClientSubject(machine?: Machine): string | undefined {
+  if (machine?.clientId && machine.clientSecret) return machine.clientId;
+  const binding = machine?.detached;
+  return (
+    binding &&
+    `detached:${binding.id}:${binding.admissionId}:${binding.grantId}`
+  );
+}
 function clientDetailPendingMessage(clientsState: ClientsState): string {
   if (clientsState.phase === "error") {
     return clientsState.message ?? "Client detail failed";
   }
   return "Loading client detail";
 }
-function clientsOverviewLabel(clientsState: ClientsState): string {
+function clientsOverviewLabel(
+  clientsState: ClientsState,
+  clusterCount = 0,
+): string {
+  if (clusterCount) {
+    const count = clientsState.clients.length + clusterCount;
+    return count === 1 ? "1 client" : `${count} clients`;
+  }
   if (clientsState.phase === "error") {
     return clientsState.message ?? "Client list failed";
   }
@@ -1600,6 +1694,10 @@ namespace styles {
       "&:hover": {
         backgroundColor: "rgb(238 243 251 / 1)",
       },
+      "&.read-only, &.read-only:hover": {
+        cursor: "default",
+        backgroundColor: "transparent",
+      },
     },
     minWidth: "0",
     cursor: "pointer",
@@ -1646,8 +1744,20 @@ namespace styles {
     minWidth: "0",
     display: "flex",
     alignItems: "center",
-    gap: "0.5rem",
+    flexWrap: "wrap",
+    gap: "0.125rem 0.5rem",
   });
+  export const clientScopeBadge = style({
+    flex: "0 0 auto",
+    padding: "1px 7px",
+    borderRadius: "999px",
+    backgroundColor: "rgb(238 243 251 / 1)",
+    color: "rgb(52 64 84 / 1)",
+    fontSize: "12px",
+    fontStyle: "normal",
+    fontWeight: 650,
+  });
+  export const clientScopeIssue = style({ overflowWrap: "anywhere" });
   export const currentClientBadge = style({
     flex: "0 0 auto",
     borderRadius: "999px",

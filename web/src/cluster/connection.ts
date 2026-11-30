@@ -4,6 +4,9 @@ import {
   type ClusterState,
   type ClusterRevocationIssue,
   type AuthenticateClusterClientReq,
+  type ClusterHead,
+  type ClusterMember,
+  type ClusterPeerChallenge,
 } from "../protocol/generated/rpc.ts";
 import type { Machine } from "../state/machines.ts";
 import {
@@ -54,11 +57,82 @@ export async function authenticateCluster(
   )
     throw new Error("Cluster member or grant is no longer valid");
   const nonce = await rpc.getClusterPeerChallenge(transport);
+  const request = await signSessionRequest(
+    saved,
+    target,
+    verified.head,
+    saved.grantId,
+    nonce,
+  );
+  const history = await rpc.authenticateClusterClient(transport, request);
+  await verifyHistory(history, saved.history);
+  return storeHistory(history, saved.grantId);
+}
+export async function authenticateDetached(
+  transport: WebTransport,
+  machine: Machine,
+): Promise<{
+  record: ClusterRecord;
+  binding: NonNullable<Machine["detached"]>;
+}> {
+  const route = machine.detached ?? machine.cluster;
+  if (!route) throw new Error("Missing detached pairing");
+  const saved = await readCluster(route.id);
+  if (!saved?.history) throw new Error("Missing saved cluster identity");
+  const grantId = machine.detached
+    ? Uint8Array.from(machine.detached.grantId.match(/../g)!, (pair) =>
+        parseInt(pair, 16),
+      )
+    : saved.grantId;
+  if (!grantId) throw new Error("Missing saved cluster grant");
+  const pinned = await verifyHistory(saved.history);
+  const removal = pinned.removedMembers.get(route.admissionId);
+  const target = removal?.member ?? pinned.members.get(route.admissionId);
+  if (!target || endpoint(target.endpoint) !== new URL(machine.baseUrl).origin)
+    throw new Error("Unknown detached daemon identity");
+  const nonce = await rpc.getDetachedClientChallenge(transport, {
+    clusterId: pinned.head.clusterId,
+    admissionId: target.admissionId,
+  });
+  const request = await signSessionRequest(
+    saved,
+    target,
+    removal?.prefix ?? pinned.head,
+    grantId,
+    nonce,
+  );
+  const history = await rpc.authenticateDetachedClient(transport, request);
+  const verified = await (history.head.sequence < pinned.head.sequence
+    ? verifyHistory(saved.history, history).then(() => verifyHistory(history))
+    : verifyHistory(history, saved.history));
+  const departed = verified.removedMembers.get(route.admissionId);
+  if (
+    !departed ||
+    departed.prefix.sequence + 1 !== verified.head.sequence ||
+    !same(departed.member.nodePublicKey, target.nodePublicKey)
+  )
+    throw new Error("Missing signed proof of the daemon's departure");
+  return {
+    record: await storeHistory(history),
+    binding: {
+      id: route.id,
+      admissionId: route.admissionId,
+      grantId: hex(grantId),
+    },
+  };
+}
+async function signSessionRequest(
+  saved: ClusterRecord,
+  target: ClusterMember,
+  knownHead: ClusterHead,
+  grantId: Uint8Array,
+  nonce: ClusterPeerChallenge,
+) {
   await verify(
     target.nodePublicKey,
     [
       "rieul.cluster.peer-server.v1",
-      verified.head.clusterId,
+      knownHead.clusterId,
       target.nodePublicKey,
       nonce.connectionId,
       nonce.nonce,
@@ -66,25 +140,24 @@ export async function authenticateCluster(
     nonce.serverProof,
   );
   const request: AuthenticateClusterClientReq = {
-    knownHead: verified.head,
+    knownHead,
     serverAdmissionId: target.admissionId,
     serverPublicKey: target.nodePublicKey,
-    grantId: saved.grantId,
+    grantId,
     clientPublicKey: saved.publicKey,
     nonce: nonce.nonce,
     connectionId: nonce.connectionId,
     signature: new Uint8Array(),
   };
   request.signature = await sign(saved.privateKey, sessionBody(request));
-  const history = await rpc.authenticateClusterClient(transport, request);
-  await verifyHistory(history, saved.history);
-  return storeHistory(history, saved.grantId);
+  return request;
 }
 export async function synchronizeCluster(
   transport: WebTransport,
   machine: Machine,
   supportedProcIds: number[],
   newPairing = false,
+  localOnly = false,
 ): Promise<ClusterStatus> {
   if (!supportedProcIds.includes(ProcId.AuthenticateClusterClient))
     return {
@@ -94,6 +167,13 @@ export async function synchronizeCluster(
     };
   const state = await rpc.getClusterState(transport);
   const issues = await rpc.getClusterRevocationIssues(transport);
+  if (localOnly && state.type === "member") {
+    return {
+      supported: true,
+      state,
+      message: "Paired with this daemon. Cluster access requires approval.",
+    };
+  }
   if (state.type !== "member")
     return {
       supported: true,

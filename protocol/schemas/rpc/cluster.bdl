@@ -510,6 +510,34 @@ struct AuthenticateClusterClientReq {
   signature: bytes,
 }
 
+// Complete promotion on a separate cluster-authenticated session after the
+// browser proves that it also owns this daemon's direct credential.
+@ id - 113
+@ stream - unary
+proc FinalizeClusterClientPromotion = FinalizeClusterClientPromotionReq -> void throws ClusterError
+struct FinalizeClusterClientPromotionReq {
+  @ id - 1
+  clientId: string,
+  @ id - 2
+  clientSecret: string,
+}
+
+// An explicitly detached daemon authenticates a locally retained grant's key.
+// The returned history proves the signed removal to a previously paired client.
+@ id - 114
+@ stream - unary
+proc AuthenticateDetachedClient = AuthenticateClusterClientReq -> ClusterHistory throws ClusterError
+
+@ id - 115
+@ stream - unary
+proc GetDetachedClientChallenge = GetDetachedClientChallengeReq -> ClusterPeerChallenge throws ClusterError
+struct GetDetachedClientChallengeReq {
+  @ id - 1
+  clusterId: bytes,
+  @ id - 2
+  admissionId: bytes,
+}
+
 union ClusterOriginalPrincipal {
   @ id - 1
   LocalPairing(
@@ -528,3 +556,9 @@ union ClusterOriginalPrincipal {
   @ id - 3
   Node,
 }
+
+// A current cluster-authenticated session may extend its own grant on the
+// primary without creating a second grant or direct pairing.
+@ id - 117
+@ stream - unary
+proc RenewClusterClientGrant = void -> ClusterHistory throws ClusterError

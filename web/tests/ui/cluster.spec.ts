@@ -37,7 +37,11 @@ test("cluster creation names full trust before confirmation; unsupported enrollm
   await expect(
     page.getByRole("region", { name: "Cluster", exact: true }),
   ).toContainText("not supported");
-  await expect(page.getByRole("button")).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("region", { name: "Cluster", exact: true })
+      .getByRole("button"),
+  ).toHaveCount(0);
 });
 
 test("another tab's revocation fences automatic expired-grant renewal", async ({
@@ -129,7 +133,7 @@ test("another tab's revocation fences automatic expired-grant renewal", async ({
   await other.close();
 });
 
-test("Cluster overview omits approvals while Clients retains cluster-scoped revocation", async ({
+test("Clients combines direct and cluster access while keeping removal scoped", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -154,38 +158,61 @@ test("Cluster overview omits approvals while Clients retains cluster-scoped revo
       region.getByRole("button", { name: "Revoke cluster approval…" }),
     ).toHaveCount(0);
   }
-  const access = page.getByRole("region", {
-    name: "Cluster access",
-    exact: true,
-  });
-  const summary = access.locator("summary");
-  await summary.focus();
-  await expect(summary).toBeFocused();
-  await summary.hover();
-  await expect(access.getByRole("button")).toHaveCount(0);
-  await summary.click();
-  await expect(access).toContainText("(this browser)");
-  await expect(access).toContainText("Local pairings are managed separately");
-  const revoke = access.getByRole("button", {
-    name: "Revoke cluster approval…",
-  });
-  await revoke.focus();
-  await expect(revoke).toBeFocused();
-  await revoke.hover();
-  await revoke.click();
-  await expect(access).toContainText("This does not remove a local pairing");
-  await expect(access).toContainText("can disconnect its cluster sessions");
-  await access.getByRole("button", { name: "Cancel", exact: true }).click();
+  const clients = page.getByRole("region", { name: "Clients", exact: true });
   await expect(
-    access.getByRole("button", { name: "Confirm", exact: true }),
+    page.getByRole("region", { name: "Cluster access", exact: true }),
   ).toHaveCount(0);
-  await revoke.click();
-  await access.getByRole("button", { name: "Cancel", exact: true }).click();
+  const direct = clients.getByRole("article", { name: "Firefox" });
+  const grant = clients.getByRole("article", { name: /Cluster client/ });
+  await expect(direct).toContainText("This daemon");
+  await expect(grant).toContainText("Cluster");
+  await expect(grant).toContainText("This client");
+  const removeLocal = direct.getByRole("button", { name: "Remove Firefox" });
+  const removeCluster = grant.getByRole("button", {
+    name: /Remove Cluster client/,
+  });
+  await removeCluster.focus();
+  await expect(removeCluster).toBeFocused();
+  await removeCluster.hover();
+  await removeCluster.click();
+  await expect(grant).toContainText("every member");
+  await expect(grant).toContainText(
+    "Separate direct pairings are not removed.",
+  );
+  await grant.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(
+    grant.getByRole("button", { name: "Remove", exact: true }),
+  ).toHaveCount(0);
+  await removeLocal.click();
+  await expect(direct).toContainText("this daemon only");
+  await expect(direct).toContainText("Cluster access is not changed.");
+  await direct.getByRole("button", { name: "Remove", exact: true }).click();
   expect(
-    await access.evaluate((node) => node.scrollWidth <= node.clientWidth),
+    await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            clusterFixture: {
+              localRemovals: string[];
+              counters: { mutationAttempts: number };
+            };
+          }
+        ).clusterFixture.localRemovals,
+    ),
+  ).toEqual(["direct"]);
+  await removeCluster.click();
+  await page.evaluate(() =>
+    (
+      window as unknown as {
+        clusterFixture: { corruptMembership(): void };
+      }
+    ).clusterFixture.corruptMembership(),
+  );
+  await expect(grant).toHaveCount(0);
+  await expect(direct).toBeVisible();
+  expect(
+    await clients.evaluate((node) => node.scrollWidth <= node.clientWidth),
   ).toBe(true);
-  await summary.click();
-  await expect(revoke).toBeHidden();
   await page.evaluate(() =>
     (
       window as unknown as { clusterFixture: { unresolved(): void } }
@@ -194,7 +221,10 @@ test("Cluster overview omits approvals while Clients retains cluster-scoped revo
   await expect(region.getByRole("alert")).toContainText(
     "removed issuer cannot finish cancellation automatically",
   );
-  await expect(access).toHaveCount(0);
+  await expect(grant).toHaveCount(0);
+  await expect(clients.getByRole("alert")).toContainText(
+    "Unresolved cancellation for approval",
+  );
   expect(
     await region.evaluate((node) => node.scrollWidth <= node.clientWidth),
   ).toBe(true);

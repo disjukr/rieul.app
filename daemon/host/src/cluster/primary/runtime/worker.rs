@@ -147,6 +147,53 @@ pub(crate) async fn join_exchange(
     .await
     .map_err(|_| RuntimeError::PrimaryUnavailable)?
 }
+
+pub(crate) async fn verify_renewal_capabilities(
+    check: &renewal::CompatibilityCheck,
+) -> Result<(), RuntimeError> {
+    if check.peers.is_empty() {
+        return Ok(());
+    }
+    let client = web_transport_quinn::ClientBuilder::new()
+        .with_system_roots()
+        .map_err(|_| RuntimeError::PrimaryUnavailable)?;
+    let cluster = check.cluster;
+    let mut probes = tokio::task::JoinSet::new();
+    for (public, url) in check.peers.iter().cloned() {
+        let client = client.clone();
+        probes.spawn(async move {
+            validate_endpoint(&url)?;
+            tokio::time::timeout(Duration::from_secs(6), async {
+                let session = Session(
+                    client.connect(web_transport_quinn::proto::ConnectRequest::new(
+                        url::Url::parse(&url).map_err(|_| RuntimeError::InvalidProof)?
+                    )).await.map_err(|_| RuntimeError::PrimaryUnavailable)?
+                );
+                let challenge = ClusterPeerChallenge::decode(
+                    &unary(&session.0, ProcId::GetClusterPeerChallenge, None).await?
+                ).map_err(|_| RuntimeError::InvalidProof)?;
+                verify(
+                    public,
+                    &peer::server_body(
+                        cluster, public, counter(challenge.connection_id)?, id(&challenge.nonce)?,
+                    ),
+                    &challenge.server_proof,
+                )?;
+                let info = DaemonInfo::decode(
+                    &unary(&session.0, ProcId::GetDaemonInfo, None).await?
+                ).map_err(|_| RuntimeError::InvalidProof)?;
+                if !info.supported_proc_ids.contains(&ProcId::RenewClusterClientGrant.as_u64()) {
+                    return Err(RuntimeError::InvalidState);
+                }
+                Ok(())
+            }).await.map_err(|_| RuntimeError::PrimaryUnavailable)?
+        });
+    }
+    while let Some(result) = probes.join_next().await {
+        result.map_err(|_| RuntimeError::Storage)??;
+    }
+    Ok(())
+}
 async fn join_tick(
     path: &Path,
     client: &web_transport_quinn::Client,

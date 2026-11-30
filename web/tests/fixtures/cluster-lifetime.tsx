@@ -26,14 +26,28 @@ const record = {
   grantId: id(5),
   history: history.history,
 };
+const detachedHistory =
+  recovery === "detached"
+    ? await history.append([1, id(3)], concat(new Uint8Array([1]), id(3)))
+    : undefined;
 const metrics = recovery
-  ? await installClusterRecoveryFixture(record, history, recovery === "bad-key")
+  ? await installClusterRecoveryFixture(
+      record,
+      history,
+      recovery === "bad-key",
+      detachedHistory,
+    )
   : undefined;
 export interface ClusterLifetimeFixture {
   poll(): Promise<void>;
   addExistingPairing(): void;
   recoveryMetrics():
-    | { challenges: number; proofRequests: number; localPairings: number }
+    | {
+        challenges: number;
+        proofRequests: number;
+        localPairings: number;
+        detachedProofs: number;
+      }
     | undefined;
   rename(): void;
   removeMember(): Promise<void>;
@@ -60,7 +74,10 @@ function Fixture() {
       },
       poll: () =>
         store().applyCluster(
-          { ...record, history: history.history },
+          {
+            ...record,
+            history: detachedHistory ? record.history : history.history,
+          },
           recovery ? undefined : "A",
           recovery ? undefined : hex(id(2)),
         ),

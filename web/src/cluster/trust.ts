@@ -99,6 +99,8 @@ export function sessionBody(r: AuthenticateClusterClientReq): CborValue[] {
 export interface VerifiedCluster {
   head: ClusterHead;
   members: Map<string, ClusterMember>;
+  removedMembers: Map<string, { member: ClusterMember; prefix: ClusterHead }>;
+  renewalEnabled: boolean;
   grants: Map<
     string,
     { client: Uint8Array; expires: number; issuer: Uint8Array }
@@ -144,6 +146,9 @@ function mutation(raw: Uint8Array): CborValue[] {
         b(105, 169),
         b(169, 233),
       ];
+    case 5:
+      if (raw.length !== 49) fail();
+      return [5, b(1, 33), n(33), n(41)];
     default:
       return fail();
   }
@@ -181,6 +186,7 @@ export async function verifyHistory(
     string,
     { client: Uint8Array; expires: number; issuer: Uint8Array }
   >();
+  const removedMembers: VerifiedCluster["removedMembers"] = new Map();
   const seen = new Set([hex(g.rootAdmissionId)]),
     revoked = new Set<string>(),
     operations = new Set<string>();
@@ -188,6 +194,7 @@ export async function verifyHistory(
     epoch = 1,
     sequence = 0,
     previous = cluster;
+  let renewalEnabled = false;
   const hashes = [cluster];
   for (const e of history.entries) {
     if (
@@ -238,11 +245,24 @@ export async function verifyHistory(
         seen.add(hex(target));
         break;
       }
-      case 1:
+      case 1: {
         if (same(target, primary)) fail();
+        const member = members.get(hex(target));
+        if (member)
+          removedMembers.set(hex(target), {
+            member,
+            prefix: {
+              clusterId: cluster,
+              managementEpoch: epoch,
+              sequence,
+              entryHash: previous,
+              primaryAdmissionId: primary,
+            },
+          });
         members.delete(hex(target));
         seen.add(hex(target));
         break;
+      }
       case 2:
         if (
           same(target, primary) ||
@@ -298,6 +318,20 @@ export async function verifyHistory(
         revoked.add(hex(target));
         grants.delete(hex(target));
         break;
+      case 5: {
+        const grant = grants.get(hex(target)) ?? fail();
+        const oldExpiry = m[2] as number,
+          expiry = m[3] as number;
+        if (
+          grant.expires !== oldExpiry ||
+          expiry <= oldExpiry ||
+          expiry - oldExpiry > 30 * 24 * 60 * 60
+        )
+          fail();
+        grants.set(hex(target), { ...grant, expires: expiry });
+        renewalEnabled = true;
+        break;
+      }
     }
     previous = await hash([encodeCbor(body), e.signature]);
     sequence = e.sequence;
@@ -321,7 +355,7 @@ export async function verifyHistory(
     )
       fail();
   }
-  return { head, members, grants, hashes };
+  return { head, members, removedMembers, renewalEnabled, grants, hashes };
 }
 export function equalHead(a: ClusterHead, b: ClusterHead) {
   return (

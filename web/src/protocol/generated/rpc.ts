@@ -113,6 +113,11 @@ export enum ProcId {
   ListDisplays = 110,
   SocketProxy = 111,
   AssociateUdpSocket = 112,
+  FinalizeClusterClientPromotion = 113,
+  AuthenticateDetachedClient = 114,
+  GetDetachedClientChallenge = 115,
+  SetDaemonName = 116,
+  RenewClusterClientGrant = 117,
 }
 
 export interface SubscribeWindowDetailReq {
@@ -1161,6 +1166,14 @@ export interface DesktopDisplayInventory {
   displays: DesktopDisplay[];
 }
 
+export interface SetDaemonNameReq {
+  name: string;
+}
+
+export type SetDaemonNameError =
+  | { type: "failed"; message: string }
+;
+
 export interface DaemonInfo {
   supportedProcIds: number[];
   version: string;
@@ -1168,6 +1181,7 @@ export interface DaemonInfo {
   instanceId: string;
   startedAtMs: number;
   serverTimeMs: number;
+  daemonName?: string;
 }
 
 export interface DaemonEnvironment {
@@ -1781,6 +1795,16 @@ export interface AuthenticateClusterClientReq {
   nonce: Uint8Array;
   connectionId: number;
   signature: Uint8Array;
+}
+
+export interface FinalizeClusterClientPromotionReq {
+  clientId: string;
+  clientSecret: string;
+}
+
+export interface GetDetachedClientChallengeReq {
+  clusterId: Uint8Array;
+  admissionId: Uint8Array;
 }
 
 export type ClusterOriginalPrincipal =
@@ -3726,6 +3750,66 @@ export const associateUdpSocketProc: ProcCodec<UdpAssociationRequest, UdpAssocia
   decodeError: decodeUdpAssociationErrorValue,
 };
 
+export const finalizeClusterClientPromotionProc: ProcCodec<FinalizeClusterClientPromotionReq, undefined, ClusterError> = {
+  id: ProcId.FinalizeClusterClientPromotion,
+  name: "FinalizeClusterClientPromotion",
+  stream: "unary",
+  requestType: "FinalizeClusterClientPromotionReq",
+  responseType: "void",
+  errorType: "ClusterError",
+  encodeRequest: encodeFinalizeClusterClientPromotionReqValue,
+  decodeResponse: decodeVoidValue,
+  decodeError: decodeClusterErrorValue,
+};
+
+export const authenticateDetachedClientProc: ProcCodec<AuthenticateClusterClientReq, ClusterHistory, ClusterError> = {
+  id: ProcId.AuthenticateDetachedClient,
+  name: "AuthenticateDetachedClient",
+  stream: "unary",
+  requestType: "AuthenticateClusterClientReq",
+  responseType: "ClusterHistory",
+  errorType: "ClusterError",
+  encodeRequest: encodeAuthenticateClusterClientReqValue,
+  decodeResponse: decodeClusterHistoryValue,
+  decodeError: decodeClusterErrorValue,
+};
+
+export const getDetachedClientChallengeProc: ProcCodec<GetDetachedClientChallengeReq, ClusterPeerChallenge, ClusterError> = {
+  id: ProcId.GetDetachedClientChallenge,
+  name: "GetDetachedClientChallenge",
+  stream: "unary",
+  requestType: "GetDetachedClientChallengeReq",
+  responseType: "ClusterPeerChallenge",
+  errorType: "ClusterError",
+  encodeRequest: encodeGetDetachedClientChallengeReqValue,
+  decodeResponse: decodeClusterPeerChallengeValue,
+  decodeError: decodeClusterErrorValue,
+};
+
+export const setDaemonNameProc: ProcCodec<SetDaemonNameReq, undefined, SetDaemonNameError> = {
+  id: ProcId.SetDaemonName,
+  name: "SetDaemonName",
+  stream: "unary",
+  requestType: "SetDaemonNameReq",
+  responseType: "void",
+  errorType: "SetDaemonNameError",
+  encodeRequest: encodeSetDaemonNameReqValue,
+  decodeResponse: decodeVoidValue,
+  decodeError: decodeSetDaemonNameErrorValue,
+};
+
+export const renewClusterClientGrantProc: ProcCodec<undefined, ClusterHistory, ClusterError> = {
+  id: ProcId.RenewClusterClientGrant,
+  name: "RenewClusterClientGrant",
+  stream: "unary",
+  requestType: "void",
+  responseType: "ClusterHistory",
+  errorType: "ClusterError",
+  encodeRequest: encodeVoidValue,
+  decodeResponse: decodeClusterHistoryValue,
+  decodeError: decodeClusterErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -3837,6 +3921,11 @@ export const procs = {
   [ProcId.ListDisplays]: listDisplaysProc,
   [ProcId.SocketProxy]: socketProxyProc,
   [ProcId.AssociateUdpSocket]: associateUdpSocketProc,
+  [ProcId.FinalizeClusterClientPromotion]: finalizeClusterClientPromotionProc,
+  [ProcId.AuthenticateDetachedClient]: authenticateDetachedClientProc,
+  [ProcId.GetDetachedClientChallenge]: getDetachedClientChallengeProc,
+  [ProcId.SetDaemonName]: setDaemonNameProc,
+  [ProcId.RenewClusterClientGrant]: renewClusterClientGrantProc,
 } as const;
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -8550,6 +8639,41 @@ export function decodeDesktopDisplayInventoryValue(value: CborValue): DesktopDis
   };
 }
 
+export function encodeSetDaemonNameReqValue(value: SetDaemonNameReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.name, "SetDaemonNameReq.name")));
+  return fields;
+}
+
+export function decodeSetDaemonNameReqValue(value: CborValue): SetDaemonNameReq {
+  const fields = expectMap(value);
+  return {
+    name: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+  };
+}
+
+export function encodeSetDaemonNameErrorValue(value: SetDaemonNameError): CborValue {
+  switch (value.type) {
+    case "failed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "SetDaemonNameError.Failed.message")));
+      return [0, fields];
+    }
+  }
+}
+
+export function decodeSetDaemonNameErrorValue(value: CborValue): SetDaemonNameError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 0:
+      return {
+        type: "failed",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown SetDaemonNameError variant ${variantId}`);
+}
+
 export function encodeDaemonInfoValue(value: DaemonInfo): CborValue {
   const fields = new Map<number, CborValue>();
   fields.set(1, required(value.supportedProcIds, "DaemonInfo.supportedProcIds").map((item) => u53(item)));
@@ -8558,6 +8682,7 @@ export function encodeDaemonInfoValue(value: DaemonInfo): CborValue {
   fields.set(4, text(required(value.instanceId, "DaemonInfo.instanceId")));
   fields.set(5, u53(required(value.startedAtMs, "DaemonInfo.startedAtMs")));
   fields.set(6, u53(required(value.serverTimeMs, "DaemonInfo.serverTimeMs")));
+  if (value.daemonName !== undefined) fields.set(7, text(value.daemonName));
   return fields;
 }
 
@@ -8570,6 +8695,7 @@ export function decodeDaemonInfoValue(value: CborValue): DaemonInfo {
     instanceId: fieldOrDefault(fields.get(4), (value) => textValue(value), () => ""),
     startedAtMs: fieldOrDefault(fields.get(5), (value) => integer(value), () => 0),
     serverTimeMs: fieldOrDefault(fields.get(6), (value) => integer(value), () => 0),
+    daemonName: optionalField(fields.get(7), (value) => textValue(value)),
   };
 }
 
@@ -11031,6 +11157,36 @@ export function decodeAuthenticateClusterClientReqValue(value: CborValue): Authe
     nonce: fieldOrDefault(fields.get(6), (value) => bytesValue(value), () => new Uint8Array()),
     connectionId: fieldOrDefault(fields.get(7), (value) => integer(value), () => 0),
     signature: fieldOrDefault(fields.get(8), (value) => bytesValue(value), () => new Uint8Array()),
+  };
+}
+
+export function encodeFinalizeClusterClientPromotionReqValue(value: FinalizeClusterClientPromotionReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.clientId, "FinalizeClusterClientPromotionReq.clientId")));
+  fields.set(2, text(required(value.clientSecret, "FinalizeClusterClientPromotionReq.clientSecret")));
+  return fields;
+}
+
+export function decodeFinalizeClusterClientPromotionReqValue(value: CborValue): FinalizeClusterClientPromotionReq {
+  const fields = expectMap(value);
+  return {
+    clientId: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    clientSecret: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+  };
+}
+
+export function encodeGetDetachedClientChallengeReqValue(value: GetDetachedClientChallengeReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, bytes(required(value.clusterId, "GetDetachedClientChallengeReq.clusterId")));
+  fields.set(2, bytes(required(value.admissionId, "GetDetachedClientChallengeReq.admissionId")));
+  return fields;
+}
+
+export function decodeGetDetachedClientChallengeReqValue(value: CborValue): GetDetachedClientChallengeReq {
+  const fields = expectMap(value);
+  return {
+    clusterId: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+    admissionId: fieldOrDefault(fields.get(2), (value) => bytesValue(value), () => new Uint8Array()),
   };
 }
 
@@ -14659,6 +14815,19 @@ function defaultDesktopDisplayInventory(): DesktopDisplayInventory {
   };
 }
 
+function defaultSetDaemonNameReq(): SetDaemonNameReq {
+  return {
+    name: "",
+  };
+}
+
+function defaultSetDaemonNameError(): SetDaemonNameError {
+  return {
+    type: "failed",
+    message: "",
+  };
+}
+
 function defaultDaemonInfo(): DaemonInfo {
   return {
     supportedProcIds: [],
@@ -15371,6 +15540,20 @@ function defaultAuthenticateClusterClientReq(): AuthenticateClusterClientReq {
     nonce: new Uint8Array(),
     connectionId: 0,
     signature: new Uint8Array(),
+  };
+}
+
+function defaultFinalizeClusterClientPromotionReq(): FinalizeClusterClientPromotionReq {
+  return {
+    clientId: "",
+    clientSecret: "",
+  };
+}
+
+function defaultGetDetachedClientChallengeReq(): GetDetachedClientChallengeReq {
+  return {
+    clusterId: new Uint8Array(),
+    admissionId: new Uint8Array(),
   };
 }
 

@@ -80,6 +80,37 @@ export const machineStoreBunja = bunja(() => {
       ({ clientSecret: _clientSecret, ...machine }) => machine,
     );
   }
+  function finishPromotion(
+    machineId: string,
+    clientId: string,
+    secret: string,
+  ) {
+    updateMachine(machineId, (machine) => {
+      if (machine.clientId !== clientId || machine.clientSecret !== secret)
+        return machine;
+      return {
+        ...machine,
+        clientId: undefined,
+        clientSecret: undefined,
+        clientCredentialExpiresAtUnix: undefined,
+      };
+    });
+  }
+  function markDetached(
+    machineId: string,
+    binding: NonNullable<Machine["detached"]>,
+  ) {
+    updateMachine(machineId, (machine) =>
+      machine.detached?.id === binding.id &&
+      machine.detached.admissionId === binding.admissionId &&
+      machine.detached.grantId === binding.grantId
+        ? machine
+        : machine.cluster?.id === binding.id &&
+            machine.cluster.admissionId === binding.admissionId
+          ? { ...machine, cluster: undefined, detached: binding }
+          : machine,
+    );
+  }
   function setMachineCredentialExpiry(
     machineId: string,
     clientCredentialExpiresAtUnix: number,
@@ -88,6 +119,24 @@ export const machineStoreBunja = bunja(() => {
       ...machine,
       clientCredentialExpiresAtUnix,
     }));
+  }
+  function setReportedDaemonName(machineId: string, name: string | undefined) {
+    setMachines((current) => {
+      const machine = getMachine(current, machineId);
+      if (!machine || machine.nameSource === "client") return current;
+      const fallback = inferMachineNameFromUrl(machine.baseUrl);
+      const legacyGenerated =
+        machine.id.startsWith("cluster:") &&
+        (machine.name === fallback ||
+          machine.name === new URL(machine.baseUrl).host);
+      if (machine.nameSource !== "daemon" && !legacyGenerated) return current;
+      const next = name?.trim() || fallback;
+      if (!next || (machine.name === next && machine.nameSource === "daemon"))
+        return current;
+      return current.map((item) =>
+        item === machine ? { ...item, name: next, nameSource: "daemon" } : item,
+      );
+    });
   }
   function requestPairingForMachine(machineId: string) {
     setPendingPairMachineId(machineId);
@@ -174,6 +223,20 @@ export const machineStoreBunja = bunja(() => {
       let next = bound.flatMap((m) => {
         const binding = m.cluster;
         if (
+          binding?.id === record.id &&
+          verified.removedMembers.has(binding.admissionId)
+        ) {
+          // Keep the trusted address and signing identity while we prove local
+          // access to the departed daemon; a signed removal alone grants nothing.
+          return [
+            {
+              ...m,
+              cluster: undefined,
+              detached: { ...binding, grantId: hex(record.grantId!) },
+            },
+          ];
+        }
+        if (
           !binding ||
           binding.id !== record.id ||
           (authorized && verified.members.has(binding.admissionId))
@@ -218,7 +281,7 @@ export const machineStoreBunja = bunja(() => {
             next.find((m) => m !== generated && isBound(m)) ??
             (originCounts.get(baseUrl) === 1
               ? next.find((m) => {
-                  if (m.cluster) return false;
+                  if (m.cluster || m.detached) return false;
                   const url = new URL(m.baseUrl);
                   return (
                     !url.username &&
@@ -244,6 +307,7 @@ export const machineStoreBunja = bunja(() => {
           if (next.some(isBound)) {
             if (
               generated &&
+              !generated.nameSource &&
               generated.name === new URL(generated.baseUrl).host
             ) {
               const name = inferMachineNameFromUrl(generated.baseUrl);
@@ -255,6 +319,7 @@ export const machineStoreBunja = bunja(() => {
           next.push({
             id,
             name: inferMachineNameFromUrl(baseUrl),
+            nameSource: "daemon",
             baseUrl,
             cluster: { id: record.id, admissionId },
           });
@@ -285,7 +350,10 @@ export const machineStoreBunja = bunja(() => {
     updateMachine,
     setMachineCredentials,
     clearMachineCredentials,
+    finishPromotion,
+    markDetached,
     setMachineCredentialExpiry,
+    setReportedDaemonName,
     requestPairingForMachine,
     clearPendingPairMachine,
     deleteSelectedMachine,
@@ -328,6 +396,8 @@ function saveSelectedMachineId(
 }
 export function isPaired(machine?: Machine): boolean {
   return Boolean(
-    machine?.cluster || (machine?.clientId && machine?.clientSecret),
+    machine?.cluster ||
+      machine?.detached ||
+      (machine?.clientId && machine?.clientSecret),
   );
 }

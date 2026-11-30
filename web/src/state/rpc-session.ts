@@ -1,9 +1,11 @@
 import {
   authenticateCluster,
+  authenticateDetached,
   synchronizeCluster,
   type ClusterStatus,
 } from "../cluster/connection.ts";
-import type { ClusterRecord } from "../cluster/storage.ts";
+import { storeHistory, type ClusterRecord } from "../cluster/storage.ts";
+import { endpoint, hex, verifyHistory } from "../cluster/trust.ts";
 import {
   createSignal,
   createMemo,
@@ -25,14 +27,17 @@ import {
 import {
   associateUdpSocket,
   completePairing,
+  finalizeClusterClientPromotion,
   getDaemonInfo,
   renewClientCredential,
+  renewClusterClientGrant,
   startPairing,
 } from "../protocol/generated/client.ts";
 import type {
   DaemonInfo,
   UdpAddressFamily,
 } from "../protocol/generated/rpc.ts";
+import { ProcId } from "../protocol/generated/rpc.ts";
 import {
   createUdpAssociations,
   type UdpAssociation,
@@ -70,6 +75,10 @@ interface ManagedRpcSession {
   generation: number;
   localPairing?: boolean;
   authenticatedClientId?: string;
+  detached?: boolean;
+  promotionInFlight?: boolean;
+  clusterLifecycleInFlight?: boolean;
+  clusterRenewRetryAt?: number;
   datagrams: DatagramRuntime;
   credentialRenewalStarted: boolean;
   renewalTimer?: ReturnType<typeof setInterval>;
@@ -105,8 +114,9 @@ interface RpcSessionState {
   cluster: ClusterStatus;
 }
 interface RpcSessionController {
-  retryNewClusterRoute: () => void;
+  retryNewClusterRoute: (detached?: boolean) => void;
   refreshCluster: () => Promise<void>;
+  refreshDaemonInfo: () => Promise<void>;
   close: () => void;
   closeRpcSession: () => void;
   completePairingSession: (code: string) => ReturnType<typeof completePairing>;
@@ -129,7 +139,17 @@ interface RpcSessionControllerEnv {
     sourceAdmission?: string,
   ) => Promise<void>;
   getMachine: () => Machine | undefined;
+  finishPromotion: (
+    machineId: string,
+    clientId: string,
+    secret: string,
+  ) => void;
+  markDetached: (
+    machineId: string,
+    binding: NonNullable<Machine["detached"]>,
+  ) => void;
   machineId: string;
+  setReportedDaemonName: (machineId: string, name: string | undefined) => void;
   onAuthenticatedSessionInvalidated: () => void;
   setMachineCredentialExpiry: (
     machineId: string,
@@ -232,16 +252,18 @@ export const rpcSessionBunja = bunja(() => {
           },
         };
         createEffect(
-          () => machineState.machine()?.cluster,
+          () => {
+            const machine = machineState.machine();
+            return machine?.cluster ?? machine?.detached;
+          },
           (binding, previous) => {
-            if (
-              binding &&
-              (binding.id !== previous?.id ||
-                binding.admissionId !== previous?.admissionId)
-            )
+            if (binding && binding !== previous)
               queueMicrotask(() => {
-                if (untrack(machineState.machine)?.cluster === binding)
-                  controller.retryNewClusterRoute();
+                const machine = untrack(machineState.machine);
+                if ((machine?.cluster ?? machine?.detached) === binding)
+                  controller.retryNewClusterRoute(
+                    machine?.detached === binding,
+                  );
               });
           },
         );
@@ -257,10 +279,13 @@ export const rpcSessionBunja = bunja(() => {
   ): RpcSessionControllerEnv {
     return {
       applyCluster: machines.applyCluster,
+      finishPromotion: machines.finishPromotion,
+      markDetached: machines.markDetached,
       getMachine: () => machines.findMachine(machineId),
       machineId,
       onAuthenticatedSessionInvalidated,
       setMachineCredentialExpiry: machines.setMachineCredentialExpiry,
+      setReportedDaemonName: machines.setReportedDaemonName,
     };
   }
   function closeRpcSession() {
@@ -284,6 +309,7 @@ export const rpcSessionBunja = bunja(() => {
   return {
     cluster: () => rpcSession().cluster,
     refreshCluster: () => controller().refreshCluster(),
+    refreshDaemonInfo: () => controller().refreshDaemonInfo(),
     closeRpcSession,
     connection,
     daemonInfo,
@@ -370,9 +396,12 @@ function createRpcSessionController(
     initialRpcSessionState(),
   );
   const rpcController: RpcSessionController = {
-    retryNewClusterRoute() {
+    retryNewClusterRoute(detached) {
       const current = state();
       if (
+        (detached &&
+          managed?.authenticatedClientId?.startsWith("cluster:") &&
+          !managed.detached) ||
         (paused &&
           current.daemonInfo.phase === "error" &&
           current.daemonInfo.needsPairing) ||
@@ -385,6 +414,8 @@ function createRpcSessionController(
         reconnect();
     },
     refreshCluster,
+    refreshDaemonInfo: () =>
+      refreshDaemonInfoForCurrentMachine({ loadingAlreadySet: true }),
     close,
     closeRpcSession,
     completePairingSession,
@@ -421,7 +452,9 @@ function createRpcSessionController(
     const machine = currentMachine();
     if (
       !machine ||
-      (!machine.cluster && (!machine.clientId || !machine.clientSecret))
+      (!machine.cluster &&
+        !machine.detached &&
+        (!machine.clientId || !machine.clientSecret))
     ) {
       throw new Error("missing paired client credentials");
     }
@@ -520,7 +553,9 @@ function createRpcSessionController(
     if (current?.baseUrl === machine.baseUrl) machine = current;
     if (
       !localPairing &&
-      (machine.cluster || (machine.clientId && machine.clientSecret))
+      (machine.cluster ||
+        machine.detached ||
+        (machine.clientId && machine.clientSecret))
     ) {
       try {
         await authenticateManagedSession(session, machine);
@@ -552,15 +587,18 @@ function createRpcSessionController(
     if (
       closed ||
       session.generation !== sessionGeneration ||
-      !machine?.clientId ||
-      !machine.clientSecret ||
-      session.authenticatedClientId !== machine.clientId
+      !machine ||
+      (!session.detached &&
+        (!machine.clientId ||
+          !machine.clientSecret ||
+          session.authenticatedClientId !== machine.clientId))
     )
       return;
     try {
       const renewal = await renewClientCredential(session.transport);
       if (closed || session.generation !== sessionGeneration) return;
       if (
+        !session.detached &&
         currentMachine()?.clientId === session.authenticatedClientId &&
         currentMachine()?.clientSecret === machine.clientSecret
       ) {
@@ -608,7 +646,9 @@ function createRpcSessionController(
     if (!machine) throw new Error("missing machine");
     // Explicit local re-pairing is a separate authentication path, including
     // when the saved cluster route is unavailable or already authenticated.
-    const localPairing = Boolean(machine.cluster && !machine.clientSecret);
+    const localPairing = Boolean(
+      (machine.cluster || machine.detached) && !machine.clientSecret,
+    );
     if (localPairing) {
       invalidateSession();
       paused = false;
@@ -666,6 +706,7 @@ function createRpcSessionController(
     session: ManagedRpcSession,
     machine: Machine,
   ): Promise<void> {
+    if (session.detached) return;
     if (
       machine.cluster &&
       session.authenticatedClientId === clusterIdentity(machine.cluster)
@@ -684,11 +725,11 @@ function createRpcSessionController(
         if (
           !isInvalidCredentialsError(error) ||
           current?.baseUrl !== machine.baseUrl ||
-          !current.cluster
+          (!current.cluster && !current.detached)
         )
           throw error;
         try {
-          await authenticateManagedSessionWithCluster(session, current);
+          await authenticateManagedSessionWithKey(session, current);
           return;
         } catch {
           // With neither form of authorization accepted, keep the normal
@@ -697,23 +738,61 @@ function createRpcSessionController(
         }
       }
     }
-    if (!machine.cluster) throw new Error("missing paired client credentials");
-    await authenticateManagedSessionWithCluster(session, machine);
+    if (!machine.cluster && !machine.detached)
+      throw new Error("missing paired client credentials");
+    await authenticateManagedSessionWithKey(session, machine);
   }
   function clusterIdentity(binding: NonNullable<Machine["cluster"]>) {
     return `cluster:${binding.id}:${binding.admissionId}`;
   }
-  async function authenticateManagedSessionWithCluster(
+  async function authenticateManagedSessionWithKey(
     session: ManagedRpcSession,
     machine: Machine,
   ) {
     if (closed || session.closed || session.generation !== sessionGeneration)
       throw new Error("RPC session was closed");
-    const record = await authenticateCluster(session.transport, machine);
-    if (closed || session.closed || session.generation !== sessionGeneration)
-      throw new Error("RPC session was closed");
-    session.authenticatedClientId = clusterIdentity(machine.cluster!);
-    await env.applyCluster(record);
+    if (machine.cluster) {
+      try {
+        const record = await authenticateCluster(session.transport, machine);
+        if (
+          closed ||
+          session.closed ||
+          session.generation !== sessionGeneration
+        )
+          throw new Error("RPC session was closed");
+        session.authenticatedClientId = clusterIdentity(machine.cluster);
+        await env.applyCluster(record);
+        return;
+      } catch (error) {
+        if (
+          closed ||
+          session.closed ||
+          session.generation !== sessionGeneration ||
+          session.authenticatedClientId
+        )
+          throw error;
+        try {
+          await openDetached();
+          return;
+        } catch {
+          throw error;
+        }
+      }
+    }
+    await openDetached();
+    async function openDetached() {
+      const { record, binding } = await authenticateDetached(
+        session.transport,
+        machine,
+      );
+      if (closed || session.closed || session.generation !== sessionGeneration)
+        throw new Error("RPC session was closed");
+      session.authenticatedClientId = `detached:${binding.id}:${binding.admissionId}:${binding.grantId}`;
+      session.detached = true;
+      startCredentialRenewalLoop(session);
+      env.markDetached(machine.id, binding);
+      await env.applyCluster(record);
+    }
   }
   async function authenticateManagedSessionWithCredential(
     session: ManagedRpcSession,
@@ -747,6 +826,11 @@ function createRpcSessionController(
       if (closed || generation !== sessionGeneration) return;
       const daemonInfo = await getDaemonInfo(session.transport);
       if (closed || generation !== sessionGeneration) return;
+      if (
+        session.authenticatedClientId &&
+        daemonInfo.supportedProcIds.includes(ProcId.SetDaemonName)
+      )
+        env.setReportedDaemonName(env.machineId, daemonInfo.daemonName);
       setState((state) => ({
         ...state,
         daemonInfo: {
@@ -796,6 +880,7 @@ function createRpcSessionController(
           : { ...machine, clientId: undefined, clientSecret: undefined },
         info.supportedProcIds,
         session.newPairing,
+        session.detached,
       );
       if (closed || session.closed || session.generation !== sessionGeneration)
         return;
@@ -816,6 +901,14 @@ function createRpcSessionController(
       if (closed || session.closed || session.generation !== sessionGeneration)
         return;
       setState((current) => ({ ...current, cluster: status }));
+      if (status.state?.type === "member" && status.record?.grantId)
+        void refreshClusterAccessLifecycle(
+          session,
+          machine,
+          status.record,
+          hex(status.state.localAdmissionId),
+          info,
+        );
     } catch (error) {
       if (
         !closed &&
@@ -837,6 +930,143 @@ function createRpcSessionController(
         session.generation === sessionGeneration
       )
         session.clusterTimer = setTimeout(() => void refreshCluster(), 5000);
+    }
+  }
+  async function refreshClusterAccessLifecycle(
+    session: ManagedRpcSession,
+    machine: Machine,
+    record: ClusterRecord,
+    admissionId: string,
+    info: DaemonInfo,
+  ) {
+    if (session.clusterLifecycleInFlight || !record.history || !record.grantId)
+      return;
+    session.clusterLifecycleInFlight = true;
+    const binding = { id: record.id, admissionId };
+    const current = () =>
+      !closed && session.generation === sessionGeneration && !session.closed;
+    try {
+      let verified = await verifyHistory(record.history);
+      const grant = verified.grants.get(hex(record.grantId));
+      const now = Date.now();
+      if (!grant || grant.expires * 1000 <= now || !current()) return;
+      if (
+        info.supportedProcIds.includes(ProcId.RenewClusterClientGrant) &&
+        (session.clusterRenewRetryAt ?? 0) <= now &&
+        (!verified.renewalEnabled ||
+          grant.expires * 1000 - now <= 14 * 24 * 3600 * 1000)
+      ) {
+        session.clusterRenewRetryAt =
+          now + (verified.renewalEnabled ? 60_000 : 300_000);
+        const primaryId = hex(verified.head.primaryAdmissionId);
+        const member = verified.members.get(primaryId);
+        if (member) {
+          if (
+            primaryId === admissionId &&
+            session.authenticatedClientId === clusterIdentity(binding)
+          ) {
+            const history = await renewClusterClientGrant(session.transport);
+            await verifyHistory(history, record.history);
+            record = await storeHistory(history, record.grantId);
+          } else {
+            const primary = {
+              id: machine.id,
+              name: machine.name,
+              baseUrl: endpoint(member.endpoint),
+              cluster: { id: record.id, admissionId: primaryId },
+            };
+            const controller = new AbortController();
+            let fresh: WebTransport | undefined;
+            const timer = setTimeout(() => {
+              controller.abort();
+              if (fresh) closeProtocolWebTransport(fresh);
+            }, 10_000);
+            try {
+              fresh = await openWebTransport(
+                primary,
+                undefined,
+                controller.signal,
+              );
+              await authenticateCluster(fresh, primary);
+              if (!current() || controller.signal.aborted) return;
+              const history = await renewClusterClientGrant(fresh);
+              await verifyHistory(history, record.history);
+              record = await storeHistory(history, record.grantId);
+            } finally {
+              clearTimeout(timer);
+              if (fresh) closeProtocolWebTransport(fresh);
+            }
+          }
+          if (!current()) return;
+          if (record.history) {
+            verified = await verifyHistory(record.history);
+            await env.applyCluster(record);
+          }
+        }
+      }
+      if (
+        verified.renewalEnabled &&
+        current() &&
+        info.supportedProcIds.includes(ProcId.FinalizeClusterClientPromotion)
+      )
+        await promoteLocalPairing(session, machine, binding);
+    } catch {
+      // The live grant remains usable. Unknown/mixed versions, an unavailable
+      // primary or a failed cutover must never discard the direct pairing.
+    } finally {
+      session.clusterLifecycleInFlight = false;
+    }
+  }
+  async function promoteLocalPairing(
+    session: ManagedRpcSession,
+    machine: Machine,
+    binding: NonNullable<Machine["cluster"]>,
+  ) {
+    const { clientId, clientSecret } = machine;
+    if (!clientId || !clientSecret || session.promotionInFlight) return;
+    const stillCurrent = () =>
+      !closed &&
+      session.generation === sessionGeneration &&
+      currentMachine()?.baseUrl === machine.baseUrl &&
+      currentMachine()?.clientId === clientId &&
+      currentMachine()?.clientSecret === clientSecret;
+    const controller = new AbortController();
+    let fresh: WebTransport | undefined;
+    const timer = setTimeout(() => {
+      controller.abort();
+      if (fresh) closeProtocolWebTransport(fresh);
+    }, 10_000);
+    session.promotionInFlight = true;
+    try {
+      const alreadyCluster =
+        session.authenticatedClientId === clusterIdentity(binding);
+      const transport = alreadyCluster
+        ? session.transport
+        : (fresh = await openWebTransport(
+            { ...machine, cluster: binding },
+            undefined,
+            controller.signal,
+          ));
+      if (!alreadyCluster)
+        await authenticateCluster(transport, { ...machine, cluster: binding });
+      if (!stillCurrent() || controller.signal.aborted) return;
+      await finalizeClusterClientPromotion(transport, {
+        clientId,
+        clientSecret,
+      });
+      if (!stillCurrent()) return;
+      env.finishPromotion(machine.id, clientId, clientSecret);
+      if (!alreadyCluster)
+        queueMicrotask(() => {
+          if (!closed && session.generation === sessionGeneration) reconnect();
+        });
+    } catch {
+      // A lost response or an older daemon must not clear the direct credential.
+      // A fresh cluster connection can reconcile the idempotent remote result.
+    } finally {
+      clearTimeout(timer);
+      if (fresh) closeProtocolWebTransport(fresh);
+      session.promotionInFlight = false;
     }
   }
   function setConnectionOffline(daemonInfo?: ErrorDaemonInfoState) {

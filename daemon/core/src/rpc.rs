@@ -99,6 +99,7 @@ impl DaemonInfo {
             instance_id: process_info.instance_id.clone(),
             started_at_ms: process_info.started_at_ms,
             server_time_ms: current_unix_ms(),
+            daemon_name: None,
         }
     }
 }

@@ -10,6 +10,7 @@ const readScopes = (pairs: ScopeValuePairs) =>
     throw new Error("unexpected scope");
   });
 import { machineStoreBunja } from "../src/state/machine-store.ts";
+import { inferMachineNameFromUrl } from "../src/state/machines.ts";
 import {
   type MachineStorage,
   MachineStorageScope,
@@ -34,6 +35,46 @@ function memoryStorage() {
   };
   return { storage, values, writes: () => writes };
 }
+
+test("daemon names update auto labels and preserve explicit aliases", () => {
+  assert(inferMachineNameFromUrl("https://123.example.test") === "123");
+  assert(inferMachineNameFromUrl("https://192.0.2.1") === "192.0.2.1");
+  assert(inferMachineNameFromUrl("https://[2001:db8::1]") === "[2001:db8::1]");
+  const { storage, values } = memoryStorage();
+  const bunjas = createBunjaStore({ wrapInstance: (init) => createRoot(init) });
+  const owner = bunjas.get(
+    machineStoreBunja,
+    readScopes([[MachineStorageScope, storage]]),
+  );
+  const stop = owner.mount();
+  const node = {
+    id: "cluster:node",
+    name: "studio",
+    baseUrl: "https://studio.example.test:9012",
+  };
+  owner.value.addMachine(node);
+  owner.value.addMachine({
+    ...node,
+    id: "alias",
+    name: "Local alias",
+    nameSource: "client",
+  });
+  owner.value.setReportedDaemonName(node.id, "리을 Studio");
+  owner.value.setReportedDaemonName("alias", "Reported daemon");
+  flushSolid();
+  assert(owner.value.findMachine(node.id)?.name === "리을 Studio");
+  assert(owner.value.findMachine("alias")?.name === "Local alias");
+  assert(
+    JSON.parse(values.get("rieul.machines.v1")!).find(
+      (m: { id: string }) => m.id === node.id,
+    ).nameSource === "daemon",
+  );
+  owner.value.setReportedDaemonName(node.id, undefined);
+  flushSolid();
+  assert(owner.value.findMachine(node.id)?.name === "studio");
+  stop();
+  bunjas.dispose();
+});
 const machine = { id: "one", name: "One", baseUrl: "https://one.example:9012" };
 
 test("machine persistence is shared until final consumer leaves and reloads on remount", () => {
@@ -334,7 +375,11 @@ test("cluster discovery adds a signed route to the original shortcut and preserv
       state.findMachine(duplicateId)?.name === "member",
       "use the short default name",
     );
-    state.updateMachine(duplicateId, (m) => ({ ...m, name: "member.test" }));
+    state.updateMachine(duplicateId, (m) => ({
+      ...m,
+      name: "member.test",
+      nameSource: undefined,
+    }));
     await state.applyCluster(record);
     flushSolid();
     assert(

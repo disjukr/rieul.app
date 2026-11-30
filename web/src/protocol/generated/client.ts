@@ -119,6 +119,11 @@ import {
   listDisplaysProc,
   socketProxyProc,
   associateUdpSocketProc,
+  finalizeClusterClientPromotionProc,
+  authenticateDetachedClientProc,
+  getDetachedClientChallengeProc,
+  setDaemonNameProc,
+  renewClusterClientGrantProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -196,8 +201,10 @@ import type {
   DesktopQualityQuery,
   DesktopQualitySupport,
   DirectoryTableEvent,
+  FinalizeClusterClientPromotionReq,
   FinishClusterJoinReq,
   GetClusterClientAdoptionReq,
+  GetDetachedClientChallengeReq,
   GetScheduleNextRunsReq,
   GetScheduleNextRunsRes,
   JobInfo,
@@ -241,6 +248,7 @@ import type {
   SelectExistingDesktopReq,
   SetAgentSessionConfigReq,
   SetAgentSessionConfigRes,
+  SetDaemonNameReq,
   SetDesktopControlReq,
   SetDesktopQualityReq,
   SocketProxyRequest,
@@ -714,4 +722,24 @@ export function socketProxy(transport: WebTransport, first: SocketProxyRequest):
 
 export function associateUdpSocket(transport: WebTransport, first: UdpAssociationRequest): Promise<RpcBidiCall<UdpAssociationRequest, UdpAssociationResponse>> {
   return callBidi(transport, associateUdpSocketProc, first);
+}
+
+export function finalizeClusterClientPromotion(transport: WebTransport, request: FinalizeClusterClientPromotionReq): Promise<undefined> {
+  return callUnary(transport, finalizeClusterClientPromotionProc, request);
+}
+
+export function authenticateDetachedClient(transport: WebTransport, request: AuthenticateClusterClientReq): Promise<ClusterHistory> {
+  return callUnary(transport, authenticateDetachedClientProc, request);
+}
+
+export function getDetachedClientChallenge(transport: WebTransport, request: GetDetachedClientChallengeReq): Promise<ClusterPeerChallenge> {
+  return callUnary(transport, getDetachedClientChallengeProc, request);
+}
+
+export function setDaemonName(transport: WebTransport, request: SetDaemonNameReq): Promise<undefined> {
+  return callUnary(transport, setDaemonNameProc, request);
+}
+
+export function renewClusterClientGrant(transport: WebTransport): Promise<ClusterHistory> {
+  return callUnary(transport, renewClusterClientGrantProc, undefined);
 }

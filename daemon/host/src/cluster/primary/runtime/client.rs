@@ -12,6 +12,9 @@ pub(crate) struct Principal {
     sequence: u64,
 }
 impl Principal {
+    pub(super) fn grant_id(&self) -> Id {
+        self.grant
+    }
     pub(crate) fn origin(&self) -> ClusterOriginalPrincipal {
         ClusterOriginalPrincipal::ClusterGrant {
             cluster_id: self.cluster.to_vec(),

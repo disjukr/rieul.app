@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 #[cfg(not(test))]
 use std::process::Command;
@@ -168,6 +168,94 @@ pub fn daemon_status_path(config_path: impl AsRef<Path>) -> PathBuf {
     config_path.as_ref().with_file_name("daemon.status")
 }
 
+/// The daemon's display name is presentation data, stored independently of the
+/// endpoint, configuration, and authentication records.
+pub fn read_daemon_name(config_path: &Path) -> io::Result<Option<String>> {
+    let path = daemon_name_path(config_path);
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    use std::io::Read as _;
+    let mut name = String::new();
+    file.take(513).read_to_string(&mut name)?;
+    if name.len() > 512 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Daemon name is too long",
+        ));
+    }
+    normalize_daemon_name(&name).map(|name| (!name.is_empty()).then(|| name.to_owned()))
+}
+
+pub fn write_daemon_name(config_path: &Path, name: &str) -> io::Result<()> {
+    let name = normalize_daemon_name(name)?;
+    let path = daemon_name_path(config_path);
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(name.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(&path).map_err(|err| err.error)?;
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+fn daemon_name_path(config_path: &Path) -> PathBuf {
+    let mut path = config_path.as_os_str().to_os_string();
+    path.push(".name");
+    PathBuf::from(path)
+}
+
+fn normalize_daemon_name(name: &str) -> io::Result<&str> {
+    let name = name.trim();
+    if name.len() > 512 || name.chars().count() > 80 || name.chars().any(char::is_control) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Daemon name must be at most 80 characters, without control characters.",
+        ));
+    }
+    Ok(name)
+}
+
+#[cfg(test)]
+mod daemon_name_tests {
+    use super::*;
+
+    #[test]
+    fn persisted_name_preserves_config_and_blank_restores_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("rieul-user.yaml");
+        let other_config = dir.path().join("rieul.yaml");
+        let contents = "domain: studio.example.test\n";
+        fs::write(&config, contents).unwrap();
+        assert_eq!(read_daemon_name(&config).unwrap(), None);
+        write_daemon_name(&config, "  리을 Studio  ").unwrap();
+        assert_eq!(
+            read_daemon_name(&config).unwrap().as_deref(),
+            Some("리을 Studio")
+        );
+        assert_eq!(read_daemon_name(&other_config).unwrap(), None);
+        assert!(write_daemon_name(&config, "invalid\nmultiline").is_err());
+        assert_eq!(
+            read_daemon_name(&config).unwrap().as_deref(),
+            Some("리을 Studio")
+        );
+        assert_eq!(fs::read_to_string(&config).unwrap(), contents);
+        write_daemon_name(&config, "").unwrap();
+        assert_eq!(read_daemon_name(&config).unwrap(), None);
+        let custom_path = dir.path().join("custom-config.name");
+        fs::write(&custom_path, contents).unwrap();
+        write_daemon_name(&custom_path, "Custom daemon").unwrap();
+        assert_eq!(fs::read_to_string(&custom_path).unwrap(), contents);
+    }
+}
+
 pub fn daemon_state_database_path(config_path: impl AsRef<Path>) -> PathBuf {
     config_path.as_ref().with_file_name("daemon-state.sqlite3")
 }
@@ -230,11 +318,20 @@ pub fn save_client_credentials(
     credentials: &ClientCredentials,
 ) -> Result<(), ConfigError> {
     let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
     let yaml = serde_yaml::to_string(credentials)?;
-    fs::write(path, yaml)?;
+    // Readers must see either the old or new credentials, never a truncated
+    // file after interruption. A sibling temporary file stays on the volume.
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(yaml.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
     Ok(())
 }
 

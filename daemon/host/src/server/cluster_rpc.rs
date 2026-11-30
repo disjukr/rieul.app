@@ -8,6 +8,10 @@ pub(super) fn is_cluster_proc(proc: u64) -> bool {
         ProcId::from_u64(proc),
         Some(
             ProcId::AuthenticateClusterClient
+                | ProcId::AuthenticateDetachedClient
+                | ProcId::GetDetachedClientChallenge
+                | ProcId::FinalizeClusterClientPromotion
+                | ProcId::RenewClusterClientGrant
                 | ProcId::ReadClusterJoinHistory
                 | ProcId::ConfigureClusterJoinSync
                 | ProcId::GetClusterRevocationIssues
@@ -101,7 +105,10 @@ impl HostRpcHandler {
         // Retain the credential guard through the transaction, serializing local
         // revocation with the operation. Expiry is rechecked inside the runtime.
         let records = self.client_credentials.clone().lock_owned().await;
-        let principal = self.session_state.lock().await.cluster_principal.clone();
+        let (principal, detached) = {
+            let state = self.session_state.lock().await;
+            (state.cluster_principal.clone(), state.detached_principal.clone())
+        };
         let record = records
             .clients
             .iter()
@@ -112,6 +119,27 @@ impl HostRpcHandler {
             {
                 Ok(expires) => expires,
                 Err(_) => return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc))),
+            }
+        } else if let Some((path, subject)) = detached {
+            // A detached credential remains a local pairing, not a member of
+            // another cluster. It can set up local enrollment and manage this
+            // daemon's own membership without relaying another cluster grant.
+            if !matches!(&request,
+                RpcRequest::GetClusterState(_)
+                | RpcRequest::GetClusterRevocationIssues(_)
+                | RpcRequest::ReadClusterHistory(_)
+                | RpcRequest::CreateCluster(_)
+                | RpcRequest::PrepareClusterJoin(_)
+                | RpcRequest::ConfigureClusterJoinSync(_)
+                | RpcRequest::FinishClusterJoin(_)
+                | RpcRequest::CancelClusterJoin(_)
+                | RpcRequest::LeaveCluster(_)
+            ) {
+                return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
+            }
+            match tokio::task::spawn_blocking(move || runtime::detached::expiry(&path, &subject)).await? {
+                Ok(Some(expires)) => expires,
+                _ => return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc))),
             }
         } else if let Some(record) = record {
             record.expires_at_unix
@@ -295,6 +323,139 @@ handler!(
 mod tests {
     use super::super::desktop_rpc::tests::Fixture;
     use super::*;
+
+    #[tokio::test]
+    async fn promotion_retires_only_the_proven_direct_pairing_after_cluster_login() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        use rieul_daemon_core::cbor::Value;
+
+        let f = Fixture::new().await;
+        f.authenticate().await;
+        let direct = FinalizeClusterClientPromotionReq {
+            client_id: f.client_id.clone(),
+            client_secret: f.secret.clone(),
+        };
+        assert!(matches!(
+            f.unary(ProcId::FinalizeClusterClientPromotion, Some(direct.encode())).await,
+            ReqResMessage::ResponseUnaryError { .. }
+        ));
+        let other = issue_client_secret("independent pairing", now_unix());
+        let mut records = load_client_credentials_or_default(&f.credentials_path).unwrap();
+        records.clients.push(other.record.clone());
+        save_client_credentials(&f.credentials_path, &records).unwrap();
+        let state = ClusterState::decode(&ok(
+            &f,
+            ProcId::CreateCluster,
+            Some(CreateClusterReq {
+                operation_id: vec![1; 32],
+                confirmed: true,
+            }.encode()),
+        ).await).unwrap();
+        let (genesis, _, local_admission_id) = member(state);
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[91; 32]).unwrap();
+        let challenge = ClusterClientAdoptionChallenge::decode(&ok(
+            &f,
+            ProcId::BeginClusterClientAdoption,
+            Some(BeginClusterClientAdoptionReq {
+                client_public_key: pair.public_key().as_ref().to_vec(),
+            }.encode()),
+        ).await).unwrap();
+        let body = Value::Array(vec![
+            Value::Text("rieul.cluster.client-possession.v1".into()),
+            Value::Bytes(challenge.cluster_id.clone()),
+            Value::Bytes(challenge.grant_id.clone()),
+            Value::Bytes(challenge.issuer_admission_id.clone()),
+            Value::Bytes(challenge.client_public_key.clone()),
+            Value::U64(challenge.expires_at_unix as u64),
+        ]).encode();
+        let response = ClusterClientAdoptionState::decode(&ok(
+            &f,
+            ProcId::CompleteClusterClientAdoption,
+            Some(CompleteClusterClientAdoptionReq {
+                grant_id: challenge.grant_id.clone(),
+                client_proof: pair.sign(&body).as_ref().to_vec(),
+            }.encode()),
+        ).await).unwrap();
+        let ClusterClientAdoptionState::Accepted { history } = response else {
+            panic!("single-node adoption did not complete")
+        };
+        let session = f._client.connect(url::Url::parse(&genesis.root_endpoint).unwrap()).await.unwrap();
+        let ReqResMessage::ResponseUnaryOk { payload: Some(bytes) } =
+            raw_join_call(&session, ProcId::GetClusterPeerChallenge, None).await
+        else {
+            panic!("missing peer challenge");
+        };
+        let nonce = ClusterPeerChallenge::decode(&bytes).unwrap();
+        let mut proof = AuthenticateClusterClientReq {
+            known_head: history.head,
+            server_admission_id: local_admission_id,
+            server_public_key: genesis.root_public_key,
+            grant_id: challenge.grant_id,
+            client_public_key: pair.public_key().as_ref().to_vec(),
+            nonce: nonce.nonce,
+            connection_id: nonce.connection_id,
+            signature: Vec::new(),
+        };
+        proof.signature = pair.sign(&runtime::client::proof_body(&proof).unwrap()).as_ref().to_vec();
+        assert!(matches!(
+            raw_join_call(&session, ProcId::AuthenticateClusterClient, Some(proof.encode())).await,
+            ReqResMessage::ResponseUnaryOk { .. }
+        ));
+        assert!(matches!(
+            raw_join_call(&session, ProcId::FinalizeClusterClientPromotion, Some(direct.encode())).await,
+            ReqResMessage::ResponseUnaryError { .. }
+        ), "live proof alone must not retire a direct credential before renewal activation");
+        let path = runtime::database_path(&f._dir.path().join("rieul.yaml")).unwrap();
+        let (principal, _) = runtime::client::authenticate(&path, &proof).unwrap();
+        assert!(matches!(
+            runtime::renewal::renew(&path, &principal, Some([0; 32])),
+            Err(RuntimeError::Conflict),
+        ));
+        let ReqResMessage::ResponseUnaryOk { payload: Some(bytes) } =
+            raw_join_call(&session, ProcId::RenewClusterClientGrant, None).await
+        else {
+            panic!("single-node renewal activation failed");
+        };
+        let renewed = ClusterHistory::decode(&bytes).unwrap();
+        assert_eq!(renewed.head.sequence, proof.known_head.sequence + 1);
+        let change = &renewed.entries.last().unwrap().mutation;
+        assert_eq!(change[0], 5);
+        assert_eq!(&change[1..33], proof.grant_id.as_slice());
+        assert!(matches!(
+            raw_join_call(&session, ProcId::RenewClusterClientGrant, None).await,
+            ReqResMessage::ResponseUnaryOk { payload: Some(replay) } if replay == bytes
+        ));
+        let wrong = FinalizeClusterClientPromotionReq {
+            client_id: other.client_id,
+            client_secret: direct.client_secret.clone(),
+        };
+        assert!(matches!(
+            raw_join_call(&session, ProcId::FinalizeClusterClientPromotion, Some(wrong.encode())).await,
+            ReqResMessage::ResponseUnaryError { .. }
+        ));
+        for _ in 0..2 {
+            assert!(matches!(
+                raw_join_call(&session, ProcId::FinalizeClusterClientPromotion, Some(direct.encode())).await,
+                ReqResMessage::ResponseUnaryOk { .. }
+            ));
+        }
+        assert_eq!(
+            load_client_credentials_or_default(&f.credentials_path).unwrap().clients,
+            vec![other.record]
+        );
+        assert!(matches!(
+            raw_join_call(&session, ProcId::GetDaemonEnvironment, None).await,
+            ReqResMessage::ResponseUnaryOk { .. }
+        ));
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if f.session.open_bi().await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        }).await.expect("retired legacy session should close");
+    }
     async fn ok(f: &Fixture, proc: ProcId, bytes: Option<Vec<u8>>) -> Vec<u8> {
         match f.unary(proc, bytes).await {
             ReqResMessage::ResponseUnaryOk {
@@ -888,6 +1049,8 @@ mod tests {
     }
     #[tokio::test]
     async fn actual_webtransport_leave_waits_for_primary_and_recovers_lost_remove_response() {
+        use rieul_daemon_core::cbor::Value;
+        use ring::signature::{Ed25519KeyPair, KeyPair};
         tokio::time::timeout(Duration::from_secs(25), async {
             for lose_response in [false, true] {
                 let a = Fixture::new().await;
@@ -952,6 +1115,35 @@ mod tests {
                     ),
                 )
                 .await;
+                let pair = Ed25519KeyPair::from_seed_unchecked(&[81; 32]).unwrap();
+                let challenge = ClusterClientAdoptionChallenge::decode(&ok(
+                    &a,
+                    ProcId::BeginClusterClientAdoption,
+                    Some(BeginClusterClientAdoptionReq {
+                        client_public_key: pair.public_key().as_ref().to_vec(),
+                    }.encode()),
+                ).await).unwrap();
+                let body = Value::Array(vec![
+                    Value::Text("rieul.cluster.client-possession.v1".into()),
+                    Value::Bytes(challenge.cluster_id.clone()),
+                    Value::Bytes(challenge.grant_id.clone()),
+                    Value::Bytes(challenge.issuer_admission_id.clone()),
+                    Value::Bytes(challenge.client_public_key.clone()),
+                    Value::U64(challenge.expires_at_unix as u64),
+                ]).encode();
+                let ClusterClientAdoptionState::Accepted { history: approved } =
+                    ClusterClientAdoptionState::decode(&ok(
+                        &a,
+                        ProcId::CompleteClusterClientAdoption,
+                        Some(CompleteClusterClientAdoptionReq {
+                            grant_id: challenge.grant_id.clone(),
+                            client_proof: pair.sign(&body).as_ref().to_vec(),
+                        }.encode()),
+                    ).await).unwrap()
+                else { panic!("grant was not accepted") };
+                let (_, _, local_admission) = member(get(&b).await);
+                let ClusterState::Member { members, .. } = get(&b).await else { panic!() };
+                let target = members.iter().find(|member| member.admission_id == local_admission).unwrap();
                 let leave = LeaveClusterReq {
                     operation_id: vec![4; 32],
                 };
@@ -1008,7 +1200,57 @@ mod tests {
                     .await,
                     ReqResMessage::ResponseUnaryError { .. }
                 ));
-                assert_eq!(member(get(&a).await).1.sequence, 2);
+                assert_eq!(member(get(&a).await).1.sequence, 3);
+                let session = b._client.connect(url::Url::parse(&target.endpoint).unwrap()).await.unwrap();
+                // A normal cluster auth attempt fails on the same connection,
+                // but must not rate-limit or consume its detached nonce.
+                assert!(matches!(
+                    raw_join_call(&session, ProcId::GetClusterPeerChallenge, None).await,
+                    ReqResMessage::ResponseUnaryError { .. }
+                ));
+                let ReqResMessage::ResponseUnaryOk { payload: Some(bytes) } = raw_join_call(
+                    &session,
+                    ProcId::GetDetachedClientChallenge,
+                    Some(GetDetachedClientChallengeReq {
+                        cluster_id: approved.head.cluster_id.clone(),
+                        admission_id: target.admission_id.clone(),
+                    }.encode()),
+                ).await else { panic!("missing detached challenge") };
+                let nonce = ClusterPeerChallenge::decode(&bytes).unwrap();
+                let mut proof = AuthenticateClusterClientReq {
+                    known_head: approved.head,
+                    server_admission_id: target.admission_id.clone(),
+                    server_public_key: target.node_public_key.clone(),
+                    grant_id: challenge.grant_id,
+                    client_public_key: pair.public_key().as_ref().to_vec(),
+                    nonce: nonce.nonce,
+                    connection_id: nonce.connection_id,
+                    signature: Vec::new(),
+                };
+                proof.signature = pair.sign(&runtime::client::proof_body(&proof).unwrap()).as_ref().to_vec();
+                assert!(matches!(
+                    raw_join_call(&session, ProcId::AuthenticateDetachedClient, Some(proof.encode())).await,
+                    ReqResMessage::ResponseUnaryOk { .. }
+                ));
+                assert!(matches!(
+                    raw_join_call(&session, ProcId::GetDaemonEnvironment, None).await,
+                    ReqResMessage::ResponseUnaryOk { .. }
+                ));
+                assert!(matches!(
+                    raw_join_call(&session, ProcId::RenewClientCredential, None).await,
+                    ReqResMessage::ResponseUnaryOk { .. }
+                ));
+                let rows = runtime::detached::clients(&path).unwrap();
+                assert_eq!(rows.len(), 1);
+                assert!(matches!(
+                    b.unary(
+                        ProcId::RemoveClient,
+                        Some(RemoveClientReq { client_id: rows[0].client_id.clone() }.encode()),
+                    ).await,
+                    ReqResMessage::ResponseUnaryOk { payload: None }
+                ));
+                tokio::time::timeout(Duration::from_secs(2), session.closed())
+                    .await.expect("removing a detached pairing closes its existing session");
                 ok(
                     &b,
                     ProcId::CreateCluster,
@@ -1890,59 +2132,157 @@ struct PendingPeerChallenge {
     nonce: [u8; 32],
     issued: std::time::Instant,
     used: bool,
+    scope: ChallengeScope,
 }
-static PEER_CHALLENGES: std::sync::OnceLock<std::sync::Mutex<BTreeMap<u64, PendingPeerChallenge>>> =
+#[derive(PartialEq, Eq)]
+enum ChallengeScope {
+    Cluster,
+    Detached { cluster: [u8; 32], admission: [u8; 32] },
+}
+impl ChallengeScope {
+    fn detached(&self) -> bool {
+        matches!(self, Self::Detached { .. })
+    }
+}
+fn detached_scope(cluster: &[u8], admission: &[u8]) -> Option<ChallengeScope> {
+    Some(ChallengeScope::Detached { cluster: cluster.try_into().ok()?, admission: admission.try_into().ok()? })
+}
+type PeerChallengeKey = (u64, bool);
+static PEER_CHALLENGES: std::sync::OnceLock<std::sync::Mutex<BTreeMap<PeerChallengeKey, PendingPeerChallenge>>> =
     std::sync::OnceLock::new();
-fn peer_challenges() -> &'static std::sync::Mutex<BTreeMap<u64, PendingPeerChallenge>> {
+fn peer_challenges() -> &'static std::sync::Mutex<BTreeMap<PeerChallengeKey, PendingPeerChallenge>> {
     PEER_CHALLENGES.get_or_init(Default::default)
 }
 pub(super) struct ConnectionCleanup(pub u64);
 impl Drop for ConnectionCleanup {
     fn drop(&mut self) {
         if let Ok(mut challenges) = peer_challenges().lock() {
-            challenges.remove(&self.0);
+            challenges.remove(&(self.0, false));
+            challenges.remove(&(self.0, true));
         }
     }
 }
 fn fresh_peer_challenge(connection: u64) -> Option<[u8; 32]> {
+    fresh_scoped_challenge(connection, ChallengeScope::Cluster)
+}
+fn fresh_scoped_challenge(connection: u64, scope: ChallengeScope) -> Option<[u8; 32]> {
     use ring::rand::SecureRandom;
     let mut challenges = peer_challenges().lock().ok()?;
     let now = std::time::Instant::now();
     challenges.retain(|_, c| now.duration_since(c.issued) < Duration::from_secs(5));
+    let slot = (connection, scope.detached());
     if challenges
-        .get(&connection)
+        .get(&slot)
         .is_some_and(|c| now.duration_since(c.issued) < Duration::from_secs(1))
-        || challenges.len() >= 128 && !challenges.contains_key(&connection)
+        || challenges.len() >= 128 && !challenges.contains_key(&slot)
     {
         return None;
     }
     let mut nonce = [0; 32];
     ring::rand::SystemRandom::new().fill(&mut nonce).ok()?;
     challenges.insert(
-        connection,
+        slot,
         PendingPeerChallenge {
             nonce,
             issued: now,
             used: false,
+            scope,
         },
     );
     Some(nonce)
 }
 fn consume_peer_challenge(connection: u64, nonce: &[u8]) -> bool {
+    consume_scoped_challenge(connection, nonce, ChallengeScope::Cluster)
+}
+fn consume_scoped_challenge(connection: u64, nonce: &[u8], scope: ChallengeScope) -> bool {
     let Ok(mut challenges) = peer_challenges().lock() else {
         return false;
     };
-    let Some(challenge) = challenges.get_mut(&connection) else {
+    let Some(challenge) = challenges.get_mut(&(connection, scope.detached())) else {
         return false;
     };
     if challenge.used
         || challenge.issued.elapsed() >= Duration::from_secs(5)
         || challenge.nonce != nonce
+        || challenge.scope != scope
     {
         return false;
     }
     challenge.used = true;
     true
+}
+#[cfg(test)]
+#[test]
+fn detached_challenge_is_single_use_and_scoped_to_the_archive() {
+    let connection = next_rpc_session_id();
+    let _cleanup = ConnectionCleanup(connection);
+    let scope = || detached_scope(&[1; 32], &[2; 32]).unwrap();
+    let normal = fresh_peer_challenge(connection).unwrap();
+    let nonce = fresh_scoped_challenge(connection, scope()).unwrap();
+    assert!(!consume_peer_challenge(connection, &nonce));
+    assert!(!consume_scoped_challenge(connection, &normal, scope()));
+    assert!(consume_peer_challenge(connection, &normal));
+    assert!(!consume_scoped_challenge(
+        connection,
+        &nonce,
+        detached_scope(&[1; 32], &[3; 32]).unwrap(),
+    ));
+    assert!(consume_scoped_challenge(connection, &nonce, scope()));
+    assert!(!consume_scoped_challenge(connection, &nonce, scope()));
+}
+impl HostRpcHandler {
+    pub(super) fn get_detached_client_challenge_rpc<'a>(
+        &'a mut self,
+        request: GetDetachedClientChallengeReq,
+    ) -> RpcHandlerFuture<'a, Result<UnaryRpcOutcome>> {
+        Box::pin(async move {
+            let connection = rpc_session_id(&self.session_state).await;
+            let proc = ProcId::GetDetachedClientChallenge.as_u64();
+            let Some(scope) = detached_scope(&request.cluster_id, &request.admission_id) else {
+                return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
+            };
+            let Some(nonce) = fresh_scoped_challenge(connection, scope) else {
+                return Ok(UnaryRpcOutcome::Message(error_message(proc, "limit_exceeded", "Cluster challenge rate or capacity limit")));
+            };
+            let path = runtime::database_path(&self.config_path)
+                .ok_or_else(|| anyhow::anyhow!("cluster storage location unavailable"))?;
+            match tokio::task::spawn_blocking(move || runtime::detached::challenge(&path, &request, connection, nonce)).await? {
+                Ok(challenge) => Ok(RpcResponse::GetDetachedClientChallenge(challenge).into()),
+                Err(_) => Ok(UnaryRpcOutcome::Message(unauthorized_message(proc))),
+            }
+        })
+    }
+
+    pub(super) fn authenticate_detached_client_rpc<'a>(
+        &'a mut self,
+        request: AuthenticateClusterClientReq,
+    ) -> RpcHandlerFuture<'a, Result<UnaryRpcOutcome>> {
+        Box::pin(async move {
+            let connection = rpc_session_id(&self.session_state).await;
+            let proc = ProcId::AuthenticateDetachedClient.as_u64();
+            let Some(scope) = detached_scope(&request.known_head.cluster_id, &request.server_admission_id) else {
+                return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
+            };
+            if request.connection_id != connection as i64 || !consume_scoped_challenge(connection, &request.nonce, scope) {
+                return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
+            }
+            let path = runtime::database_path(&self.config_path)
+                .ok_or_else(|| anyhow::anyhow!("cluster storage location unavailable"))?;
+            let db = path.clone();
+            match tokio::task::spawn_blocking(move || runtime::detached::authenticate(&db, &request)).await? {
+                Ok((subject, history)) => {
+                    let mut state = self.session_state.lock().await;
+                    if state.authenticated_client_id.is_some() || state.cluster_principal.is_some() || state.detached_principal.is_some() {
+                        return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
+                    }
+                    state.authenticated_client_id = Some(subject.clone());
+                    state.detached_principal = Some((path, subject));
+                    Ok(RpcResponse::AuthenticateDetachedClient(history).into())
+                }
+                Err(_) => Ok(UnaryRpcOutcome::Message(unauthorized_message(proc))),
+            }
+        })
+    }
 }
 impl HostRpcHandler {
     pub(super) fn get_cluster_peer_challenge_rpc<'a>(

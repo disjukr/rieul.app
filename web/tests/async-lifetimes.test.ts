@@ -20,6 +20,7 @@ import { MachineStorageScope } from "../src/state/machine-storage.ts";
 import { WorkbenchTabIdScope } from "../src/state/workbench-scopes.ts";
 import {
   UdpAddressFamily,
+  ProcId,
   type DaemonInfo,
   type UdpAssociationResponse,
 } from "../src/protocol/generated/rpc.ts";
@@ -30,11 +31,15 @@ let renew: typeof client.renewClientCredential;
 let openUdp: typeof client.associateUdpSocket;
 let authenticate: typeof protocol.authenticateWebTransport = async () => {};
 let clusterAuthenticate = cluster.authenticateCluster;
+let clusterSync = cluster.synchronizeCluster;
+let finalizePromotion = client.finalizeClusterClientPromotion;
 mock.module("../src/cluster/connection.ts", {
   namedExports: {
     ...cluster,
     authenticateCluster: (...args: Parameters<typeof clusterAuthenticate>) =>
       clusterAuthenticate(...args),
+    synchronizeCluster: (...args: Parameters<typeof clusterSync>) =>
+      clusterSync(...args),
   },
 });
 mock.module("../src/protocol/client.ts", {
@@ -53,6 +58,9 @@ mock.module("../src/protocol/generated/client.ts", {
     renewClientCredential: (...args: Parameters<typeof renew>) =>
       renew(...args),
     getDaemonInfo: (...args: Parameters<typeof getInfo>) => getInfo(...args),
+    finalizeClusterClientPromotion: (
+      ...args: Parameters<typeof finalizePromotion>
+    ) => finalizePromotion(...args),
   },
 });
 const { rpcSessionBunja } = await import("../src/state/rpc-session.ts");
@@ -868,6 +876,135 @@ test("a newly discovered cluster route recovers rejected direct pairing on the o
   assert.equal(clusterAttempts, 1);
   assert.equal(renewals, 0);
 });
+
+test(
+  "promotion retires only after the new cluster session works and retirement is acknowledged",
+  { timeout: 5000 },
+  async (t) => {
+    const {
+      fixture: signedHistory,
+      id,
+      concat,
+      u64,
+    } = await import("./helpers/cluster-history.ts");
+    const { hex } = await import("../src/cluster/trust.ts");
+    const history = await signedHistory();
+    await history.admit();
+    await history.adopt();
+    const beforeRenewal = history.history;
+    await history.append(
+      [5, id(5), 2_000_000_000, 2_000_003_600],
+      concat(
+        new Uint8Array([5]),
+        id(5),
+        u64(2_000_000_000),
+        u64(2_000_003_600),
+      ),
+    );
+    const record = {
+      id: hex(history.history.head.clusterId),
+      privateKey: history.client.private,
+      publicKey: history.client.public,
+      history: history.history,
+      grantId: id(5),
+    };
+    const status: cluster.ClusterStatus = {
+      supported: true,
+      message: "Cluster access is ready.",
+      state: {
+        type: "member",
+        genesis: record.history.genesis,
+        head: record.history.head,
+        localAdmissionId: id(3),
+        members: [],
+        primaryTransition: { type: "replica" },
+      },
+      record,
+    };
+    const opens: WebTransport[] = [];
+    open = async () => {
+      const transport = observableTransport().remote;
+      opens.push(transport);
+      return transport;
+    };
+    authenticate = async () => {};
+    let hasVerifiedFresh = false;
+    const clusterHandshake = Promise.withResolvers<typeof record>();
+    clusterAuthenticate = async (transport) => {
+      assert.notEqual(transport, opens[0]);
+      const accepted = await clusterHandshake.promise;
+      hasVerifiedFresh = true;
+      return accepted;
+    };
+    clusterSync = async () => ({
+      ...status,
+      record: { ...record, history: beforeRenewal },
+    });
+    const retiring = Promise.withResolvers<void>();
+    let beganRetiring = false;
+    const retireAck = Promise.withResolvers<undefined>();
+    finalizePromotion = async (transport, req) => {
+      assert.equal(transport, opens[1]);
+      assert.equal(hasVerifiedFresh, true);
+      assert.deepEqual(req, { clientId: "local", clientSecret: "old" });
+      beganRetiring = true;
+      retiring.resolve();
+      return retireAck.promise;
+    };
+    getInfo = async () => ({
+      ...info("fixture"),
+      supportedProcIds: [ProcId.FinalizeClusterClientPromotion],
+    });
+    renew = async () => ({ clientCredentialExpiresAtUnix: 100 });
+    const f = fixture();
+    const machines = f.store.get(machineStoreBunja, f.read).value;
+    machines.updateMachine("a", (m) => ({
+      ...m,
+      baseUrl: "https://member.test",
+      clientId: "local",
+      clientSecret: "old",
+    }));
+    await flush();
+    const entry = f.store.get(rpcSessionBunja, f.read),
+      stop = entry.mount();
+    t.after(() => {
+      authenticate = async () => {};
+      clusterAuthenticate = cluster.authenticateCluster;
+      clusterSync = cluster.synchronizeCluster;
+      finalizePromotion = client.finalizeClusterClientPromotion;
+      stop();
+      f.store.dispose();
+    });
+    await flush();
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && !entry.value.cluster().record) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      await flush();
+    }
+    assert.ok(entry.value.cluster().record);
+    assert.equal(machines.findMachine("a")?.clientSecret, "old");
+    assert.equal(hasVerifiedFresh, false);
+    assert.equal(
+      opens.length,
+      1,
+      "an unrenewable grant must not start promotion",
+    );
+    clusterSync = async () => status;
+    clusterHandshake.resolve(record);
+    for (let i = 0; !beganRetiring && i < 80; i++) {
+      await entry.value.refreshCluster();
+      await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      await flush();
+    }
+    assert.ok(beganRetiring);
+    await retiring.promise;
+    assert.equal(machines.findMachine("a")?.clientSecret, "old");
+    retireAck.resolve(undefined);
+    await flush();
+    assert.equal(machines.findMachine("a")?.clientSecret, undefined);
+    assert.equal(machines.findMachine("a")?.cluster?.admissionId, hex(id(3)));
+  },
+);
 
 test("online/pageshow/visible resume coalesce, probe live sessions and respect explicit disconnect/disposal", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });

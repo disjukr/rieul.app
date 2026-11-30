@@ -1,19 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { encodeCbor, type CborValue } from "../src/protocol/cbor.ts";
-import {
-  hash,
-  sign,
-  hex,
-  verifyHistory,
-  adoptionBody,
-  sessionBody,
-} from "../src/cluster/trust.ts";
-import type {
-  ClusterHistory,
-  ClusterJournalEntry,
-} from "../src/protocol/generated/rpc.ts";
+import { encodeCbor } from "../src/protocol/cbor.ts";
+import { hex, verifyHistory, sessionBody } from "../src/cluster/trust.ts";
 import { fixture, id, concat, u64 } from "./helpers/cluster-history.ts";
+test("signed renewal extends the same approval without resurrecting revoked keys", async () => {
+  const f = await fixture(),
+    oldExpiry = 2_000_000_000,
+    newExpiry = oldExpiry + 86400;
+  await f.admit();
+  await f.adopt(oldExpiry);
+  const grant = id(5);
+  const renew = (old: number, next: number) =>
+    f.append(
+      [5, grant, old, next],
+      concat(new Uint8Array([5]), grant, u64(old), u64(next)),
+    );
+  await renew(oldExpiry, newExpiry);
+  const verified = await verifyHistory(f.history);
+  assert.equal(verified.renewalEnabled, true);
+  assert.equal(verified.grants.size, 1);
+  assert.equal(verified.grants.get(hex(grant))?.expires, newExpiry);
+  await f.append([4, grant], concat(new Uint8Array([4]), grant));
+  await renew(newExpiry, newExpiry + 86400);
+  await assert.rejects(verifyHistory(f.history));
+});
 test("browser verifies adoption, non-cascading issuer removal and explicit grant revocation", async () => {
   const f = await fixture();
   await f.admit();
@@ -23,6 +33,14 @@ test("browser verifies adoption, non-cascading issuer removal and explicit grant
   const removed = await verifyHistory(f.history, adopted);
   assert.equal(removed.members.size, 1);
   assert.equal(removed.grants.size, 1);
+  assert.deepEqual(
+    removed.removedMembers.get(hex(id(3)))?.prefix,
+    adopted.head,
+  );
+  assert.deepEqual(
+    removed.removedMembers.get(hex(id(3)))?.member.nodePublicKey,
+    f.member.public,
+  );
   await f.admit(id(6));
   assert.equal((await verifyHistory(f.history)).members.size, 2);
   await f.append([4, id(5)], concat(new Uint8Array([4]), id(5)));

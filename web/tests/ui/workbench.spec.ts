@@ -424,6 +424,27 @@ for (const mode of ["valid", "bad-key"] as const) {
   });
 }
 
+test("a signed detached daemon reconnects with its original browser key on the same shortcut", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/cluster-lifetime.html?recovery=detached");
+  await page.getByRole("tab", { name: "Daemon", exact: true }).click();
+  await expect(page.getByText("Pairing expired or was revoked.")).toBeVisible();
+  await page.evaluate(() => window.clusterFixture.poll());
+  await expect(
+    page.getByRole("button", { name: /Connection: Daemon ready/ }),
+  ).toBeVisible();
+  const result = await page.evaluate(() => ({
+    machines: JSON.parse(localStorage.getItem("rieul.machines.v1")!),
+    counts: window.clusterFixture.recoveryMetrics(),
+  }));
+  const machine = result.machines.find((m: { id: string }) => m.id === "A");
+  expect(machine.cluster).toBeUndefined();
+  expect(machine.detached.admissionId).toBe("03".repeat(32));
+  expect(result.counts?.detachedProofs).toBe(1);
+  expect(result.counts?.localPairings).toBe(0);
+});
+
 test("daemon overview puts cluster beside basic info only when the pane is wide", async ({
   page,
 }) => {

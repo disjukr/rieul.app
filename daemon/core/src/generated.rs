@@ -35,6 +35,7 @@ mod tests {
             instance_id: "1234-5678".to_string(),
             started_at_ms: 1_234,
             server_time_ms: 5_678,
+            daemon_name: Some("Living room PC".into()),
         };
 
         let encoded = value.encode();
@@ -50,6 +51,7 @@ mod tests {
             instance_id: String::new(),
             started_at_ms: 0,
             server_time_ms: 0,
+            daemon_name: None,
         };
 
         assert!(matches!(

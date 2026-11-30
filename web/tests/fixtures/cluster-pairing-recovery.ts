@@ -8,6 +8,7 @@ import {
   encodeDaemonInfoValue,
   encodeStartPairingResValue,
   ProcId,
+  type ClusterHistory,
 } from "../../src/protocol/generated/rpc.ts";
 import {
   decodeReqResMessageSequence,
@@ -22,6 +23,7 @@ export async function installClusterRecoveryFixture(
   record: ClusterRecord,
   historyFixture: Awaited<ReturnType<typeof fixture>>,
   wrongMemberKey: boolean,
+  detachedHistory?: ClusterHistory,
 ) {
   await new Promise<void>((resolve, reject) => {
     const request = indexedDB.open("rieul.cluster.v1", 1);
@@ -42,7 +44,12 @@ export async function installClusterRecoveryFixture(
       };
     };
   });
-  const metrics = { challenges: 0, proofRequests: 0, localPairings: 0 };
+  const metrics = {
+    challenges: 0,
+    proofRequests: 0,
+    localPairings: 0,
+    detachedProofs: 0,
+  };
   Object.defineProperty(window, "WebTransport", {
     configurable: true,
     value: class {
@@ -70,6 +77,15 @@ export async function installClusterRecoveryFixture(
           };
         switch (message.procId) {
           case ProcId.GetClusterPeerChallenge:
+            if (detachedHistory)
+              throw new Error("The daemon is no longer attached");
+          // Fall through to create the same connection-bound server proof.
+          case ProcId.GetDetachedClientChallenge:
+            if (
+              message.procId === ProcId.GetDetachedClientChallenge &&
+              !detachedHistory
+            )
+              throw new Error("No detached credential");
             metrics.challenges++;
             return {
               kind: ReqResMessageKind.ResponseUnaryOk,
@@ -92,8 +108,12 @@ export async function installClusterRecoveryFixture(
                 }),
               ),
             };
-          case ProcId.AuthenticateClusterClient: {
-            metrics.proofRequests++;
+          case ProcId.AuthenticateClusterClient:
+          case ProcId.AuthenticateDetachedClient: {
+            const detached =
+              message.procId === ProcId.AuthenticateDetachedClient;
+            if (detached) metrics.detachedProofs++;
+            else metrics.proofRequests++;
             if (wrongMemberKey)
               throw new Error(
                 "Client sent proof without checking the server key",
@@ -109,7 +129,11 @@ export async function installClusterRecoveryFixture(
             this.authenticated = true;
             return {
               kind: ReqResMessageKind.ResponseUnaryOk,
-              payload: encodeCbor(encodeClusterHistoryValue(record.history!)),
+              payload: encodeCbor(
+                encodeClusterHistoryValue(
+                  detached ? detachedHistory! : record.history!,
+                ),
+              ),
             };
           }
           case ProcId.GetDaemonInfo:

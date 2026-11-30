@@ -1,4 +1,5 @@
 import * as rpc from "../protocol/generated/client.ts";
+import { ProcId } from "../protocol/generated/rpc.ts";
 import {
   authenticateWebTransport,
   openWebTransport,
@@ -38,7 +39,16 @@ export async function joinCluster(target: WebTransport, source: Machine) {
     const history = await rpc.readClusterHistory(transport, {
       clusterId: state.head.clusterId,
     });
-    await verifyHistory(history);
+    const verified = await verifyHistory(history);
+    if (
+      verified.renewalEnabled &&
+      !(await rpc.getDaemonInfo(target)).supportedProcIds.includes(
+        ProcId.RenewClusterClientGrant,
+      )
+    )
+      throw new Error(
+        "Update this daemon before joining a cluster with renewable client approvals",
+      );
     const current = await rpc.getClusterState(target);
     if (
       current.type !== "unaffiliated" &&

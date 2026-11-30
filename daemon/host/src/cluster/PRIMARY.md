@@ -65,6 +65,25 @@ not "removed from cluster". Normal Leave targets only the local admission and
 waits for primary's signed self-removal before detach. Offline leave remains
 Leaving; primary cannot leave itself until a normal transfer completes.
 
+### Detached local pairings
+
+Only a voluntary leave with the locally recorded operation ID in the primary's
+signed self-removal entry creates daemon-local pairings. The retiring daemon
+archives the signed history ending at that entry and snapshots the preceding
+unexpired client grants in the same durable transaction. A forced removal,
+canceled join, or merely pending leave never creates a local credential.
+
+Each detached client proves possession of its previously approved Ed25519 key
+against a single-use challenge scoped to the archived cluster and admission.
+The client verifies the archived node key and exact signed removal; the server
+never accepts a detached challenge as a cluster challenge. These pairings
+remain local to the former member: later revocation in the old cluster does
+not alter the detached daemon, and local removal does not alter the old cluster.
+An active detached pairing may use the standard local renewal RPC; expired or
+locally removed credentials cannot be renewed. Archives remain available when
+the daemon enrolls elsewhere; detached pairings are not automatically granted
+membership in the new cluster.
+
 Replicas forward the original authenticated management intent to the current
 primary; transport trust alone cannot convert an arbitrary caller into an admin.
 If primary is offline, return PrimaryUnavailable (no fake success or hidden queue).

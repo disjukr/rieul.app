@@ -14,6 +14,7 @@ use std::{
 };
 type Id = [u8; 32];
 const MAX_HISTORY: usize = 512;
+const CLUSTER_CREDENTIAL_TTL: u64 = 30 * 24 * 3600;
 const MAX_COUNTER: u64 = (1 << 53) - 1;
 fn hash(bytes: &[u8]) -> Id {
     digest::digest(&digest::SHA256, bytes)
@@ -70,6 +71,11 @@ enum Mutation {
     Revoke {
         grant: Id,
     },
+    Renew {
+        grant: Id,
+        previous_expires: u64,
+        expires: u64,
+    },
     Transfer {
         id: Id,
         key: Id,
@@ -111,6 +117,9 @@ impl Mutation {
                 b(issuer_proof),
             ],
             Self::Revoke { grant } => vec![Value::U64(4), b(grant)],
+            Self::Renew { grant, previous_expires, expires } => vec![
+                Value::U64(5), b(grant), Value::U64(*previous_expires), Value::U64(*expires),
+            ],
             Self::Transfer {
                 id,
                 key,
@@ -162,6 +171,9 @@ impl Mutation {
             ]
             .concat(),
             Self::Revoke { grant } => [&[4][..], &grant[..]].concat(),
+            Self::Renew { grant, previous_expires, expires } => [
+                &[5][..], &grant[..], &previous_expires.to_be_bytes()[..], &expires.to_be_bytes()[..],
+            ].concat(),
             Self::Transfer {
                 id,
                 key,
@@ -209,6 +221,11 @@ impl Mutation {
             }),
             (Some(4), 33) => Ok(Self::Revoke {
                 grant: bytes[1..33].try_into().unwrap(),
+            }),
+            (Some(5), 49) => Ok(Self::Renew {
+                grant: bytes[1..33].try_into().unwrap(),
+                previous_expires: u64::from_be_bytes(bytes[33..41].try_into().unwrap()),
+                expires: u64::from_be_bytes(bytes[41..49].try_into().unwrap()),
             }),
             _ => Err(Error::Invalid),
         }
@@ -453,6 +470,17 @@ impl State {
             Mutation::Revoke { grant } => {
                 self.revoked.insert(*grant);
                 self.grants.remove(grant);
+            }
+            Mutation::Renew { grant, previous_expires, expires } => {
+                let current = self.grants.get_mut(grant).ok_or(Error::Invalid)?;
+                if current.expires != *previous_expires
+                    || expires <= previous_expires
+                    || expires - previous_expires > CLUSTER_CREDENTIAL_TTL
+                    || *expires > MAX_COUNTER
+                {
+                    return Err(Error::Invalid);
+                }
+                current.expires = *expires;
             }
             Mutation::Transfer {
                 id,

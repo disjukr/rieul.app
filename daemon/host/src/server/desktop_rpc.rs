@@ -72,7 +72,14 @@ async fn cluster_subjects(config_path: &Path) -> Vec<String> {
         return Vec::new();
     };
     tokio::task::spawn_blocking(move || {
-        crate::cluster::runtime::client::subjects(&path).unwrap_or_default()
+        let mut subjects = crate::cluster::runtime::client::subjects(&path).unwrap_or_default();
+        subjects.extend(
+            crate::cluster::runtime::detached::clients(&path)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| row.client_id),
+        );
+        subjects
     })
     .await
     .unwrap_or_default()
@@ -1583,8 +1590,8 @@ pub(super) mod tests {
         server: tokio::task::JoinHandle<()>,
         pub(in crate::server) _client: web_transport_quinn::Client,
         pub(in crate::server) certificate_hash: String,
-        client_id: String,
-        secret: String,
+        pub(in crate::server) client_id: String,
+        pub(in crate::server) secret: String,
         helper_tasks: Arc<std::sync::Mutex<Vec<tokio::task::AbortHandle>>>,
     }
     impl Drop for Fixture {
