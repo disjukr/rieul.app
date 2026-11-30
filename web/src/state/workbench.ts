@@ -27,11 +27,14 @@ export type WorkbenchProcessPage =
   | "heldSockets"
   | "modules";
 
+export type DaemonManagementPage = "windows" | "processes";
+
 export interface WorkbenchTab {
   // Retain saved metadata for unavailable legacy tabs; never start a session.
   agentSessionId?: string;
   daemonClientDetailId?: string;
   daemonClientsPageOpen?: boolean;
+  daemonManagementPage?: DaemonManagementPage;
   dirty?: boolean;
   desktopDisplayId?: string;
   filesView?: WorkbenchFilesView;
@@ -457,6 +460,40 @@ export const workbenchBunja = bunja(() => {
     }));
   }
 
+  function setDaemonManagementPage(
+    paneId: string,
+    tabId: string,
+    page: DaemonManagementPage | undefined,
+    pid?: number,
+  ) {
+    updateState((current) => ({
+      ...current,
+      panes: current.panes.map((pane) =>
+        pane.id === paneId
+          ? {
+              ...pane,
+              tabs: pane.tabs.map((tab) =>
+                tab.id === tabId && tab.tool === "daemon"
+                  ? {
+                      ...tab,
+                      daemonManagementPage: page,
+                      daemonClientDetailId: undefined,
+                      daemonClientsPageOpen: false,
+                      processDetailPid: page === "processes" ? pid : undefined,
+                      processPage:
+                        page === "processes" && pid !== undefined
+                          ? "detail"
+                          : undefined,
+                      windowDetailId: undefined,
+                    }
+                  : tab,
+              ),
+            }
+          : pane,
+      ),
+    }));
+  }
+
   function setProcessDetailPid(
     paneId: string,
     tabId: string,
@@ -469,7 +506,9 @@ export const workbenchBunja = bunja(() => {
           ? {
               ...pane,
               tabs: pane.tabs.map((tab) =>
-                tab.id === tabId && tab.tool === "processes"
+                tab.id === tabId &&
+                (tab.tool === "processes" ||
+                  tab.daemonManagementPage === "processes")
                   ? {
                       ...tab,
                       processDetailPid,
@@ -497,7 +536,8 @@ export const workbenchBunja = bunja(() => {
               ...pane,
               tabs: pane.tabs.map((tab) =>
                 tab.id === tabId &&
-                tab.tool === "processes" &&
+                (tab.tool === "processes" ||
+                  tab.daemonManagementPage === "processes") &&
                 tab.processDetailPid !== undefined
                   ? { ...tab, processPage }
                   : tab,
@@ -520,7 +560,9 @@ export const workbenchBunja = bunja(() => {
           ? {
               ...pane,
               tabs: pane.tabs.map((tab) =>
-                tab.id === tabId && tab.tool === "windows"
+                tab.id === tabId &&
+                (tab.tool === "windows" ||
+                  tab.daemonManagementPage === "windows")
                   ? { ...tab, windowDetailId }
                   : tab,
               ),
@@ -715,6 +757,7 @@ export const workbenchBunja = bunja(() => {
 
     setDaemonClientDetailId,
     setDaemonClientsPageOpen,
+    setDaemonManagementPage,
     setProcessDetailPid,
     setProcessPage,
     setWindowDetailId,
@@ -832,6 +875,14 @@ export const workbenchPaneBunja = bunja(() => {
     workbench.setDaemonClientsPageOpen(paneId, tabId, daemonClientsPageOpen);
   }
 
+  function setDaemonManagementPage(
+    tabId: string,
+    page: DaemonManagementPage | undefined,
+    pid?: number,
+  ) {
+    workbench.setDaemonManagementPage(paneId, tabId, page, pid);
+  }
+
   function setProcessDetailPid(
     tabId: string,
     processDetailPid: number | undefined,
@@ -880,6 +931,7 @@ export const workbenchPaneBunja = bunja(() => {
 
     setDaemonClientDetailId,
     setDaemonClientsPageOpen,
+    setDaemonManagementPage,
     setProcessDetailPid,
     setProcessPage,
     setWindowDetailId,
@@ -931,6 +983,13 @@ export const workbenchTabBunja = bunja(() => {
     pane.setDaemonClientsPageOpen(tabId, daemonClientsPageOpen);
   }
 
+  function setDaemonManagementPage(
+    page: DaemonManagementPage | undefined,
+    pid?: number,
+  ) {
+    pane.setDaemonManagementPage(tabId, page, pid);
+  }
+
   function setProcessDetailPid(processDetailPid: number | undefined) {
     pane.setProcessDetailPid(tabId, processDetailPid);
   }
@@ -963,6 +1022,7 @@ export const workbenchTabBunja = bunja(() => {
 
     setDaemonClientDetailId,
     setDaemonClientsPageOpen,
+    setDaemonManagementPage,
     setProcessDetailPid,
     setProcessPage,
     setWindowDetailId,
@@ -1126,7 +1186,8 @@ function createProcessesTab(
         ? undefined
         : (config.processPage ?? "detail"),
     title: config.title ?? "Processes",
-    tool: "processes",
+    tool: "daemon",
+    daemonManagementPage: "processes",
   };
 }
 
@@ -1136,7 +1197,8 @@ function createWindowsTab(
   return {
     id: `windows-${crypto.randomUUID()}`,
     title: config.title ?? "Windows",
-    tool: "windows",
+    tool: "daemon",
+    daemonManagementPage: "windows",
     windowDetailId: config.windowDetailId,
   };
 }

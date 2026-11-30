@@ -24,13 +24,8 @@ import {
   Loader2,
   X,
 } from "../../../../solid/icons.tsx";
-import {
-  killProcess,
-  subscribeProcessDetail,
-  subscribeProcessModules,
-  subscribeProcessResourcesInUse,
-  subscribeProcessSocketsInUse,
-} from "../../../../protocol/generated/client.ts";
+import { callServerStream } from "../../../../protocol/client.ts";
+import { killProcess } from "../../../../protocol/generated/client.ts";
 import {
   FsEntryKind,
   type ProcessInfo,
@@ -40,6 +35,10 @@ import {
   ProcessResourceInUseKind,
   type ProcessSocketInUseInfo,
   ProcId,
+  subscribeProcessDetailProc,
+  subscribeProcessModulesProc,
+  subscribeProcessResourcesInUseProc,
+  subscribeProcessSocketsInUseProc,
 } from "../../../../protocol/generated/rpc.ts";
 import { processesBunja } from "../../../../state/processes.ts";
 import { machineModalBunja } from "../../../../state/machine-modal.ts";
@@ -89,7 +88,7 @@ interface ProcessTreeNode {
   process: ProcessInfo;
 }
 
-export function ProcessesTool() {
+export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
   const machineModal = useBunja(machineModalBunja);
   const machineStore = useBunja(machineStoreBunja);
   const rpcSession = useBunja(rpcSessionBunja);
@@ -107,6 +106,23 @@ export function ProcessesTool() {
   const selectedPage = createMemo(() =>
     selectedPid() === undefined ? undefined : (tab()?.processPage ?? "detail"),
   );
+  function openProcess(process: ProcessInfo) {
+    if (props.onOpenDaemon) tabState().setProcessDetailPid(process.pid);
+    else
+      paneState().addProcessesTab({
+        processDetailPid: process.pid,
+        title: process.name || `PID ${process.pid}`,
+      });
+  }
+  function openPage(processPage: WorkbenchProcessPage) {
+    if (props.onOpenDaemon) tabState().setProcessPage(processPage);
+    else
+      paneState().addProcessesTab({
+        processDetailPid: selectedPid(),
+        processPage,
+        title: tab()?.title ?? `PID ${selectedPid()}`,
+      });
+  }
   const processDetailSupported = createMemo(
     () =>
       daemonInfo().phase === "ready" &&
@@ -140,50 +156,53 @@ export function ProcessesTool() {
         ProcId.SubscribeProcessModules,
       ),
   );
+  const breadcrumb = () => (
+    <ProcessesBreadcrumb
+      selectedPid={selectedPid()}
+      selectedPage={selectedPage()}
+      onOpenProcess={() => tabState().setProcessPage("detail")}
+      onOpenDaemon={props.onOpenDaemon}
+      onOpenRoot={() => tabState().setProcessDetailPid(undefined)}
+    />
+  );
   return (
     <>
       {(() => {
         if (!machine()) {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <HardDrive size={28} />
-              <h2>No machine selected</h2>
+            <section {...styles.processesTool()}>
+              {props.onOpenDaemon ? breadcrumb() : null}
+              <section {...styles.emptyWorkspace()}>
+                <HardDrive size={28} />
+                <h2>No machine selected</h2>
+              </section>
             </section>
           );
         }
         if (!isPaired()) {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <KeyRound size={28} />
-              <h2>Pairing required</h2>
-              <Button
-                onClick={() =>
-                  machineModal().openPairMachineModal(machine()!.id)
-                }
-              >
-                <KeyRound size={16} />
-                Pair
-              </Button>
+            <section {...styles.processesTool()}>
+              {props.onOpenDaemon ? breadcrumb() : null}
+              <section {...styles.emptyWorkspace()}>
+                <KeyRound size={28} />
+                <h2>Pairing required</h2>
+                <Button
+                  onClick={() =>
+                    machineModal().openPairMachineModal(machine()!.id)
+                  }
+                >
+                  <KeyRound size={16} />
+                  Pair
+                </Button>
+              </section>
             </section>
           );
         }
         return (
           <section {...styles.processesTool()}>
-            <ProcessesBreadcrumb
-              selectedPage={selectedPage()}
-              selectedPid={selectedPid()}
-              onOpenRoot={() => tabState().setProcessDetailPid(undefined)}
-              onOpenProcess={() => tabState().setProcessPage("detail")}
-            />
+            {breadcrumb()}
             {selectedPid() === undefined ? (
-              <ProcessListView
-                onOpenProcess={(process) =>
-                  paneState().addProcessesTab({
-                    processDetailPid: process.pid,
-                    title: process.name || `PID ${process.pid}`,
-                  })
-                }
-              />
+              <ProcessListView onOpenProcess={openProcess} />
             ) : selectedPage() === "heldResources" ? (
               <ProcessResourcesInUseView
                 daemonInfoPhase={daemonInfo().phase}
@@ -226,46 +245,17 @@ export function ProcessesTool() {
               />
             ) : selectedPage() === "children" ? (
               <ProcessChildrenView
-                onOpenProcess={(process) =>
-                  paneState().addProcessesTab({
-                    processDetailPid: process.pid,
-                    title: process.name || `PID ${process.pid}`,
-                  })
-                }
+                onOpenProcess={openProcess}
                 pid={selectedPid()!}
               />
             ) : (
               <ProcessDetailView
                 daemonInfoPhase={daemonInfo().phase}
                 machineId={machine()!.id}
-                onShowChildren={() =>
-                  paneState().addProcessesTab({
-                    processDetailPid: selectedPid(),
-                    processPage: "children",
-                    title: tab()?.title ?? `PID ${selectedPid()}`,
-                  })
-                }
-                onShowResourcesInUse={() =>
-                  paneState().addProcessesTab({
-                    processDetailPid: selectedPid(),
-                    processPage: "heldResources",
-                    title: tab()?.title ?? `PID ${selectedPid()}`,
-                  })
-                }
-                onShowSocketsInUse={() =>
-                  paneState().addProcessesTab({
-                    processDetailPid: selectedPid(),
-                    processPage: "heldSockets",
-                    title: tab()?.title ?? `PID ${selectedPid()}`,
-                  })
-                }
-                onShowModules={() =>
-                  paneState().addProcessesTab({
-                    processDetailPid: selectedPid(),
-                    processPage: "modules",
-                    title: tab()?.title ?? `PID ${selectedPid()}`,
-                  })
-                }
+                onShowChildren={() => openPage("children")}
+                onShowResourcesInUse={() => openPage("heldResources")}
+                onShowSocketsInUse={() => openPage("heldSockets")}
+                onShowModules={() => openPage("modules")}
                 pid={selectedPid()!}
                 rpcSession={rpcSession()}
                 modulesSupported={processModulesSupported()}
@@ -284,6 +274,7 @@ export function ProcessesTool() {
 interface ProcessesBreadcrumbProps {
   selectedPage?: WorkbenchProcessPage;
   selectedPid?: number;
+  onOpenDaemon?: () => void;
   onOpenProcess: () => void;
   onOpenRoot: () => void;
 }
@@ -291,17 +282,16 @@ function ProcessesBreadcrumb(props: ProcessesBreadcrumbProps) {
   return (
     <>
       {(() => {
-        const items: BreadcrumbItem[] = [
-          {
-            label: "Processes",
-            onClick:
-              props.selectedPid === undefined ? undefined : props.onOpenRoot,
-          },
-        ];
+        const items: BreadcrumbItem[] = [];
+        if (props.onOpenDaemon)
+          items.push({ label: "Daemon", onClick: props.onOpenDaemon });
+        items.push({
+          label: "Processes",
+          onClick:
+            props.selectedPid === undefined ? undefined : props.onOpenRoot,
+        });
         if (props.selectedPid === undefined) {
-          items.push({
-            label: "Overview",
-          });
+          if (!props.onOpenDaemon) items.push({ label: "Overview" });
         } else {
           items.push({
             label: `PID ${props.selectedPid}`,
@@ -623,20 +613,21 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
         });
         return;
       }
-      let cancelled = false;
-      let iterator: AsyncGenerator<ProcessDetailEvent> | undefined;
+      const controller = new AbortController();
       setState({
         phase: "loading",
       });
       void (async () => {
         try {
           const transport = await snapshotRpcSession.webTransport();
-          if (cancelled) return;
-          iterator = subscribeProcessDetail(transport, {
-            pid: snapshotPid,
-          });
-          for await (const event of iterator) {
-            if (cancelled) return;
+          if (controller.signal.aborted) return;
+          for await (const event of callServerStream(
+            transport,
+            subscribeProcessDetailProc,
+            { pid: snapshotPid },
+            controller.signal,
+          )) {
+            if (controller.signal.aborted) return;
             if (event.type === "exited") {
               setState((current) => ({
                 ...current,
@@ -648,7 +639,7 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
             setState((current) => applyProcessDetailEvent(current, event));
           }
         } catch (err) {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           setState({
             message: err instanceof Error ? err.message : String(err),
             phase: "error",
@@ -656,8 +647,7 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
         }
       })();
       return () => {
-        cancelled = true;
-        void iterator?.return(undefined);
+        controller.abort();
       };
     },
   );
@@ -977,8 +967,7 @@ function ProcessResourcesInUseView(props: ProcessResourcesInUseViewProps) {
         });
         return;
       }
-      let cancelled = false;
-      let iterator: AsyncGenerator<ProcessResourcesInUseTableEvent> | undefined;
+      const controller = new AbortController();
       setState((current) => ({
         ...current,
         phase: "loading",
@@ -986,12 +975,14 @@ function ProcessResourcesInUseView(props: ProcessResourcesInUseViewProps) {
       void (async () => {
         try {
           const transport = await snapshotRpcSession.webTransport();
-          if (cancelled) return;
-          iterator = subscribeProcessResourcesInUse(transport, {
-            pid: snapshotPid,
-          });
-          for await (const event of iterator) {
-            if (cancelled) return;
+          if (controller.signal.aborted) return;
+          for await (const event of callServerStream(
+            transport,
+            subscribeProcessResourcesInUseProc,
+            { pid: snapshotPid },
+            controller.signal,
+          )) {
+            if (controller.signal.aborted) return;
             if (event.type === "exited") {
               setState((current) => ({
                 ...current,
@@ -1010,7 +1001,7 @@ function ProcessResourcesInUseView(props: ProcessResourcesInUseViewProps) {
             });
           }
         } catch (err) {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           rowsRef.current = [];
           setState({
             message: err instanceof Error ? err.message : String(err),
@@ -1020,8 +1011,7 @@ function ProcessResourcesInUseView(props: ProcessResourcesInUseViewProps) {
         }
       })();
       return () => {
-        cancelled = true;
-        void iterator?.return(undefined);
+        controller.abort();
       };
     },
   );
@@ -1226,8 +1216,7 @@ function ProcessSocketsInUseView(props: ProcessSocketsInUseViewProps) {
         });
         return;
       }
-      let cancelled = false;
-      let iterator: AsyncGenerator<ProcessSocketsInUseTableEvent> | undefined;
+      const controller = new AbortController();
       setState((current) => ({
         ...current,
         phase: "loading",
@@ -1235,12 +1224,14 @@ function ProcessSocketsInUseView(props: ProcessSocketsInUseViewProps) {
       void (async () => {
         try {
           const transport = await snapshotRpcSession.webTransport();
-          if (cancelled) return;
-          iterator = subscribeProcessSocketsInUse(transport, {
-            pid: snapshotPid,
-          });
-          for await (const event of iterator) {
-            if (cancelled) return;
+          if (controller.signal.aborted) return;
+          for await (const event of callServerStream(
+            transport,
+            subscribeProcessSocketsInUseProc,
+            { pid: snapshotPid },
+            controller.signal,
+          )) {
+            if (controller.signal.aborted) return;
             if (event.type === "exited") {
               setState((current) => ({
                 ...current,
@@ -1256,7 +1247,7 @@ function ProcessSocketsInUseView(props: ProcessSocketsInUseViewProps) {
             });
           }
         } catch (err) {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           rowsRef.current = [];
           setState({
             message: err instanceof Error ? err.message : String(err),
@@ -1266,8 +1257,7 @@ function ProcessSocketsInUseView(props: ProcessSocketsInUseViewProps) {
         }
       })();
       return () => {
-        cancelled = true;
-        void iterator?.return(undefined);
+        controller.abort();
       };
     },
   );
@@ -1436,8 +1426,7 @@ function ProcessModulesView(props: ProcessModulesViewProps) {
         });
         return;
       }
-      let cancelled = false;
-      let iterator: AsyncGenerator<ProcessModulesTableEvent> | undefined;
+      const controller = new AbortController();
       setState((current) => ({
         ...current,
         phase: "loading",
@@ -1445,12 +1434,14 @@ function ProcessModulesView(props: ProcessModulesViewProps) {
       void (async () => {
         try {
           const transport = await snapshotRpcSession.webTransport();
-          if (cancelled) return;
-          iterator = subscribeProcessModules(transport, {
-            pid: snapshotPid,
-          });
-          for await (const event of iterator) {
-            if (cancelled) return;
+          if (controller.signal.aborted) return;
+          for await (const event of callServerStream(
+            transport,
+            subscribeProcessModulesProc,
+            { pid: snapshotPid },
+            controller.signal,
+          )) {
+            if (controller.signal.aborted) return;
             if (event.type === "exited") {
               setState((current) => ({
                 ...current,
@@ -1466,7 +1457,7 @@ function ProcessModulesView(props: ProcessModulesViewProps) {
             });
           }
         } catch (err) {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           rowsRef.current = [];
           setState({
             message: err instanceof Error ? err.message : String(err),
@@ -1476,8 +1467,7 @@ function ProcessModulesView(props: ProcessModulesViewProps) {
         }
       })();
       return () => {
-        cancelled = true;
-        void iterator?.return(undefined);
+        controller.abort();
       };
     },
   );

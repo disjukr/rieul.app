@@ -1,3 +1,4 @@
+import "../../src/solid/scopes.ts";
 import "../../src/theme.css";
 import { render } from "@solidjs/web";
 import { override, type Bunja } from "bunja";
@@ -7,6 +8,11 @@ import { decodeCbor, encodeCbor } from "../../src/protocol/cbor.ts";
 import {
   decodeSubscribeWindowDetailReqValue,
   encodeSubscribeWindowDetailErrorValue,
+  encodeClientsTableEventValue,
+  encodeTerminalSessionsTableEventValue,
+  encodeProcessDetailEventValue,
+  encodeProcessesTableEventValue,
+  type ProcessInfo,
   encodeWindowDetailEventValue,
   encodeWindowsTableEventValue,
   ProcId,
@@ -28,6 +34,7 @@ import {
   workbenchPaneBunja,
   workbenchTabBunja,
 } from "../../src/state/workbench.ts";
+import View from "../../src/view/index.tsx";
 import { WindowsTool } from "../../src/view/workbench/tool/windows/index.tsx";
 import { rpcSessionStub } from "../helpers/rpc-session.ts";
 import { TestBunjaStoreProvider } from "./bunja-store.tsx";
@@ -46,6 +53,27 @@ const vanishedWindow: WindowInfo = {
   title: "Stale entry",
 };
 const rows = [windowWithPid, windowWithoutPid, titledWindow, vanishedWindow];
+const daemonPage = new URLSearchParams(location.search).has("daemon");
+const process: ProcessInfo = {
+  pid: 4125,
+  name: "Fixture process",
+  status: { type: "run" },
+};
+if (daemonPage && !localStorage.getItem("rieul.machines.v1")) {
+  localStorage.setItem(
+    "rieul.machines.v1",
+    JSON.stringify([
+      {
+        id: "fixture",
+        name: "Fixture",
+        baseUrl: "https://fixture.invalid",
+        clientId: "fixture-client",
+        clientSecret: "fixture-secret",
+      },
+    ]),
+  );
+  localStorage.setItem("rieul.selected-machine-id.v1", "fixture");
+}
 
 type Model<T> = T extends Bunja<infer Value> ? Value : never;
 function Fixture() {
@@ -121,6 +149,47 @@ function Fixture() {
                   }),
                 ),
               });
+            } else if (daemonPage) {
+              const payload =
+                procId === ProcId.SubscribeClients
+                  ? encodeClientsTableEventValue({ type: "snapshot", rows: [] })
+                  : procId === ProcId.SubscribeTerminalSessions
+                    ? encodeTerminalSessionsTableEventValue({
+                        type: "snapshot",
+                        rows: [],
+                      })
+                    : procId === ProcId.SubscribeProcesses
+                      ? encodeProcessesTableEventValue({
+                          type: "snapshot",
+                          rows: [process],
+                        })
+                      : procId === ProcId.SubscribeProcessDetail
+                        ? encodeProcessDetailEventValue({
+                            type: "snapshot",
+                            detail: {
+                              info: process,
+                              metadata: { command: [], startTimeUnix: 0 },
+                              usage: {
+                                memoryBytes: 0,
+                                virtualMemoryBytes: 0,
+                                cpuUsagePercent: 0,
+                                accumulatedCpuTimeMs: 0,
+                                ioUsage: {
+                                  readBytes: 0,
+                                  writtenBytes: 0,
+                                  totalReadBytes: 0,
+                                  totalWrittenBytes: 0,
+                                },
+                              },
+                            },
+                          })
+                        : undefined;
+              if (payload === undefined)
+                throw new Error(`Unexpected fixture procedure: ${procId}`);
+              send({
+                kind: ReqResMessageKind.ResponseStreamStart,
+                payload: encodeCbor(payload),
+              });
             } else {
               throw new Error(`Unexpected fixture procedure: ${procId}`);
             }
@@ -142,6 +211,9 @@ function Fixture() {
         supportedProcIds: [
           ProcId.SubscribeWindows,
           ProcId.SubscribeWindowDetail,
+          ...(daemonPage
+            ? [ProcId.SubscribeProcesses, ProcId.SubscribeProcessDetail]
+            : []),
         ],
         startedAtMs: 0,
         serverTimeMs: 0,
@@ -151,6 +223,16 @@ function Fixture() {
   });
   const changeDetail = (windowDetailId?: string, title = "Windows") =>
     setTab({ id: "fixture", tool: "windows", windowDetailId, title });
+
+  if (daemonPage) {
+    return (
+      <TestBunjaStoreProvider
+        overrides={[override(rpcSessionBunja, () => rpc)]}
+      >
+        <View />
+      </TestBunjaStoreProvider>
+    );
+  }
 
   return (
     <main

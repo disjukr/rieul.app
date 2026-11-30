@@ -9,6 +9,7 @@ import { rpcSessionBunja } from "../../src/state/rpc-session.ts";
 import { machineStoreBunja } from "../../src/state/machine-store.ts";
 import { ClusterSection } from "../../src/view/workbench/tool/daemon/cluster.tsx";
 import { ClientsSection } from "../../src/view/workbench/tool/daemon/index.tsx";
+import { useClusterClientRows } from "../../src/view/workbench/tool/daemon/cluster-client-rows.ts";
 import type { ClusterStatus } from "../../src/cluster/connection.ts";
 import "../../src/theme.css";
 import { fixture, id } from "../helpers/cluster-history.ts";
@@ -103,6 +104,28 @@ function TopologyFixture() {
   });
   return <ClusterSection />;
 }
+function ClientsFixture() {
+  return (
+    <ClientsSection
+      cluster={useClusterClientRows()}
+      clientsState={{
+        phase: "ready",
+        clients: [
+          {
+            label: "Firefox",
+            clientId: "direct",
+            createdAtUnix: 100,
+            expiresAtUnix: 200,
+          },
+        ],
+      }}
+      onOpenClient={() => {}}
+      onRemoveClient={async (id) => {
+        localRemovals.push(id);
+      }}
+    />
+  );
+}
 render(
   () => (
     <TestBunjaStoreProvider
@@ -122,23 +145,7 @@ render(
       ]}
     >
       <TopologyFixture />
-      <ClientsSection
-        clientsState={{
-          phase: "ready",
-          clients: [
-            {
-              label: "Firefox",
-              clientId: "direct",
-              createdAtUnix: 100,
-              expiresAtUnix: 200,
-            },
-          ],
-        }}
-        onOpenClient={() => {}}
-        onRemoveClient={async (id) => {
-          localRemovals.push(id);
-        }}
-      />
+      <ClientsFixture />
     </TestBunjaStoreProvider>
   ),
   document.getElementById("root")!,

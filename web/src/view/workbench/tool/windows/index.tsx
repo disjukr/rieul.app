@@ -28,7 +28,7 @@ import {
   workbenchTabBunja,
 } from "../../../../state/workbench.ts";
 import { Button } from "../../../ui/button.tsx";
-import { Breadcrumb } from "../../../ui/breadcrumb.tsx";
+import { Breadcrumb, type BreadcrumbItem } from "../../../ui/breadcrumb.tsx";
 import {
   PropertyList,
   PropertyListItem,
@@ -48,7 +48,7 @@ interface WindowDetailState {
   phase: "idle" | "loading" | "ready" | "error" | "unavailable";
 }
 
-export function WindowsTool() {
+export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
   const machineModal = useBunja(machineModalBunja);
   const machineStore = useBunja(machineStoreBunja);
   const rpcSession = useBunja(rpcSessionBunja);
@@ -75,62 +75,78 @@ export function WindowsTool() {
         ProcId.SubscribeWindowDetail,
       ),
   );
+  const breadcrumb = () => (
+    <WindowsBreadcrumb
+      selectedWindowId={selectedWindowId()}
+      onOpenDaemon={props.onOpenDaemon}
+      onOpenRoot={() => tabState().setWindowDetailId(undefined)}
+    />
+  );
   return (
     <>
       {(() => {
         if (!machine()) {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <HardDrive size={28} />
-              <h2>No machine selected</h2>
+            <section {...styles.windowsTool()}>
+              {props.onOpenDaemon ? breadcrumb() : null}
+              <section {...styles.emptyWorkspace()}>
+                <HardDrive size={28} />
+                <h2>No machine selected</h2>
+              </section>
             </section>
           );
         }
         if (!isPaired()) {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <KeyRound size={28} />
-              <h2>Pairing required</h2>
-              <Button
-                onClick={() =>
-                  machineModal().openPairMachineModal(machine()!.id)
-                }
-              >
-                <KeyRound size={16} />
-                Pair
-              </Button>
+            <section {...styles.windowsTool()}>
+              {props.onOpenDaemon ? breadcrumb() : null}
+              <section {...styles.emptyWorkspace()}>
+                <KeyRound size={28} />
+                <h2>Pairing required</h2>
+                <Button
+                  onClick={() =>
+                    machineModal().openPairMachineModal(machine()!.id)
+                  }
+                >
+                  <KeyRound size={16} />
+                  Pair
+                </Button>
+              </section>
             </section>
           );
         }
         return (
           <section {...styles.windowsTool()}>
-            <WindowsBreadcrumb
-              selectedWindowId={selectedWindowId()}
-              onOpenRoot={() => tabState().setWindowDetailId(undefined)}
-            />
+            {breadcrumb()}
             {selectedWindowId() === undefined ? (
               <WindowListView
                 daemonInfoPhase={daemonInfo().phase}
                 machineId={machine()!.id}
                 rpcSession={rpcSession()}
                 supported={windowListSupported()}
-                onOpenWindow={(window) =>
-                  paneState().addWindowsTab({
-                    title: windowTitle(window),
-                    windowDetailId: window.windowId,
-                  })
-                }
+                onOpenWindow={(window) => {
+                  if (props.onOpenDaemon)
+                    tabState().setWindowDetailId(window.windowId);
+                  else
+                    paneState().addWindowsTab({
+                      title: windowTitle(window),
+                      windowDetailId: window.windowId,
+                    });
+                }}
               />
             ) : (
               <WindowDetailView
                 daemonInfoPhase={daemonInfo().phase}
                 machineId={machine()!.id}
-                onOpenProcess={(pid) =>
-                  paneState().addProcessesTab({
-                    processDetailPid: pid,
-                    title: `PID ${pid}`,
-                  })
-                }
+                onOpenProcess={(pid) => {
+                  if (props.onOpenDaemon)
+                    tabState().setDaemonManagementPage("processes", pid);
+                  else
+                    paneState().addProcessesTab({
+                      processDetailPid: pid,
+                      title: `PID ${pid}`,
+                    });
+                }}
                 rpcSession={rpcSession()}
                 supported={windowDetailSupported()}
                 windowId={selectedWindowId()!}
@@ -144,32 +160,30 @@ export function WindowsTool() {
 }
 interface WindowsBreadcrumbProps {
   selectedWindowId?: string;
+  onOpenDaemon?: () => void;
   onOpenRoot: () => void;
 }
 function WindowsBreadcrumb(props: WindowsBreadcrumbProps) {
   return (
     <>
       {(() => {
+        const items: BreadcrumbItem[] = [];
+        if (props.onOpenDaemon)
+          items.push({ label: "Daemon", onClick: props.onOpenDaemon });
+        items.push({
+          label: "Windows",
+          onClick:
+            props.selectedWindowId === undefined ? undefined : props.onOpenRoot,
+        });
+        if (props.selectedWindowId !== undefined)
+          items.push({ label: "Details" });
+        else if (!props.onOpenDaemon)
+          items.push({ label: "Overview", muted: true });
         return (
           <Breadcrumb
             ariaLabel="Window location"
             className={styles.breadcrumb().class}
-            items={[
-              {
-                label: "Windows",
-                onClick:
-                  props.selectedWindowId === undefined
-                    ? undefined
-                    : props.onOpenRoot,
-              },
-              {
-                label:
-                  props.selectedWindowId === undefined
-                    ? "Overview"
-                    : "Details",
-                muted: props.selectedWindowId === undefined,
-              },
-            ]}
+            items={items}
           />
         );
       })()}

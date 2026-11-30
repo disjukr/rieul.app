@@ -7,9 +7,10 @@ import {
   untrack,
 } from "solid-js";
 import { bunja } from "bunja";
-import { subscribeProcesses } from "../protocol/generated/client.ts";
+import { callServerStream } from "../protocol/client.ts";
 import {
   ProcId,
+  subscribeProcessesProc,
   type ProcessInfo,
   type ProcessesTableEvent,
 } from "../protocol/generated/rpc.ts";
@@ -55,26 +56,26 @@ export const processesBunja = bunja(() => {
         return;
       }
       setState({ phase: "loading", rows: [] });
-      let cancelled = false;
-      let iterator: AsyncGenerator<ProcessesTableEvent> | undefined;
-      stop = () => {
-        cancelled = true;
-        void iterator?.return(undefined).catch(() => {});
-      };
+      const controller = new AbortController();
+      stop = () => controller.abort();
       void (async () => {
         try {
           const transport = await session.webTransport();
-          if (cancelled) return;
-          iterator = subscribeProcesses(transport);
-          for await (const event of iterator) {
-            if (cancelled) return;
+          if (controller.signal.aborted) return;
+          for await (const event of callServerStream(
+            transport,
+            subscribeProcessesProc,
+            undefined,
+            controller.signal,
+          )) {
+            if (controller.signal.aborted) return;
             setState((current) => ({
               phase: "ready",
               rows: applyProcessesEvent(current.rows, event),
             }));
           }
         } catch (error) {
-          if (!cancelled)
+          if (!controller.signal.aborted)
             setState({
               phase: "error",
               rows: [],

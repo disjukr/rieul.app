@@ -1,5 +1,5 @@
 import * as rpc from "../protocol/generated/client.ts";
-import { ProcId } from "../protocol/generated/rpc.ts";
+import { ProcId, type ClusterHistory } from "../protocol/generated/rpc.ts";
 import {
   authenticateWebTransport,
   openWebTransport,
@@ -275,14 +275,22 @@ export async function transferPrimary(source: WebTransport, target: Machine) {
 export async function revokeClusterGrant(
   transport: WebTransport,
   grantId: Uint8Array,
+  expected: { history: ClusterHistory; admissionId: string },
 ) {
   const state = await rpc.getClusterState(transport);
-  if (state.type !== "member")
-    throw new Error("An active cluster member is required");
+  if (
+    state.type !== "member" ||
+    !same(state.head.clusterId, expected.history.head.clusterId) ||
+    hex(state.localAdmissionId) !== expected.admissionId
+  ) {
+    throw new Error("The selected cluster membership changed");
+  }
   const history = await rpc.readClusterHistory(transport, {
     clusterId: state.head.clusterId,
   });
-  await verifyHistory(history);
+  const verified = await verifyHistory(history, expected.history);
+  if (!verified.members.has(expected.admissionId))
+    throw new Error("The selected cluster membership changed");
   if (
     history.entries.some(
       (entry) =>
@@ -290,6 +298,8 @@ export async function revokeClusterGrant(
     )
   )
     return;
+  if (!verified.grants.has(hex(grantId)))
+    throw new Error("The cluster approval is no longer current");
   return rpc.revokeClusterClientGrant(transport, {
     operationId: await hash([
       "rieul.cluster.browser-revoke.v1",

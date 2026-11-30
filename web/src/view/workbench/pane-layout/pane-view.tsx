@@ -8,8 +8,6 @@ import { WorkbenchTabIdContext } from "../../../state/workbench-context.ts";
 import { useBunja } from "bunja/solid";
 import { layoutReducer } from "../../../state/layout.ts";
 import {
-  Activity,
-  AppWindow,
   Columns2,
   Copy,
   Folder,
@@ -359,16 +357,6 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
     setPaneCreateMenuOpen(false);
     setPaneOverflowMenuOpen(false);
   }
-  function openProcessesTab() {
-    paneState().addProcessesTab();
-    setPaneCreateMenuOpen(false);
-    setPaneOverflowMenuOpen(false);
-  }
-  function openWindowsTab() {
-    paneState().addWindowsTab();
-    setPaneCreateMenuOpen(false);
-    setPaneOverflowMenuOpen(false);
-  }
   function openTerminalTab() {
     const shell = defaultShell();
     paneState().addTerminalTab(
@@ -513,20 +501,6 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                         >
                           <Terminal size={14} />
                           New Terminal Tab
-                        </FloatingMenuItem>
-                        <FloatingMenuItem
-                          className={""}
-                          onClick={openProcessesTab}
-                        >
-                          <Activity size={14} />
-                          New Processes Tab
-                        </FloatingMenuItem>
-                        <FloatingMenuItem
-                          className={""}
-                          onClick={openWindowsTab}
-                        >
-                          <AppWindow size={14} />
-                          New Windows Tab
                         </FloatingMenuItem>
                       </FloatingMenu>
                     ) : null}

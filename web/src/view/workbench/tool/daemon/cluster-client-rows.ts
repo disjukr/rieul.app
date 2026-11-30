@@ -59,6 +59,12 @@ export function useClusterClientRows() {
     return signed;
   });
   const grants = () => snapshot()?.grants;
+  const subjectPrefix = createMemo(() => {
+    const state = status().state;
+    if (state?.type !== "member" || !snapshot()) return undefined;
+    // Matches Principal::subject on the daemon, including this admission.
+    return `cluster:${hex(state.head.clusterId)}:${hex(state.localAdmissionId)}:`;
+  });
   const currentGrant = () => {
     const id = status().record?.grantId;
     return id ? hex(id) : undefined;
@@ -76,23 +82,44 @@ export function useClusterClientRows() {
         )?.name ?? `issuer ${key.slice(0, 12)}`
     );
   };
-  async function revoke(id: string) {
+  function row(id: string) {
+    const grant = grants()?.get(id);
+    const prefix = subjectPrefix();
+    if (!grant || !prefix) return undefined;
+    return {
+      subject: prefix + id,
+      grantId: id,
+      label: grant.label ?? `Cluster client ${id.slice(0, 12)}`,
+      current: currentGrant() === id,
+      issuer: issuerName(grant.issuer),
+      expiresAtUnix: grant.expires,
+    };
+  }
+  function detail(subject: string) {
+    const prefix = subjectPrefix();
+    if (!prefix || !subject.startsWith(prefix)) return undefined;
+    return row(subject.slice(prefix.length));
+  }
+  const detailsReady = () => {
+    const { state } = status();
+    return Boolean(subjectPrefix() || (state && state.type !== "member"));
+  };
+  async function revoke(subject: string) {
     const targetId = machines().selectedId();
-    const cluster = snapshot();
-    if (!cluster?.grants.has(id))
+    const grant = detail(subject);
+    const { state, record } = status();
+    if (!grant || state?.type !== "member" || !record?.history)
       throw new Error("The cluster approval is no longer current");
     const transport = await session().webTransport();
-    const latest = snapshot();
-    if (
-      machines().selectedId() !== targetId ||
-      !latest?.grants.has(id) ||
-      hex(latest.head.clusterId) !== hex(cluster.head.clusterId)
-    )
+    if (machines().selectedId() !== targetId || !detail(subject))
       throw new Error("The cluster approval is no longer current");
     try {
       await revokeClusterGrant(
         transport,
-        Uint8Array.from(id.match(/../g)!, (byte) => parseInt(byte, 16)),
+        Uint8Array.from(grant.grantId.match(/../g)!, (byte) =>
+          parseInt(byte, 16),
+        ),
+        { history: record.history, admissionId: hex(state.localAdmissionId) },
       );
     } finally {
       if (machines().selectedId() === targetId)
@@ -102,7 +129,9 @@ export function useClusterClientRows() {
   return {
     grants,
     currentGrant,
-    issuerName,
+    row,
+    detail,
+    detailsReady,
     issues: () => status().issues ?? [],
     revoke,
   };

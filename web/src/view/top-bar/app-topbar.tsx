@@ -51,17 +51,17 @@ import { useMachineReorder } from "./machine-reorder.ts";
 
 const projectLogoUrl = new URL("../../assets/rieul.svg", import.meta.url).href;
 
+type LauncherTool = Exclude<WorkbenchTool, "processes" | "windows">;
+
 const topbarTools: {
   icon: typeof Folder;
   label: string;
-  tool: WorkbenchTool;
+  tool: LauncherTool;
 }[] = [
   { icon: Radio, label: "Daemon", tool: "daemon" },
   { icon: Monitor, label: "Screen", tool: "desktop" },
   { icon: Folder, label: "Files", tool: "files" },
   { icon: Terminal, label: "Terminal", tool: "terminal" },
-  { icon: AppWindow, label: "Windows", tool: "windows" },
-  { icon: Activity, label: "Processes", tool: "processes" },
 ];
 
 const machineIconOptions: {
@@ -96,9 +96,7 @@ interface AppTopbarProps {
   onOpenDaemonTab: () => void;
   onOpenDesktopTab: () => void;
   onOpenFilesTab: (config?: WorkbenchFilesTabConfig) => void;
-  onOpenProcessesTab: () => void;
   onOpenTerminalTab: (config?: WorkbenchTerminalTabConfig) => void;
-  onOpenWindowsTab: () => void;
   onSelectTab: (paneId: string, tabId: string) => void;
   onConfigureMachine: (machineId: string) => void;
   onDeleteMachine: (machineId: string) => void;
@@ -112,7 +110,7 @@ interface AppTopbarProps {
 
 interface ToolMenuState {
   position: FloatingMenuPosition;
-  tool: WorkbenchTool;
+  tool: LauncherTool;
 }
 
 interface MachineMenuState {
@@ -143,9 +141,7 @@ export function AppTopbar(componentProps: AppTopbarProps) {
     daemon: componentProps.onOpenDaemonTab,
     desktop: componentProps.onOpenDesktopTab,
     files: componentProps.onOpenFilesTab,
-    processes: componentProps.onOpenProcessesTab,
     terminal: openDefaultTerminal,
-    windows: componentProps.onOpenWindowsTab,
   }));
   const closeToolMenu = () => {
     setToolMenu(undefined);
@@ -186,7 +182,7 @@ export function AppTopbar(componentProps: AppTopbarProps) {
 
   const tabTargets = createMemo(() => tabTargetsForPanes(componentProps.panes));
 
-  function openToolMenu(tool: WorkbenchTool, target: HTMLElement) {
+  function openToolMenu(tool: LauncherTool, target: HTMLElement) {
     if (tool === "desktop" && (componentProps.desktopDisplays?.length ?? 0) < 2)
       return;
     const rect = target.getBoundingClientRect();
@@ -224,7 +220,7 @@ export function AppTopbar(componentProps: AppTopbarProps) {
     });
   }
 
-  function selectLatestToolTab(tool: WorkbenchTool) {
+  function selectLatestToolTab(tool: LauncherTool) {
     if (tool === "desktop") {
       closeToolMenu();
       componentProps.onOpenDesktopTab();
@@ -304,7 +300,7 @@ export function AppTopbar(componentProps: AppTopbarProps) {
     );
   }
 
-  function openToolTabFromMenu(tool: WorkbenchTool) {
+  function openToolTabFromMenu(tool: LauncherTool) {
     closeToolMenu();
     openToolTab()[tool]();
     revealWorkbenchOnMobile();
@@ -326,13 +322,13 @@ export function AppTopbar(componentProps: AppTopbarProps) {
     return globalThis.matchMedia("(max-width: 680px)").matches;
   }
 
-  function toolMenuTitle(tool: WorkbenchTool) {
+  function toolMenuTitle(tool: LauncherTool) {
     return topbarTools.find((item) => item.tool === tool)?.label ?? tool;
   }
 
   function onToolNameKeyDown(
     event: KeyboardEvent & { currentTarget: HTMLButtonElement },
-    tool: WorkbenchTool,
+    tool: LauncherTool,
   ) {
     if (event.key === "ArrowDown") {
       event.preventDefault();

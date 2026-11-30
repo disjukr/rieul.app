@@ -506,9 +506,7 @@ function ShortcutWorkbench() {
         onOpenDaemonTab={() => {}}
         onOpenDesktopTab={() => wb().selectTool("desktop")}
         onOpenFilesTab={() => {}}
-        onOpenProcessesTab={() => {}}
         onOpenTerminalTab={() => {}}
-        onOpenWindowsTab={() => {}}
         onSelectTab={(pane, tab) => wb().selectTab(pane, tab)}
         onConfigureMachine={() => {}}
         onDeleteMachine={() => {}}

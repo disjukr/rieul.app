@@ -5,6 +5,7 @@ import { useBunja } from "bunja/solid";
 import { workbenchTabBunja } from "../../../state/workbench.ts";
 import { DesktopTool } from "./desktop/index.tsx";
 import { DaemonTool } from "./daemon/index.tsx";
+import { DaemonManagementLinks } from "./daemon/management-links.tsx";
 import { FilesTool } from "./files/index.tsx";
 import { ProcessesTool } from "./processes/index.tsx";
 import { TerminalTool } from "./terminal/index.tsx";
@@ -13,6 +14,8 @@ export function WorkbenchToolContent() {
   const tabState = useBunja(workbenchTabBunja);
   const tab = () => tabState().tab();
   const tool = createMemo(() => tab()?.tool);
+  const managementPage = createMemo(() => tab()?.daemonManagementPage);
+  const openDaemon = () => tabState().setDaemonManagementPage(undefined);
   return (
     <>
       {(() => {
@@ -34,7 +37,13 @@ export function WorkbenchToolContent() {
             />
           );
         if (tool() === "daemon") {
-          return <DaemonTool />;
+          if (managementPage() === "processes") {
+            return <ProcessesTool onOpenDaemon={openDaemon} />;
+          }
+          if (managementPage() === "windows") {
+            return <WindowsTool onOpenDaemon={openDaemon} />;
+          }
+          return <DaemonTool managementLinks={<DaemonManagementLinks />} />;
         }
         if (tool() === "files") {
           return <FilesTool />;

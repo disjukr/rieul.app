@@ -167,18 +167,20 @@ test("list and tree share one stream, patches and final cleanup; sessions stay i
   stopA();
   assert.equal(f.streams[0].returns(), 0);
   stopB();
-  f.streams[0].send({ type: "snapshot", rows: [] });
   await flush();
-  assert.equal(f.streams[0].returns(), 1);
+  assert.equal(
+    f.streams[0].returns(),
+    1,
+    "quiet stream canceled on final release",
+  );
   assert.equal(f.streams[1].returns(), 0);
   stopOther();
-  f.streams[1].send({ type: "snapshot", rows: [] });
   await flush();
   assert.equal(f.streams[1].returns(), 1);
   f.store.dispose();
 });
 
-test("disconnect/reconnect clears rows and rejects late events and failures", async () => {
+test("disconnect/reconnect clears rows and cancels old streams", async () => {
   const f = fixture(),
     entry = f.get(),
     stop = entry.mount();
@@ -194,7 +196,7 @@ test("disconnect/reconnect clears rows and rejects late events and failures", as
   f.sessions[0].setDaemonInfo(ready());
   flushSolid();
   await flush();
-  f.streams[0].send({ type: "snapshot", rows: [row(99)] });
+  assert.equal(f.streams[0].returns(), 1, "old stream canceled at disconnect");
   f.streams[1].send({ type: "snapshot", rows: [row(2)] });
   await flush();
   assert.deepEqual((flushSolid(), entry.value.state()).rows, [row(2)]);
@@ -203,7 +205,7 @@ test("disconnect/reconnect clears rows and rejects late events and failures", as
   f.sessions[0].setDaemonInfo(ready());
   flushSolid();
   await flush();
-  f.streams[1].fail(new Error("stale failure"));
+  assert.equal(f.streams[1].returns(), 1, "old stream canceled on restart");
   f.streams[2].send({ type: "snapshot", rows: [row(3)] });
   await flush();
   assert.deepEqual((flushSolid(), entry.value.state()).rows, [row(3)]);

@@ -65,3 +65,54 @@ test("titleless rows stay inspectable and a lost subscription clears stale windo
   ).toBeVisible();
   await expect(pidLabel).toHaveCount(0);
 });
+
+test("Windows and Processes are pages within the same Daemon tab", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/windows.html?daemon");
+  const tools = page.getByRole("navigation", { name: "Workbench tools" });
+  await expect(
+    tools.getByRole("button", { name: "Windows", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    tools.getByRole("button", { name: "Processes", exact: true }),
+  ).toHaveCount(0);
+  await tools.getByRole("button", { name: "Daemon", exact: true }).click();
+
+  const daemonTab = page.getByRole("tab", { name: "Daemon", exact: true });
+  await expect(daemonTab).toBeVisible();
+  const tabCount = await page.getByRole("tab").count();
+  const management = page.getByRole("navigation", {
+    name: "Daemon management",
+  });
+  await management
+    .getByRole("button", { name: "Windows", exact: true })
+    .click();
+  const windows = page.getByRole("navigation", { name: "Window location" });
+  await expect(windows).toContainText("Windows");
+  await page
+    .getByText("Untitled window (PID 4125)", { exact: true })
+    .dblclick();
+  await expect(windows).toContainText("Details");
+  await expect(page.getByRole("tab")).toHaveCount(tabCount);
+
+  await page.reload();
+  await expect(windows).toContainText("Details");
+  await page.getByTitle("Open process 4125").click();
+  const processes = page.getByRole("navigation", { name: "Process location" });
+  await expect(processes).toContainText("PID 4125");
+  await processes
+    .getByRole("button", { name: "Processes", exact: true })
+    .click();
+  await expect(page.getByRole("grid", { name: "Processes" })).toContainText(
+    "Fixture process",
+  );
+  await processes.getByRole("button", { name: "Daemon", exact: true }).click();
+  await management
+    .getByRole("button", { name: "Processes", exact: true })
+    .click();
+  await page.getByText("Fixture process", { exact: true }).dblclick();
+  await expect(processes).toContainText("PID 4125");
+  await expect(daemonTab).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(tabCount);
+});
