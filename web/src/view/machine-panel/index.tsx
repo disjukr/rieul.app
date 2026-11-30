@@ -74,6 +74,7 @@ export function MachineAddFormContainer(
 
   return (
     <AddMachineForm
+      adding={machineModal().isAddingMachine()}
       baseUrl={baseUrl()}
       error={machineFormError()}
       machineName={machineName()}
@@ -276,6 +277,7 @@ export function MachineModalHost() {
     <Show when={machineModalMode()}>
       {(mode) => (
         <MachineModal
+          isAddingMachine={machineModal().isAddingMachine()}
           baseUrl={baseUrl()}
           configNameDraft={configNameDraft()}
           configNameInputRef={configNameInputRef}

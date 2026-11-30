@@ -424,6 +424,60 @@ for (const mode of ["valid", "bad-key"] as const) {
   });
 }
 
+for (const mode of ["valid", "bad-key", "different-port"] as const) {
+  test(`Add machine reuses a saved cluster route only at the signed origin: ${mode}`, async ({
+    page,
+  }) => {
+    await page.goto(`/tests/fixtures/cluster-lifetime.html?recovery=${mode}`);
+    await page.waitForFunction(() => !!window.clusterFixture);
+    await page.evaluate(() => window.clusterFixture.removeSelectedShortcut());
+    const url = page.getByRole("textbox", { name: "Machine URL" });
+    await url.fill(
+      mode === "different-port"
+        ? "https://member.test:9012"
+        : "https://member.test:443",
+    );
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+
+    const pairing = page.getByRole("dialog", { name: "Pair machine" });
+    if (mode === "different-port") {
+      await expect(pairing).toBeVisible();
+    } else {
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => window.clusterFixture.recoveryMetrics()?.challenges,
+          ),
+        )
+        .toBe(1);
+      await expect(pairing).toHaveCount(0);
+      if (mode === "valid")
+        await expect(
+          page.getByRole("button", { name: /Connection: Daemon ready/ }),
+        ).toBeVisible();
+    }
+
+    const result = await page.evaluate(() => {
+      const id = localStorage.getItem("rieul.selected-machine-id.v1");
+      return {
+        machine: JSON.parse(localStorage.getItem("rieul.machines.v1")!).find(
+          (m: { id: string }) => m.id === id,
+        ),
+        counts: window.clusterFixture.recoveryMetrics(),
+      };
+    });
+    expect(result.machine?.clientSecret).toBeUndefined();
+    expect(result.machine?.cluster?.admissionId).toBe(
+      mode === "different-port" ? undefined : "03".repeat(32),
+    );
+    expect(result.counts).toMatchObject({
+      challenges: mode === "different-port" ? 0 : 1,
+      proofRequests: mode === "valid" ? 1 : 0,
+      localPairings: 0,
+    });
+  });
+}
+
 test("a signed detached daemon reconnects with its original browser key on the same shortcut", async ({
   page,
 }) => {

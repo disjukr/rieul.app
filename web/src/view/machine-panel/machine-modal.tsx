@@ -21,6 +21,7 @@ interface MachineModalProps {
   configUrlDraft: string;
   isRequestingPairingCode: boolean;
   isPairing: boolean;
+  isAddingMachine: boolean;
   machineCount: number;
   machineFormError: string;
   machineName: string;
@@ -152,6 +153,7 @@ export function MachineModal(componentProps: MachineModalProps) {
         />
       ) : (
         <AddMachineForm
+          adding={componentProps.isAddingMachine}
           baseUrl={componentProps.baseUrl}
           error={componentProps.machineFormError}
           machineName={componentProps.machineName}

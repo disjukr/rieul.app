@@ -12,6 +12,7 @@ import type { Machine } from "../state/machines.ts";
 import {
   clusterKey,
   readCluster,
+  readSavedClusters,
   storeHistory,
   resetGrantAfterPairing,
   resetExpiredGrant,
@@ -33,6 +34,39 @@ export interface ClusterStatus {
   state?: ClusterState;
   record?: ClusterRecord;
   issues?: ClusterRevocationIssue[];
+}
+/** Suggest a route only. The new RPC session still has to prove the member key. */
+export async function findSavedClusterBinding(
+  baseUrl: string,
+): Promise<Machine["cluster"]> {
+  const url = new URL(baseUrl);
+  if (url.pathname !== "/" || url.username || url.password) return undefined;
+  // Non-browser tests and environments without IndexedDB can still pair.
+  if (!globalThis.indexedDB) return undefined;
+  let binding: Machine["cluster"];
+  for (const saved of await readSavedClusters()) {
+    if (!saved?.history || !saved.grantId) continue;
+    try {
+      const verified = await verifyHistory(saved.history);
+      const grant = verified.grants.get(hex(saved.grantId));
+      if (
+        hex(verified.head.clusterId) !== saved.id ||
+        !grant ||
+        !same(grant.client, saved.publicKey) ||
+        grant.expires * 1000 <= Date.now()
+      )
+        continue;
+      for (const [admissionId, member] of verified.members) {
+        if (endpoint(member.endpoint) !== url.origin) continue;
+        // No automatic credential choice for an ambiguous address.
+        if (binding) return undefined;
+        binding = { id: saved.id, admissionId };
+      }
+    } catch {
+      // A damaged record cannot authenticate or block unrelated saved records.
+    }
+  }
+  return binding;
 }
 export async function authenticateCluster(
   transport: WebTransport,

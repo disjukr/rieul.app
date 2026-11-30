@@ -50,6 +50,7 @@ export interface ClusterLifetimeFixture {
       }
     | undefined;
   rename(): void;
+  removeSelectedShortcut(): void;
   removeMember(): Promise<void>;
 }
 declare global {
@@ -86,6 +87,7 @@ function Fixture() {
       },
       rename: () =>
         store().updateMachine("A", (m) => ({ ...m, name: "Renamed" })),
+      removeSelectedShortcut: () => store().deleteSelectedMachine(),
     },
   });
   return <View />;

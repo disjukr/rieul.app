@@ -81,6 +81,30 @@ export async function readCluster(
     current && validate(current),
   ]);
 }
+export async function readSavedClusters(): Promise<ClusterRecord[]> {
+  const db = await open();
+  try {
+    return await new Promise<ClusterRecord[]>((resolve, reject) => {
+      const tx = db.transaction("clusters", "readonly");
+      const request = tx.objectStore("clusters").getAll();
+      tx.onabort = () =>
+        reject(tx.error ?? new Error("Cluster storage transaction aborted"));
+      tx.onerror = () => reject(tx.error);
+      tx.oncomplete = () =>
+        resolve(
+          request.result.flatMap((record: ClusterRecord) => {
+            try {
+              return [validate(record)];
+            } catch {
+              return [];
+            }
+          }),
+        );
+    });
+  } finally {
+    db.close();
+  }
+}
 export async function clusterKey(id: string): Promise<ClusterRecord> {
   if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("Invalid cluster ID");
   const existing = await readCluster(id);

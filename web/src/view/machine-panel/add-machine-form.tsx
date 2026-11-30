@@ -5,6 +5,7 @@ import { Button } from "../ui/button.tsx";
 interface AddMachineFormProps {
   baseUrl: string;
   error: string;
+  adding?: boolean;
   machineName: string;
   machineNameInputRef: { current: HTMLInputElement | null };
   showCancel: boolean;
@@ -27,6 +28,7 @@ export function AddMachineForm(componentProps: AddMachineFormProps) {
             componentProps.machineNameInputRef.current = el;
           }}
           value={componentProps.machineName}
+          disabled={componentProps.adding}
           onInput={(event) =>
             componentProps.onMachineNameChange(event.target.value)
           }
@@ -38,6 +40,7 @@ export function AddMachineForm(componentProps: AddMachineFormProps) {
         <span>URL</span>
         <input
           value={componentProps.baseUrl}
+          disabled={componentProps.adding}
           onInput={(event) =>
             componentProps.onBaseUrlChange(event.target.value)
           }
@@ -52,9 +55,13 @@ export function AddMachineForm(componentProps: AddMachineFormProps) {
         {componentProps.showCancel ? (
           <Button onClick={() => componentProps.onCancel()}>Cancel</Button>
         ) : null}
-        <Button type="submit" className={styles.button().class}>
+        <Button
+          type="submit"
+          disabled={componentProps.adding}
+          className={styles.button().class}
+        >
           <Plus size={16} />
-          Continue
+          {componentProps.adding ? "Checking access…" : "Continue"}
         </Button>
       </div>
     </form>

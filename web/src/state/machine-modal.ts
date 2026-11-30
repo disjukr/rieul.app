@@ -1,4 +1,5 @@
 import { browserClientLabel } from "./client-label.ts";
+import { findSavedClusterBinding } from "../cluster/connection.ts";
 import {
   createSignal,
   createMemo,
@@ -43,8 +44,11 @@ export const machineModalBunja = bunja(() => {
   const [isRequestingPairingCode, setIsRequestingPairingCode] =
     createSignal(false);
   const [isPairing, setIsPairing] = createSignal(false);
+  const [isAddingMachine, setIsAddingMachine] = createSignal(false);
   const modalTitle = createMemo(() => machineModalTitle(machineModalMode()));
   let pairingRequestSerial = 0;
+  let addRequestSerial = 0;
+  let addInFlight = false;
   let active = false;
   let pairingInFlight = false;
   const owner = getOwner();
@@ -81,9 +85,11 @@ export const machineModalBunja = bunja(() => {
       active = false;
       dispose();
       pairingRequestSerial++;
+      addRequestSerial++;
     };
   });
-  function addMachine() {
+  async function addMachine() {
+    if (addInFlight) return;
     setMachineFormError("");
     let normalizedBaseUrl;
     try {
@@ -92,23 +98,60 @@ export const machineModalBunja = bunja(() => {
       setMachineFormError(errorMessage(err));
       return;
     }
+    const draftName = untrack(machineName);
+    const draftUrl = untrack(baseUrl);
+    const draftMode = untrack(machineModalMode);
+    const initialSelection = untrack(machines.selectedId);
     const machine: Machine = {
       id: crypto.randomUUID(),
-      name:
-        untrack(machineName).trim() ||
-        inferMachineNameFromUrl(normalizedBaseUrl),
+      name: draftName.trim() || inferMachineNameFromUrl(normalizedBaseUrl),
       nameSource:
-        untrack(machineNameEdited) && untrack(machineName).trim()
-          ? "client"
-          : "daemon",
+        untrack(machineNameEdited) && draftName.trim() ? "client" : "daemon",
       baseUrl: normalizedBaseUrl,
     };
-    machines.addMachine(machine);
+    const serial = ++addRequestSerial;
+    const isCurrentAdd = () =>
+      active &&
+      serial === addRequestSerial &&
+      untrack(machineModalMode) === draftMode &&
+      untrack(machines.selectedId) === initialSelection &&
+      untrack(machineName) === draftName &&
+      untrack(baseUrl) === draftUrl;
+    addInFlight = true;
+    setIsAddingMachine(true);
+    try {
+      machine.cluster = await findSavedClusterBinding(machine.baseUrl);
+    } catch {
+      // Do not silently initiate a new direct pairing when recovery is unknown.
+      if (isCurrentAdd())
+        setMachineFormError("Could not check saved cluster access. Try again.");
+      return;
+    } finally {
+      if (serial === addRequestSerial) {
+        addInFlight = false;
+        if (active) setIsAddingMachine(false);
+      }
+    }
+    if (!isCurrentAdd()) return;
+    const binding = machine.cluster;
+    const existing =
+      binding &&
+      untrack(machines.machines).find(
+        (item) =>
+          item.cluster?.id === binding.id &&
+          item.cluster.admissionId === binding.admissionId &&
+          !item.clientSecret &&
+          new URL(item.baseUrl).pathname === "/" &&
+          new URL(item.baseUrl).origin === new URL(machine.baseUrl).origin,
+      );
+    if (existing) machines.selectMachine(existing.id);
+    else machines.addMachine(machine);
     setMachineName("");
     setMachineNameEdited(false);
     setBaseUrl("");
     resetPairingCode();
-    machines.requestPairingForMachine(machine.id);
+    if (binding) setMachineModalMode(undefined);
+    else machines.requestPairingForMachine(machine.id);
   }
   function closeMachineModal() {
     if (
@@ -269,6 +312,9 @@ export const machineModalBunja = bunja(() => {
     requestPairingCode(selected);
   }
   function cancelPairingRequest() {
+    addRequestSerial++;
+    addInFlight = false;
+    setIsAddingMachine(false);
     pairingRequestSerial++;
     pairingInFlight = false;
     setIsPairing(false);
@@ -315,6 +361,7 @@ export const machineModalBunja = bunja(() => {
     pairingCodeExpiresAtUnix,
     isRequestingPairingCode,
     isPairing,
+    isAddingMachine,
     modalTitle,
     addMachine,
     closeMachineModal,
