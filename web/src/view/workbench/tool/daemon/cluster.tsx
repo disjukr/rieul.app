@@ -1,10 +1,11 @@
 import type { ClusterState } from "../../../../protocol/generated/rpc.ts";
 import {
+  equalHead,
   hex,
   verifyHistory,
   type VerifiedCluster,
 } from "../../../../cluster/trust.ts";
-import { createSignal, createEffect } from "solid-js";
+import { createSignal, createEffect, createMemo } from "solid-js";
 import { useBunja } from "bunja/solid";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { machineStoreBunja } from "../../../../state/machine-store.ts";
@@ -16,6 +17,7 @@ import {
   transferPrimary,
 } from "../../../../cluster/manage.ts";
 import { Button } from "../../../ui/button.tsx";
+import { ClusterTopology } from "./cluster-topology.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
 export function ClusterSection() {
   const session = useBunja(rpcSessionBunja),
@@ -35,19 +37,27 @@ export function ClusterSection() {
     },
   );
   const status = () => session().cluster();
+  const supported = createMemo(() => status().supported);
   const state = () => status().state;
   let verification = 0;
   createEffect(
     () => status().record?.history,
     (history) => {
       const generation = ++verification;
-      setVerified(undefined);
       if (history)
         void verifyHistory(history)
           .then((value) => {
-            if (generation === verification) setVerified(value);
+            if (generation === verification)
+              setVerified((previous) =>
+                previous && equalHead(previous.head, value.head)
+                  ? previous
+                  : value,
+              );
           })
-          .catch(() => {});
+          .catch(() => {
+            if (generation === verification) setVerified(undefined);
+          });
+      else setVerified(undefined);
     },
   );
   const memberState = () => {
@@ -55,16 +65,35 @@ export function ClusterSection() {
     return value?.type === "member" ? value : undefined;
   };
   const transition = () => memberState()?.primaryTransition.type;
+  const topology = createMemo(() => {
+    const current = memberState(),
+      history = verified(),
+      journal = status().record?.history;
+    // The read-only state and signed history are fetched separately. A journal
+    // can advance between the two reads, but both must describe the same cluster.
+    if (
+      !current ||
+      !history ||
+      !journal ||
+      hex(current.head.clusterId) !== hex(history.head.clusterId) ||
+      !equalHead(journal.head, history.head)
+    )
+      return undefined;
+    return history;
+  });
   const transferTargets = () =>
     machines()
       .machines()
       .filter((machine) => {
-        const current = memberState();
+        const current = memberState(),
+          snapshot = topology();
         if (
           !current ||
+          !snapshot ||
+          !equalHead(current.head, snapshot.head) ||
           !machine.cluster ||
           machine.cluster.id !== hex(current.head.clusterId) ||
-          !verified()?.members.has(machine.cluster.admissionId)
+          !snapshot.members.has(machine.cluster.admissionId)
         )
           return false;
         return transition() === "active"
@@ -143,7 +172,7 @@ export function ClusterSection() {
       <h3>Cluster</h3>
       <p role="status">{status().message}</p>
       {error() ? <p role="alert">{error()}</p> : null}
-      {status().supported ? (
+      {supported() ? (
         <>
           {status().issues?.map((issue) => (
             <p role="alert" {...styles.identifier()}>
@@ -154,6 +183,18 @@ export function ClusterSection() {
             </p>
           ))}
           {memberState() ? <p>{managementMessage()}</p> : null}
+          {topology() ? (
+            <ClusterTopology
+              history={topology()!}
+              localAdmissionId={hex(memberState()!.localAdmissionId)}
+              transition={
+                equalHead(memberState()!.head, topology()!.head)
+                  ? memberState()!.primaryTransition.type
+                  : undefined
+              }
+              machines={machines().machines()}
+            />
+          ) : null}
           <div {...styles.actions()}>
             {transition() === "active" ||
             transition() === "sealed" ||

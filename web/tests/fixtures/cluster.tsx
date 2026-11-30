@@ -1,10 +1,12 @@
 import "../../src/solid/scopes.ts";
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
+import { useBunja } from "bunja/solid";
 import { override } from "bunja";
 import { TestBunjaStoreProvider } from "./bunja-store.tsx";
 import { rpcSessionStub } from "../helpers/rpc-session.ts";
 import { rpcSessionBunja } from "../../src/state/rpc-session.ts";
+import { machineStoreBunja } from "../../src/state/machine-store.ts";
 import { ClusterSection } from "../../src/view/workbench/tool/daemon/cluster.tsx";
 import { ClusterAccessSection } from "../../src/view/workbench/tool/daemon/cluster-access.tsx";
 import type { ClusterStatus } from "../../src/cluster/connection.ts";
@@ -45,6 +47,15 @@ Object.assign(window, {
         },
       });
     },
+    repeatMembership() {
+      setStatus((current) => structuredClone(current));
+    },
+    corruptMembership() {
+      const current = structuredClone(status());
+      if (!current.record?.history) throw new Error("fixture needs a journal");
+      current.record.history.head.entryHash[0] ^= 1;
+      setStatus(current);
+    },
     unresolved() {
       setStatus({
         supported: true,
@@ -69,6 +80,23 @@ Object.assign(window, {
     },
   },
 });
+function TopologyFixture() {
+  const store = useBunja(machineStoreBunja);
+  Object.assign(window, {
+    setTopologyMachine() {
+      const clusterId = status().record?.id;
+      if (!clusterId) throw new Error("fixture needs cluster membership");
+      store().addMachine({
+        id: "test-replica",
+        name: "Windows lab",
+        baseUrl: "https://member.test",
+        cluster: { id: clusterId, admissionId: hex(id(3)) },
+      });
+      store().selectMachine(undefined);
+    },
+  });
+  return <ClusterSection />;
+}
 render(
   () => (
     <TestBunjaStoreProvider
@@ -76,7 +104,7 @@ render(
         override(rpcSessionBunja, () => rpcSessionStub({ cluster: status })),
       ]}
     >
-      <ClusterSection />
+      <TopologyFixture />
       <section aria-label="Clients">
         <ClusterAccessSection />
       </section>
