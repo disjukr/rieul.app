@@ -1596,7 +1596,7 @@ namespace styles {
     minHeight: "0",
     width: "100%",
     overflow: "hidden",
-    backgroundColor: "rgb(255 255 255 / 1)",
+    backgroundColor: "transparent",
     color: "rgb(32 36 45 / 1)",
   });
   export const daemonContent = style({
@@ -1649,7 +1649,7 @@ namespace styles {
     overflow: "hidden",
     borderBottomWidth: "1px",
     borderBottomColor: "rgb(216 221 231 / 1)",
-    backgroundColor: "rgb(251 252 254 / 1)",
+    backgroundColor: "var(--workspace-bar, var(--rieul-bg-header))",
     paddingLeft: "0.5rem",
     paddingRight: "0.5rem",
   });
@@ -1674,7 +1674,7 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "rgb(216 221 231 / 1)",
     borderRadius: "8px",
-    backgroundColor: "rgb(251 252 254 / 1)",
+    backgroundColor: "var(--workspace-card, var(--rieul-bg-subtle))",
     paddingLeft: "1rem",
     paddingRight: "1rem",
     paddingTop: "1rem",
@@ -1739,7 +1739,7 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "rgb(216 221 231 / 1)",
     borderRadius: "8px",
-    backgroundColor: "rgb(251 252 254 / 1)",
+    backgroundColor: "var(--workspace-card, var(--rieul-bg-subtle))",
     padding: "0.5rem",
   });
   export const clientListItem = style({
@@ -1879,7 +1879,7 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "rgb(216 221 231 / 1)",
     borderRadius: "8px",
-    backgroundColor: "rgb(255 255 255 / 1)",
+    backgroundColor: "var(--workspace-card, var(--rieul-bg-subtle))",
   });
   export const clientDetailSectionHeader = style({
     selectors: {
@@ -2047,7 +2047,7 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "rgb(216 221 231 / 1)",
     borderRadius: "8px",
-    backgroundColor: "rgb(251 252 254 / 1)",
+    backgroundColor: "var(--workspace-card, var(--rieul-bg-subtle))",
     paddingLeft: "1rem",
     paddingRight: "1rem",
     paddingTop: "1rem",

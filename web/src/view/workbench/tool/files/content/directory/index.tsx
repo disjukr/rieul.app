@@ -94,10 +94,8 @@ namespace styles {
     width: "100%",
     overflow: "hidden",
     borderRadius: "12px",
-    backgroundColor: "rgba(247, 247, 248, 0.58)",
+    backgroundColor: "transparent",
     padding: "4px",
-    WebkitBackdropFilter: "blur(40px)",
-    backdropFilter: "blur(40px)",
   });
   export const browserLayout = style({
     gridTemplateColumns: "minmax(0,1fr) minmax(220px,28%)",

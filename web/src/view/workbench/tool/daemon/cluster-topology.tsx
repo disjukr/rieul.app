@@ -262,7 +262,7 @@ namespace styles {
     padding: "8px",
     textAlign: "left",
     color: theme.textPrimary,
-    background: theme.bgPrimary,
+    background: "var(--workspace-card, var(--rieul-bg-primary))",
     border: `1px solid ${theme.borderSubtle}`,
     borderRadius: theme.radiusMd,
     selectors: {

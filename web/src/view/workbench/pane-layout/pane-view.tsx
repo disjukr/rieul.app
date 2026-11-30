@@ -650,6 +650,9 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                     <WorkbenchTabIdContext value={() => tabId}>
                       <section
                         {...styles.workbenchTabPage()}
+                        data-workbench-tool={
+                          pane()?.tabs.find((tab) => tab.id === tabId)?.tool
+                        }
                         hidden={tabId !== pane()?.activeTabId}
                       >
                         <WorkbenchToolContent />
@@ -846,7 +849,7 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "transparent",
     borderRadius: "14px",
-    backgroundColor: "rgba(248, 248, 249, 0.72)",
+    backgroundColor: "var(--workspace-pane, rgba(248, 248, 249, 0.72))",
     "@media (max-width: 680px)": {
       borderLeftWidth: "0px",
       borderRightWidth: "0px",
@@ -1032,7 +1035,7 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "rgb(255 255 255 / 0.58)",
     borderRadius: "12px",
-    backgroundColor: "rgba(253, 253, 253, 0.94)",
+    backgroundColor: "transparent",
     "@media (max-width: 680px)": {
       borderLeftWidth: "0px",
       borderRightWidth: "0px",

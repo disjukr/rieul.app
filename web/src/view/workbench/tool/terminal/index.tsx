@@ -210,10 +210,12 @@ export function TerminalTool() {
       fontSize: 13,
       lineHeight: 1.15,
       scrollback: 5000,
+      allowTransparency: true,
       theme: {
-        background: "#0b0f16",
+        background: "#00000000",
         foreground: "#e5edf7",
         cursor: "#f8fafc",
+        cursorAccent: "#0b0f16",
         selectionBackground: "#334155",
       },
     });
@@ -686,11 +688,7 @@ export function TerminalTool() {
       yield { type: "writeTerminalInputStart", terminalSessionId, attachId };
       let sentInput = false;
       for await (const bytes of stream.read()) {
-        if (
-          !current() ||
-          !isLivePrimaryAttach() ||
-          (!sentInput && !canStart())
-        )
+        if (!current() || !isLivePrimaryAttach() || (!sentInput && !canStart()))
           return;
         sentInput = true;
         yield { type: "writeTerminalInputChunk", bytes };
@@ -972,7 +970,7 @@ export function TerminalTool() {
       <Show
         when={isPaired()}
         fallback={
-          <section {...styles.emptyWorkspace()}>
+          <section {...styles.emptyWorkspace()} data-workbench-clear-scene="">
             <KeyRound size={28} />
             <h2>Pairing required</h2>
             <Button
@@ -984,7 +982,7 @@ export function TerminalTool() {
           </section>
         }
       >
-        <section {...styles.terminalTool()}>
+        <section {...styles.terminalTool()} data-workbench-clear-scene="">
           <div {...styles.terminalSurface()}>
             <TerminalHost />
             {status().phase === "waiting" ? (
@@ -1213,10 +1211,9 @@ namespace styles {
     overflow: "hidden",
     borderBottomLeftRadius: "12px",
     borderBottomRightRadius: "12px",
-    backgroundColor: "rgba(8, 12, 20, 0.72)",
+    backgroundColor: "var(--workspace-dark, #0b0f16)",
     color: "rgb(216 222 233 / 1)",
-    WebkitBackdropFilter: "blur(40px)",
-    backdropFilter: "blur(40px)",
+
     "@media (max-width: 680px)": {
       borderRadius: "0",
     },
@@ -1245,10 +1242,8 @@ namespace styles {
     alignContent: "center",
     justifyItems: "center",
     gap: "10px",
-    backgroundColor: "rgba(8, 12, 20, 0.72)",
+    backgroundColor: "var(--workspace-dark, #0b0f16)",
     color: "rgb(154 166 184 / 1)",
-    WebkitBackdropFilter: "blur(40px)",
-    backdropFilter: "blur(40px)",
   });
   export const terminalFooter = style({
     boxSizing: "border-box",
@@ -1269,8 +1264,6 @@ namespace styles {
     lineHeight: 1.6,
     boxShadow:
       "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), inset 0 1px 0 rgba(255, 255, 255, 0.05)",
-    WebkitBackdropFilter: "blur(24px)",
-    backdropFilter: "blur(24px)",
     "@container workbench-tab-page (min-width:520px)": {
       justifyContent: "space-between",
     },
@@ -1310,12 +1303,12 @@ namespace styles {
     selectors: {
       "& .xterm-viewport": {
         scrollbarGutter: "stable",
-        backgroundColor: "rgb(11 15 22 / 1)",
+        backgroundColor: "transparent",
       },
       "& .xterm": {
         boxSizing: "border-box",
         height: "100%",
-        backgroundColor: "rgb(11 15 22 / 1)",
+        backgroundColor: "transparent",
         paddingRight: "12px",
       },
     },
@@ -1325,7 +1318,7 @@ namespace styles {
     minWidth: "0",
     width: "100%",
     overflow: "hidden",
-    backgroundColor: "rgb(11 15 22 / 1)",
+    backgroundColor: "transparent",
     paddingLeft: "8px",
     paddingRight: "8px",
   });
@@ -1359,8 +1352,6 @@ namespace styles {
     paddingRight: "18px",
     textAlign: "center",
     color: "rgb(208 213 221 / 1)",
-    WebkitBackdropFilter: "blur(40px)",
-    backdropFilter: "blur(40px)",
   });
   export const terminalWaitingNotice = style({
     position: "absolute",

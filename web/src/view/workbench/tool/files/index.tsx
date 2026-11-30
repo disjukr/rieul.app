@@ -807,7 +807,7 @@ namespace styles {
     width: "100%",
     gap: "5px",
     overflow: "hidden",
-    backgroundColor: "rgba(247, 247, 248, 0.72)",
+    backgroundColor: "transparent",
     padding: "6px",
   });
   export const modalBackdrop = style({

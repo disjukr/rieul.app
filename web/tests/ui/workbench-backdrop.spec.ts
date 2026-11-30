@@ -155,6 +155,70 @@ test("the procedural scene animates and stops changing under reduced motion", as
   expect(await page.screenshot({ clip })).toEqual(stopped);
 });
 
+test("terminal reveals a sharp tinted scene without clearing its neighbor or pane chrome", async ({
+  page,
+}, testInfo) => {
+  await addMachineFixture(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.locator('[data-tab-id="t1"] [role="tab"]').click();
+  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  const glass = page.locator(".app-glass");
+  const terminal = page.locator(
+    '[data-pane-id="p1"] [data-workbench-clear-scene]:visible',
+  );
+  await expect(terminal).toBeVisible();
+  await expect(terminal).toHaveCSS("background-color", "rgba(0, 0, 0, 0.79)");
+  await expect(terminal).toHaveCSS("backdrop-filter", "none");
+  await expect(glass).toHaveCSS("clip-path", /path\(evenodd/);
+  await expect(page.locator(".app-wallpaper canvas")).toHaveAttribute(
+    "data-rendered",
+    "true",
+  );
+  const body = (await terminal.boundingBox())!;
+  const neighbor = (await page
+    .locator('[data-pane-id="p2"] .workbench-pane-body')
+    .boundingBox())!;
+  const composite = await page.screenshot();
+  await testInfo.attach("terminal-and-light-pane", {
+    body: composite,
+    contentType: "image/png",
+  });
+  await glass.evaluate((node) => node.style.setProperty("display", "none"));
+  const bare = await page.screenshot();
+  await glass.evaluate((node) => node.style.removeProperty("display"));
+  const pixel = (image: Buffer, x: number, y: number) =>
+    sharp(image)
+      .extract({ left: Math.floor(x), top: Math.floor(y), width: 1, height: 1 })
+      .raw()
+      .toBuffer();
+  const sample = async (x: number, y: number) => ({
+    composite: await pixel(composite, x, y),
+    bare: await pixel(bare, x, y),
+  });
+  const within = await sample(body.x + 30, body.y + 18);
+  expect(within.composite).toEqual(within.bare);
+  const chrome = await sample(body.x + body.width - 90, body.y - 8);
+  expect(chrome.composite).not.toEqual(chrome.bare);
+  const nextPane = await sample(neighbor.x + 30, neighbor.y + 18);
+  expect(nextPane.composite).not.toEqual(nextPane.bare);
+
+  await page.locator('[data-tab-id="t1"] [role="tab"]').click();
+  await expect(glass).toHaveCSS("clip-path", "none");
+
+  await page.getByRole("button", { name: "Screen", exact: true }).click();
+  const screenStage = page.getByRole("navigation", {
+    name: "Displays",
+    exact: true,
+  });
+  await expect(screenStage).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0.79)",
+  );
+  await expect(screenStage).toHaveCSS("backdrop-filter", "none");
+  await expect(glass).toHaveCSS("clip-path", /path\(evenodd/);
+});
+
 test("mobile workspace keeps the wallpaper fixed across the rail and workbench pages", async ({
   page,
 }) => {

@@ -578,7 +578,7 @@ namespace styles {
     borderWidth: "1px",
     borderColor: theme.borderLight,
     borderRadius: theme.radiusMd,
-    backgroundColor: theme.bgPrimary,
+    backgroundColor: "var(--workspace-card, var(--rieul-bg-primary))",
   });
   export const list = style({
     display: "grid",

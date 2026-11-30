@@ -323,7 +323,7 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "rgb(255 255 255 / 0.56)",
     borderRadius: "8px",
-    backgroundColor: "rgba(251, 251, 252, 0.98)",
+    backgroundColor: "var(--workspace-list, var(--rieul-bg-primary))",
     paddingTop: "2px",
     lineHeight: 1.38,
   });
@@ -337,7 +337,7 @@ namespace styles {
     alignItems: "center",
     borderBottomWidth: "1px",
     borderBottomColor: "rgb(231 233 238 / 1)",
-    backgroundColor: "rgb(253 253 253 / 1)",
+    backgroundColor: "var(--workspace-table-head, var(--rieul-bg-primary))",
     paddingLeft: "8px",
     paddingRight: "8px",
     fontSize: "10px",

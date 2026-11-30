@@ -63,14 +63,12 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "transparent",
     borderRadius: "8px",
-    backgroundColor: "rgba(248, 248, 249, 0.32)",
+    backgroundColor: "var(--workspace-bar, rgb(248 248 249 / 0.32))",
     paddingLeft: "5px",
     paddingRight: "5px",
     paddingTop: "0",
     paddingBottom: "0",
     lineHeight: 1.38,
-    WebkitBackdropFilter: "blur(40px)",
-    backdropFilter: "blur(40px)",
   });
   export const pathToolbarButtonGroup = style({
     boxSizing: "border-box",

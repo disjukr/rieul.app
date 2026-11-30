@@ -353,7 +353,10 @@ function DesktopSelectedView(props: { onBack: () => void }) {
             </>
           )}
       </header>
-      <div {...styles.viewports({ className: "rieul-desktop-viewports" })}>
+      <div
+        {...styles.viewports({ className: "rieul-desktop-viewports" })}
+        data-workbench-clear-scene=""
+      >
         <For
           each={desktop()
             .configuration()
@@ -462,6 +465,7 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
         )}
       <nav
         {...styles.catalog()}
+        data-workbench-clear-scene=""
         aria-label="Displays"
         style={
           narrow()
@@ -806,7 +810,7 @@ namespace styles {
     boxSizing: "border-box",
     padding: "0",
     overflow: "hidden",
-    backgroundColor: theme.bgInverse,
+    backgroundColor: "var(--workspace-monitor, var(--rieul-bg-inverse))",
     border: "0",
     borderRadius: "0",
     cursor: "pointer",
@@ -822,7 +826,7 @@ namespace styles {
   });
   export const catalog = style({
     position: "relative",
-    backgroundColor: "#000",
+    backgroundColor: "var(--workspace-dark, #000)",
     boxSizing: "border-box",
     paddingBlock: "2rem",
     paddingInline: "1rem",
@@ -856,7 +860,7 @@ namespace styles {
     boxSizing: "border-box",
     textAlign: "left",
     overflowWrap: "anywhere",
-    backgroundColor: theme.bgPrimary,
+    backgroundColor: "var(--workspace-bar, var(--rieul-bg-primary))",
     color: theme.textPrimary,
     borderTop: "1px solid",
     borderColor: theme.borderLight,
@@ -921,7 +925,7 @@ namespace styles {
     minHeight: "0",
     height: "100%",
     overflow: "hidden",
-    backgroundColor: theme.bgPrimary,
+    backgroundColor: "var(--workspace-screen-base, var(--rieul-bg-primary))",
     color: theme.textPrimary,
   });
   export const toolbar = style({
@@ -934,7 +938,7 @@ namespace styles {
     padding: "6px",
     borderBottom: "1px solid",
     borderBottomColor: theme.borderLight,
-    backgroundColor: theme.bgHeader,
+    backgroundColor: "var(--workspace-bar, var(--rieul-bg-header))",
   });
   export const title = style({
     margin: "0",
@@ -973,6 +977,7 @@ namespace styles {
     fontSize: "12px",
   });
   export const viewports = style({
+    backgroundColor: "var(--workspace-dark, var(--rieul-bg-inverse))",
     display: "flex",
     flex: "1 1 0",
     minWidth: "0",
@@ -1007,7 +1012,7 @@ namespace styles {
     minHeight: "0",
     overflow: "hidden",
     position: "relative",
-    backgroundColor: theme.bgInverse,
+    backgroundColor: "var(--workspace-video-fill, var(--rieul-bg-inverse))",
   });
   export const cursor = style({
     position: "absolute",
@@ -1041,7 +1046,7 @@ global({
     maxWidth: "100%",
     outlineOffset: "-2px",
     touchAction: "none",
-    backgroundColor: theme.bgInverse,
+    backgroundColor: "var(--workspace-video-fill, var(--rieul-bg-inverse))",
   },
   ".rieul-desktop-canvas:focus-visible": {
     outline: "2px solid",
