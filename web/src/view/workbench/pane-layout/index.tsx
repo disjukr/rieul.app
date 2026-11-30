@@ -376,6 +376,7 @@ namespace styles {
     overflow: "visible",
   });
   export const div3 = style({
+    position: "relative",
     height: "100%",
     minHeight: "0",
     minWidth: "0",

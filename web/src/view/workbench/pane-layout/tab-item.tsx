@@ -187,8 +187,6 @@ namespace styles {
           "0 7px 16px rgba(18,25,38,0.082),inset 0 1px 0 rgba(255,255,255,0.86),inset 0 -1px 0 rgba(18,25,38,0.028)",
         borderColor: "rgb(255 255 255 / 0.74)",
         backgroundColor: "rgba(255, 255, 255, 0.78)",
-        WebkitBackdropFilter: "blur(40px)",
-        backdropFilter: "blur(40px)",
       },
       "&::before": {
         pointerEvents: "none",

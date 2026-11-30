@@ -12,6 +12,7 @@ import { MachineModalHost } from "./machine-panel/index.tsx";
 import { layoutBunja } from "./state.tsx";
 import { TopBarRegion } from "./top-bar/index.tsx";
 import { WorkbenchRegion } from "./workbench/index.tsx";
+import "./workbench/backdrop.css";
 
 export default function View() {
   return (
@@ -31,6 +32,8 @@ interface LayoutProps {
 }
 function Layout(componentProps: LayoutProps) {
   const layout = useBunja(layoutBunja);
+  const machineStore = useBunja(machineStoreBunja);
+  const hasWorkspace = createMemo(() => Boolean(machineStore().selected()));
   const shellRef = { current: null as HTMLElement | null | null };
   const machinePanelCollapsed = () => layout().machinePanelCollapsed();
   const machinePanelTransitioning = () => layout().machinePanelTransitioning();
@@ -64,6 +67,7 @@ function Layout(componentProps: LayoutProps) {
         machinePanelCollapsed() && "machine-panel-collapsed",
         machinePanelTransitioning() && "machine-panel-transitioning",
       )}
+      data-workspace-wallpaper={hasWorkspace() ? "true" : undefined}
       style={
         {
           "--rail-width": machinePanelCollapsed()
@@ -73,6 +77,7 @@ function Layout(componentProps: LayoutProps) {
         } as JSX.CSSProperties
       }
     >
+      {hasWorkspace() ? <div class="app-wallpaper" aria-hidden="true" /> : null}
       <div {...styles.mobileRailSnapAnchor()} aria-hidden="true" />
       {machinePanelCollapsed() ? null : (
         <div

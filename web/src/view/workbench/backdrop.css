@@ -1,0 +1,84 @@
+.app-shell[data-workspace-wallpaper] > .app-wallpaper {
+  /* Fixed so the same image stays behind both mobile scroll-snap pages. */
+  position: fixed;
+  z-index: 0;
+  inset: 0;
+  pointer-events: none;
+  background: var(--rieul-bg-canvas) url("/workbench-coast.webp") center / cover
+    no-repeat;
+}
+
+.app-shell[data-workspace-wallpaper] > .app-rail {
+  /* Keep the dark rail icons and text readable even over the darkest sky. */
+  background-color: rgb(248 249 251 / 0.95);
+}
+
+.app-shell[data-workspace-wallpaper] > .workbench {
+  background-color: transparent;
+}
+
+.workbench-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-color: rgb(248 249 251 / 0);
+  transition: background-color 220ms ease;
+}
+
+.workbench-backdrop[data-frosted="true"] {
+  /* Keep a strong tint even on browsers that cannot blur the backdrop. */
+  background-color: rgb(248 249 251 / 0.95);
+}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .app-shell[data-workspace-wallpaper] > .app-rail {
+    -webkit-backdrop-filter: blur(28px) saturate(0.8);
+    backdrop-filter: blur(28px) saturate(0.8);
+    background-color: rgb(248 249 251 / 0.78);
+  }
+
+  .workbench-backdrop {
+    -webkit-backdrop-filter: blur(0) saturate(1);
+    backdrop-filter: blur(0) saturate(1);
+    transition:
+      background-color 220ms ease,
+      -webkit-backdrop-filter 220ms ease,
+      backdrop-filter 220ms ease;
+  }
+
+  .workbench-backdrop[data-frosted="true"] {
+    -webkit-backdrop-filter: blur(28px) saturate(0.8);
+    backdrop-filter: blur(28px) saturate(0.8);
+    background-color: rgb(248 249 251 / 0.65);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench-backdrop {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .app-shell[data-workspace-wallpaper] > .app-rail,
+  .workbench-backdrop[data-frosted="true"] {
+    background-color: var(--rieul-bg-canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .app-shell[data-workspace-wallpaper] > .app-wallpaper,
+  .workbench-backdrop {
+    display: none;
+  }
+
+  .app-shell[data-workspace-wallpaper] > .app-rail {
+    background-color: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

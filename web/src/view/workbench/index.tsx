@@ -6,6 +6,7 @@ import { createMemo } from "solid-js";
 import { useBunja } from "bunja/solid";
 import { ChevronLeft } from "../../solid/icons.tsx";
 import { machineStoreBunja } from "../../state/machine-store.ts";
+import { workbenchBunja } from "../../state/workbench.ts";
 import { MachineAddFormContainer } from "../machine-panel/index.tsx";
 import { WorkbenchPaneLayout } from "./pane-layout/index.tsx";
 import { className } from "../class-name.ts";
@@ -36,7 +37,10 @@ export function WorkbenchRegion() {
               machineName={selected()?.name ?? "No machine"}
             />
             {hasMachines() ? (
-              <WorkbenchPaneLayout />
+              <>
+                {selected() ? <WorkbenchBackdrop /> : null}
+                <WorkbenchPaneLayout />
+              </>
             ) : (
               <InlineMachineSetup>
                 <MachineAddFormContainer showCancel={false} />
@@ -46,6 +50,21 @@ export function WorkbenchRegion() {
         );
       })()}
     </>
+  );
+}
+function WorkbenchBackdrop() {
+  const workbench = useBunja(workbenchBunja);
+  const hasTabs = createMemo(() =>
+    workbench()
+      .panes()
+      .some((pane) => pane.tabs.length > 0),
+  );
+  return (
+    <div
+      class="workbench-backdrop"
+      data-frosted={hasTabs() ? "true" : "false"}
+      aria-hidden="true"
+    />
   );
 }
 function MobileWorkbenchHeader(props: { machineName: string }) {
@@ -130,16 +149,16 @@ namespace styles {
   });
   export const mobileWorkbenchHeader = style({
     display: "none",
+    position: "relative",
+    zIndex: 2,
     minWidth: "0",
     alignItems: "center",
     gap: "8px",
     borderBottomWidth: "1px",
     borderBottomColor: theme.borderLight,
-    backgroundColor: "rgba(248, 248, 248, 0.86)",
+    backgroundColor: theme.bgPrimary,
     paddingLeft: "8px",
     paddingRight: "8px",
-    WebkitBackdropFilter: "blur(40px)",
-    backdropFilter: "blur(40px)",
     "@media (max-width: 680px)": {
       display: "flex",
     },

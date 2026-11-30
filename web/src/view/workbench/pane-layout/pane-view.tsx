@@ -847,8 +847,6 @@ namespace styles {
     borderColor: "transparent",
     borderRadius: "14px",
     backgroundColor: "rgba(248, 248, 249, 0.72)",
-    WebkitBackdropFilter: "blur(24px)",
-    backdropFilter: "blur(24px)",
     "@media (max-width: 680px)": {
       borderLeftWidth: "0px",
       borderRightWidth: "0px",
@@ -871,8 +869,6 @@ namespace styles {
     paddingRight: "6px",
     paddingTop: "0",
     lineHeight: 1,
-    WebkitBackdropFilter: "blur(40px)",
-    backdropFilter: "blur(40px)",
     "@media (max-width: 680px)": {
       gridTemplateColumns: "minmax(0,1fr) auto",
       height: "34px",
@@ -920,8 +916,6 @@ namespace styles {
     paddingLeft: "4px",
     boxShadow:
       "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), -10px 0 14px rgba(248, 248, 249, 0.86)",
-    WebkitBackdropFilter: "blur(24px)",
-    backdropFilter: "blur(24px)",
   });
   export const paneActions = style({
     display: "flex",
