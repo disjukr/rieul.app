@@ -503,6 +503,7 @@ function ShortcutWorkbench() {
         onOpenDesktopDisplay={(id) => wb().openDesktopDisplay(id)}
         onRefreshDesktopDisplays={async () => {}}
         onAddMachine={() => {}}
+        onOpenAppsTab={() => wb().selectTool("apps")}
         onOpenDaemonTab={() => {}}
         onOpenDesktopTab={() => wb().selectTool("desktop")}
         onOpenFilesTab={() => {}}

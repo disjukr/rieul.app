@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use rieul_daemon_core::rpc::{
-    CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, MAX_U53, ReadFileReq,
-    TrashItem, WriteFileChunk, WriteFileMode, WriteFileResult, WriteFileStart,
+    CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, ReadFileReq, TrashItem,
+    WriteFileChunk, WriteFileMode, WriteFileResult, WriteFileStart, MAX_U53,
 };
 use rieul_daemon_core::traits::{BoxFutureResult, FileService, ServiceError, WriteFileChunkSource};
 
@@ -13,6 +13,43 @@ use rieul_daemon_core::traits::{BoxFutureResult, FileService, ServiceError, Writ
 pub struct MacFileService;
 
 impl FileService for MacFileService {
+    fn app_user_scope(&self) -> BoxFutureResult<'_, String> {
+        Box::pin(async { Ok(active_user_home()?.apps_scope()) })
+    }
+
+    fn system_apps(
+        &self,
+        expected_user: String,
+    ) -> BoxFutureResult<'_, Vec<rieul_daemon_core::generated::rpc::AppEntry>> {
+        Box::pin(async move {
+            let user = active_user_home()?;
+            if user.apps_scope() != expected_user {
+                return Err(ServiceError::PermissionDenied);
+            }
+            let result =
+                rieul_daemon_host::apps::macos::list(user.apps_user()?, user.home.clone()).await?;
+            if active_user_home()? != user {
+                return Err(ServiceError::PermissionDenied);
+            }
+            Ok(result)
+        })
+    }
+
+    fn inspect_app_path(&self, expected_user: String, path: String) -> BoxFutureResult<'_, bool> {
+        Box::pin(async move {
+            let user = active_user_home()?;
+            if user.apps_scope() != expected_user {
+                return Err(ServiceError::PermissionDenied);
+            }
+            let result =
+                rieul_daemon_host::apps::macos::inspect_path(user.apps_user()?, &path).await?;
+            if active_user_home()? != user {
+                return Err(ServiceError::PermissionDenied);
+            }
+            Ok(result)
+        })
+    }
+
     fn home_directory(&self) -> BoxFutureResult<'_, String> {
         Box::pin(async { Ok(active_user_home()?.home.to_string_lossy().into_owned()) })
     }
@@ -149,6 +186,23 @@ impl FileService for MacFileService {
 struct UserHome {
     uid: u32,
     home: PathBuf,
+}
+
+impl UserHome {
+    fn apps_scope(&self) -> String {
+        format!("{}:{}", self.uid, self.home.display())
+    }
+
+    fn apps_user(&self) -> Result<rieul_daemon_host::apps::macos::User, ServiceError> {
+        let effective = unsafe { libc::geteuid() };
+        if effective != 0 && effective != self.uid {
+            return Err(ServiceError::PermissionDenied);
+        }
+        Ok(rieul_daemon_host::apps::macos::User {
+            uid: self.uid,
+            sudo: effective == 0,
+        })
+    }
 }
 
 fn active_user_home() -> Result<UserHome, ServiceError> {

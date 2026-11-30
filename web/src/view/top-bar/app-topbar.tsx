@@ -61,6 +61,7 @@ const topbarTools: {
   { icon: Radio, label: "Daemon", tool: "daemon" },
   { icon: Monitor, label: "Screen", tool: "desktop" },
   { icon: Folder, label: "Files", tool: "files" },
+  { icon: AppWindow, label: "Apps", tool: "apps" },
   { icon: Terminal, label: "Terminal", tool: "terminal" },
 ];
 
@@ -93,6 +94,7 @@ interface AppTopbarProps {
   onRefreshDesktopDisplays?: () => Promise<void>;
   onOpenDesktopDisplay?: (displayId: string) => void;
   onAddMachine: () => void;
+  onOpenAppsTab: () => void;
   onOpenDaemonTab: () => void;
   onOpenDesktopTab: () => void;
   onOpenFilesTab: (config?: WorkbenchFilesTabConfig) => void;
@@ -138,6 +140,7 @@ export function AppTopbar(componentProps: AppTopbarProps) {
       componentProps.terminalShells[0],
   );
   const openToolTab = createMemo(() => ({
+    apps: componentProps.onOpenAppsTab,
     daemon: componentProps.onOpenDaemonTab,
     desktop: componentProps.onOpenDesktopTab,
     files: componentProps.onOpenFilesTab,
@@ -993,6 +996,7 @@ function latestTabTarget(
 
 function ToolIcon(props: { size: number; tool: WorkbenchTab["tool"] }) {
   const icons = {
+    apps: AppWindow,
     desktop: Monitor,
     terminal: Terminal,
     windows: AppWindow,

@@ -35,6 +35,19 @@ pub enum ServiceError {
 }
 
 pub trait FileService: Send + Sync {
+    fn app_user_scope(&self) -> BoxFutureResult<'_, String> {
+        self.home_directory()
+    }
+    fn system_apps(
+        &self,
+        _user: String,
+    ) -> BoxFutureResult<'_, Vec<crate::generated::rpc::AppEntry>> {
+        Box::pin(async { Err(ServiceError::Unsupported) })
+    }
+    /// Returns whether the accessible native path is a directory.
+    fn inspect_app_path(&self, _user: String, _path: String) -> BoxFutureResult<'_, bool> {
+        Box::pin(async { Err(ServiceError::Unsupported) })
+    }
     fn home_directory(&self) -> BoxFutureResult<'_, String> {
         Box::pin(async { Ok(crate::rpc::DaemonEnvironment::current().home_directory) })
     }

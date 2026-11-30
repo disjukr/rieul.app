@@ -3,12 +3,14 @@ use std::io::{Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, anyhow, bail};
-use rieul_daemon_core::generated::ipc::{UserTrashRequest, UserTrashResponse};
+use anyhow::{anyhow, bail, Context, Result};
+use rieul_daemon_core::generated::ipc::{
+    ReadUserAppsReq, ReadUserAppsRes, UserTrashRequest, UserTrashResponse,
+};
 use rieul_daemon_core::ipc::{
     IpcProcError, ProcId, SnapshotUserTerminalShellsRes, SnapshotWindowsRes,
     UserAvailableShellInfo, UserProcessInfo, UserTerminalCloseReason, UserTerminalCommand,
@@ -16,7 +18,7 @@ use rieul_daemon_core::ipc::{
 };
 use rieul_daemon_core::rpc::{AvailableShellInfo, CreateTerminalSessionReq, TerminalLaunchSpec};
 use rieul_daemon_core::socket_wire::{
-    MAX_SOCKET_WIRE_SEQUENCE_SIZE, SocketReqResMessage, SocketRpcErrorKind,
+    SocketReqResMessage, SocketRpcErrorKind, MAX_SOCKET_WIRE_SEQUENCE_SIZE,
 };
 use rieul_daemon_core::traits::ServiceError;
 use rieul_daemon_host::terminal::{
@@ -29,13 +31,13 @@ use tokio::net::windows::named_pipe::{
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Security::{
-    GetTokenInformation, IsWellKnownSid, RevertToSelf, TOKEN_QUERY, TOKEN_USER, TokenUser,
-    WinLocalSystemSid,
+    GetTokenInformation, IsWellKnownSid, RevertToSelf, TokenUser, WinLocalSystemSid, TOKEN_QUERY,
+    TOKEN_USER,
 };
 use windows::Win32::System::Pipes::{GetNamedPipeServerProcessId, ImpersonateNamedPipeClient};
 use windows::Win32::System::RemoteDesktop::{
-    ProcessIdToSessionId, WTS_SESSION_INFOW, WTSActive, WTSEnumerateSessionsW, WTSFreeMemory,
-    WTSGetActiveConsoleSessionId,
+    ProcessIdToSessionId, WTSActive, WTSEnumerateSessionsW, WTSFreeMemory,
+    WTSGetActiveConsoleSessionId, WTS_SESSION_INFOW,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, OpenProcessToken, OpenThreadToken,
@@ -122,6 +124,7 @@ pub async fn run_user_ipc_server(profile_id: String, shell_integration_dir: Path
                 ProcId::SnapshotUserTerminalShells.as_u64(),
                 ProcId::HostUserTerminal.as_u64(),
                 ProcId::OperateUserTrash.as_u64(),
+                ProcId::ReadUserApps.as_u64(),
             ],
         },
         terminal_backend: Arc::new(LocalTerminalBackend::new(shell_integration_dir)),
@@ -169,7 +172,8 @@ async fn handle_user_connection(
     let handle = pipe.as_raw_handle() as usize;
     let (mut reader, mut writer) = tokio::io::split(pipe);
     let mut messages = AsyncSocketWireReader::new();
-    let first = tokio::time::timeout(Duration::from_secs(5), messages.read_next(&mut reader)).await??;
+    let first =
+        tokio::time::timeout(Duration::from_secs(5), messages.read_next(&mut reader)).await??;
     // Windows identifies the client of the last message read from this pipe.
     verify_user_pipe_client_handle(HANDLE(handle as _))?;
     match first {
@@ -207,6 +211,59 @@ async fn handle_user_unary<W: AsyncWrite + Unpin>(
     context: &UserProcessServerContext,
     writer: &mut W,
 ) -> Result<()> {
+    if ProcId::from_u64(proc_id) == Some(ProcId::ReadUserApps) {
+        let request = match payload.as_deref().map(ReadUserAppsReq::decode) {
+            Some(Ok(request)) => request,
+            _ => {
+                return write_unary_error(
+                    writer,
+                    stream_id,
+                    IpcProcError::Rejected {
+                        message: "Invalid Windows Apps request".into(),
+                    },
+                )
+                .await
+            }
+        };
+        let result = if matches!((active_console_session_id(), current_process_session_id()),
+            (Ok(active), Ok(current)) if active == current && current != 0)
+        {
+            crate::fs::read_user_apps(request).await
+        } else {
+            Err(ServiceError::PermissionDenied)
+        };
+        return match result {
+            Ok(response) => write_user_unary_response(writer, stream_id, response.encode()).await,
+            Err(ServiceError::PermissionDenied) => {
+                write_unary_error(
+                    writer,
+                    stream_id,
+                    IpcProcError::PermissionDenied {
+                        message: "Windows Apps operation denied".into(),
+                    },
+                )
+                .await
+            }
+            Err(ServiceError::InvalidPath) => {
+                write_unary_error(
+                    writer,
+                    stream_id,
+                    IpcProcError::Rejected {
+                        message: "Invalid Windows Apps path".into(),
+                    },
+                )
+                .await
+            }
+            Err(error) => {
+                write_unary_error(
+                    writer,
+                    stream_id,
+                    rieul_daemon_core::ipc::failed_error(error.to_string()),
+                )
+                .await
+            }
+        };
+    }
     if ProcId::from_u64(proc_id) == Some(ProcId::OperateUserTrash) {
         let result = match payload.as_deref().map(UserTrashRequest::decode) {
             Some(Ok(request)) => tokio::task::spawn_blocking(move || {
@@ -846,6 +903,24 @@ pub(crate) async fn call_user_trash(
     profile: &str,
     request: UserTrashRequest,
 ) -> Result<UserTrashResponse, ServiceError> {
+    let bytes =
+        call_active_user_request(profile, ProcId::OperateUserTrash, request.encode()).await?;
+    UserTrashResponse::decode(&bytes).map_err(operation_failed)
+}
+
+pub(crate) async fn call_user_apps(
+    profile: &str,
+    request: ReadUserAppsReq,
+) -> Result<ReadUserAppsRes, ServiceError> {
+    let bytes = call_active_user_request(profile, ProcId::ReadUserApps, request.encode()).await?;
+    ReadUserAppsRes::decode(&bytes).map_err(operation_failed)
+}
+
+async fn call_active_user_request(
+    profile: &str,
+    proc_id: ProcId,
+    payload: Vec<u8>,
+) -> Result<Vec<u8>, ServiceError> {
     let mut pipe = open_active_user_pipe_async(profile).await?;
     let session = active_console_session_id().map_err(operation_failed)?;
     crate::desktop_ipc::verify_server(pipe.as_raw_handle(), session)
@@ -856,8 +931,8 @@ pub(crate) async fn call_user_trash(
             &[
                 SocketReqResMessage::RequestUnary {
                     stream_id: STREAM_ID,
-                    proc_id: ProcId::OperateUserTrash.as_u64(),
-                    payload: Some(request.encode()),
+                    proc_id: proc_id.as_u64(),
+                    payload: Some(payload),
                 },
                 SocketReqResMessage::RequestStreamEnd {
                     stream_id: STREAM_ID,
@@ -879,7 +954,11 @@ pub(crate) async fn call_user_trash(
             SocketReqResMessage::ResponseStreamEnd {
                 stream_id: STREAM_ID,
             } => {}
-            _ => return Err(operation_failed("invalid Windows Recycle Bin response end")),
+            _ => {
+                return Err(operation_failed(
+                    "invalid Windows user operation response end",
+                ))
+            }
         }
         if active_console_session_id().map_err(operation_failed)? != session {
             return Err(ServiceError::PermissionDenied);
@@ -888,7 +967,7 @@ pub(crate) async fn call_user_trash(
             SocketReqResMessage::ResponseUnaryOk {
                 stream_id: STREAM_ID,
                 payload: Some(payload),
-            } => UserTrashResponse::decode(&payload).map_err(operation_failed),
+            } => Ok(payload),
             SocketReqResMessage::ResponseUnaryError {
                 stream_id: STREAM_ID,
                 error,
@@ -896,9 +975,14 @@ pub(crate) async fn call_user_trash(
             } => match IpcProcError::decode(&error).map_err(operation_failed)? {
                 IpcProcError::PermissionDenied { .. } => Err(ServiceError::PermissionDenied),
                 IpcProcError::Unsupported { .. } => Err(ServiceError::Unsupported),
+                IpcProcError::Rejected { .. } if proc_id == ProcId::ReadUserApps => {
+                    Err(ServiceError::InvalidPath)
+                }
                 error => Err(operation_failed(error.message())),
             },
-            _ => Err(operation_failed("unexpected Windows Recycle Bin response")),
+            _ => Err(operation_failed(
+                "unexpected Windows user operation response",
+            )),
         }
     })
     .await

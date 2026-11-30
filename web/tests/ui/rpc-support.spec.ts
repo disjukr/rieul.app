@@ -23,7 +23,19 @@ test("category donuts expose denominator and every supported/unsupported RPC wit
       name: "RPC support",
       exact: true,
     });
-    await expect(section.getByRole("article")).toHaveCount(9);
+    await expect(section.getByRole("article")).toHaveCount(11);
+    const sockets = section.getByRole("article", {
+      name: "Sockets RPC support",
+      exact: true,
+    });
+    await sockets.locator("summary").click();
+    await expect(sockets.getByRole("listitem")).toHaveCount(2);
+    await expect(
+      sockets.getByText("SocketProxy", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      sockets.getByText("AssociateUdpSocket", { exact: true }),
+    ).toBeVisible();
     const screen = page.getByRole("article", {
       name: "Screen RPC support",
       exact: true,

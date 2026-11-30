@@ -20,6 +20,44 @@ import rieul.rpc.window {
 @ client - system
 proc OperateUserTrash = UserTrashRequest -> UserTrashResponse throws IpcProcError
 
+@ description
+| Reads installed app metadata or inspects a custom app path in the active user's context.
+@ id - 17
+@ stream - unary
+@ server - user
+@ client - system
+proc ReadUserApps = ReadUserAppsReq -> ReadUserAppsRes throws IpcProcError
+
+union ReadUserAppsReq {
+  @ id - 1
+  List(),
+  @ id - 2
+  InspectPath(
+    @ id - 1
+    path: string,
+  ),
+}
+
+union ReadUserAppsRes {
+  @ id - 1
+  Items(
+    @ id - 1
+    user: string,
+    @ id - 2
+    @ description - Encoded public AppsList with only system app entries.
+    snapshot: bytes,
+  ),
+  @ id - 2
+  Path(
+    @ id - 1
+    user: string,
+    @ id - 2
+    directory: bool,
+  ),
+  @ id - 3
+  NotFound(),
+}
+
 union UserTrashRequest {
   @ id - 0
   List(),

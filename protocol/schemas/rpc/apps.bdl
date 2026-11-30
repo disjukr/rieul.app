@@ -1,0 +1,122 @@
+# standard - rieul-rpc
+# description
+| Apps catalog for the active user context. All methods require pairing.
+| Paths are native to this daemon, in the same format as Files RPC paths.
+| The catalog neither runs applications nor changes OS associations.
+| Custom registrations are local to this daemon and survive daemon restarts.
+
+@ description
+| Returns one combined catalog snapshot. IDs are scoped to this daemon.
+| The optional inline icon is PNG. An unavailable icon is omitted.
+@ id - 120
+@ stream - unary
+proc ListApps = void -> AppsList throws AppsError
+
+@ description
+| Registers an accessible native path. Adding an already registered custom
+| path returns the existing entry instead of creating a second registration.
+@ id - 121
+@ stream - unary
+proc AddCustomApp = AddCustomAppReq -> AppEntry throws AppsError
+
+@ description
+| Removes only the custom registry entry. Files and OS app metadata are
+| unchanged. A system catalog ID is not removable.
+@ id - 122
+@ stream - unary
+proc RemoveCustomApp = RemoveCustomAppReq -> void throws AppsError
+
+struct AppsList {
+  @ id - 1
+  apps: AppEntry[],
+}
+
+union AppEntry {
+  @ id - 1
+  System(
+    @ id - 1
+    id: string,
+    @ id - 2
+    name: string,
+    @ id - 3
+    path: string,
+    @ id - 4
+    iconPng?: bytes,
+    @ id - 5
+    osAppId?: string,
+    @ id - 6
+    extensions: string[],
+  ),
+  @ id - 2
+  Custom(
+    @ id - 1
+    id: string,
+    @ id - 2
+    name: string,
+    @ id - 3
+    path: string,
+    @ id - 4
+    iconPng?: bytes,
+    @ id - 5
+    launch?: CustomAppLaunch,
+    @ id - 6
+    extensions: string[],
+  ),
+}
+
+@ description
+| Metadata for future client-side execution; not a daemon launch command.
+| Each argument is separate. InputFile stands for one guest-visible file
+| path, never a shell interpolation or a host command line.
+struct CustomAppLaunch {
+  @ id - 1
+  executablePath: string,
+  @ id - 2
+  workingDirectory?: string,
+  @ id - 3
+  args: AppArg[],
+}
+
+union AppArg {
+  @ id - 1
+  Literal(
+    @ id - 1
+    value: string,
+  ),
+  @ id - 2
+  InputFile,
+}
+
+struct AddCustomAppReq {
+  @ id - 1
+  name: string,
+  @ id - 2
+  path: string,
+  @ id - 3
+  launch?: CustomAppLaunch,
+  @ id - 4
+  extensions: string[],
+}
+
+struct RemoveCustomAppReq {
+  @ id - 1
+  id: string,
+}
+
+union AppsError {
+  @ id - 0
+  Failed(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 1
+  Invalid(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 2
+  NotFound(
+    @ id - 1
+    message: string,
+  ),
+}

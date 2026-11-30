@@ -126,10 +126,14 @@ import {
   renewClusterClientGrantProc,
   getClusterHealthProc,
   setClusterClientLabelProc,
+  listAppsProc,
+  addCustomAppProc,
+  removeCustomAppProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
   ActiveAgentSessionsTableEvent,
+  AddCustomAppReq,
   AdmitClusterMemberReq,
   AdoptClusterClientReq,
   AgentProjectInfo,
@@ -140,7 +144,9 @@ import type {
   AgentSessionInfo,
   AgentTerminalOutputEvent,
   AgentTurnInfo,
+  AppEntry,
   ApplyClusterHistoryReq,
+  AppsList,
   AttachAgentSessionReq,
   AttachDesktopReq,
   AttachDesktopWithLayoutReq,
@@ -236,6 +242,7 @@ import type {
   RemoveAgentProjectReq,
   RemoveClientReq,
   RemoveClusterMemberReq,
+  RemoveCustomAppReq,
   RenamePathsReq,
   RenewClientCredentialRes,
   RespondAgentPermissionReq,
@@ -754,4 +761,16 @@ export function getClusterHealth(transport: WebTransport): Promise<ClusterHealth
 
 export function setClusterClientLabel(transport: WebTransport, request: SetClusterClientLabelReq): Promise<ClusterHistory> {
   return callUnary(transport, setClusterClientLabelProc, request);
+}
+
+export function listApps(transport: WebTransport): Promise<AppsList> {
+  return callUnary(transport, listAppsProc, undefined);
+}
+
+export function addCustomApp(transport: WebTransport, request: AddCustomAppReq): Promise<AppEntry> {
+  return callUnary(transport, addCustomAppProc, request);
+}
+
+export function removeCustomApp(transport: WebTransport, request: RemoveCustomAppReq): Promise<undefined> {
+  return callUnary(transport, removeCustomAppProc, request);
 }

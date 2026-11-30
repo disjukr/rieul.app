@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod apps;
 pub mod agent_runtime;
 pub mod cert;
 pub mod command;

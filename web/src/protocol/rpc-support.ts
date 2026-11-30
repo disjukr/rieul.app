@@ -3,6 +3,8 @@ import { ProcId, procs } from "./generated/rpc.ts";
 export const rpcCategories = [
   { id: "screen", label: "Screen" },
   { id: "files", label: "Files" },
+  { id: "apps", label: "Apps" },
+  { id: "sockets", label: "Sockets" },
   { id: "terminal", label: "Terminal" },
   { id: "processes", label: "Processes & windows" },
   { id: "commands", label: "Commands & jobs" },
@@ -16,6 +18,9 @@ type CategoryId = (typeof rpcCategories)[number]["id"];
 // Explicit, exhaustive mapping: adding a schema procedure requires choosing
 // its category. Retired/unknown IDs never inflate a current category's total.
 export const rpcCategoryById: Record<ProcId, CategoryId> = {
+  [ProcId.ListApps]: "apps",
+  [ProcId.AddCustomApp]: "apps",
+  [ProcId.RemoveCustomApp]: "apps",
   [ProcId.AuthenticateClusterClient]: "daemon",
   [ProcId.SetDaemonName]: "daemon",
   [ProcId.FinalizeClusterClientPromotion]: "daemon",
@@ -25,8 +30,8 @@ export const rpcCategoryById: Record<ProcId, CategoryId> = {
   [ProcId.AuthenticateDetachedClient]: "daemon",
   [ProcId.GetDetachedClientChallenge]: "daemon",
   [ProcId.GetDaemonInfo]: "daemon",
-  [ProcId.SocketProxy]: "daemon",
-  [ProcId.AssociateUdpSocket]: "daemon",
+  [ProcId.SocketProxy]: "sockets",
+  [ProcId.AssociateUdpSocket]: "sockets",
   [ProcId.StartPairing]: "daemon",
   [ProcId.CompletePairing]: "daemon",
   [ProcId.RenewClientCredential]: "daemon",

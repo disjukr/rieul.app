@@ -1,5 +1,7 @@
 mod bidi;
 mod cluster_rpc;
+#[cfg(any(windows, target_os = "macos"))]
+mod apps_rpc;
 mod daemon_name_rpc;
 mod desktop_rpc;
 mod promotion_rpc;
@@ -1328,6 +1330,14 @@ fn build_rpc_handlers(
         .set_agent_session_config(HostRpcHandler::set_agent_session_config_rpc)
         .update_agent_session(HostRpcHandler::update_agent_session_rpc)
         .remove_agent_project(HostRpcHandler::remove_agent_project_rpc);
+
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        handlers = handlers
+            .list_apps(HostRpcHandler::list_apps_rpc)
+            .add_custom_app(HostRpcHandler::add_custom_app_rpc)
+            .remove_custom_app(HostRpcHandler::remove_custom_app_rpc);
+    }
 
     if crate::cluster::runtime::ENROLLMENT_SUPPORTED {
         handlers = handlers
@@ -4561,6 +4571,17 @@ async fn dispatch_unary_rpc(
     if requires_authentication(proc_id) && !is_authenticated(&context.session_state).await {
         return Ok(vec![unauthorized_message(proc_id)]);
     }
+    if matches!(ProcId::from_u64(proc_id), Some(ProcId::AddCustomApp | ProcId::RemoveCustomApp))
+        && payload.as_deref().is_some_and(|bytes| {
+            bytes.len() > 32 * 1024 || !cluster_rpc::bounded_payload(bytes)
+        })
+    {
+        return Ok(vec![generic_error_message(
+            proc_id,
+            RpcErrorCode::BadMessage,
+            "Apps request exceeds size or nesting limits",
+        )]);
+    }
     let request = match RpcRequest::decode(proc_id, payload.as_deref()) {
         Ok(request) => request,
         Err(err) => return Ok(vec![rpc_request_decode_error_message(proc_id, err)]),
@@ -7144,6 +7165,37 @@ mod tests {
         assert!(matches!(response, ReqResMessage::ResponseUnaryError { .. }));
         let error = RpcErrorPayload::decode(error(response)).unwrap();
         assert_eq!(error.code, RpcErrorCode::Unauthorized);
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[tokio::test]
+    async fn apps_catalog_and_mutation_require_paired_client_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("rieul.yaml");
+        let credentials_path = client_credentials_path(&config_path);
+        save(&config_path, &SystemConfig::default()).unwrap();
+        let advertised = build_rpc_handlers(None, None, None, None);
+        for proc in [ProcId::ListApps, ProcId::AddCustomApp, ProcId::RemoveCustomApp] {
+            assert!(advertised.supported_procs().contains(&proc));
+            let responses = handle_rpc_messages(
+                vec![request_message(proc, None)],
+                &config_path,
+                &credentials_path,
+                Arc::new(Mutex::new(SystemConfig::default())),
+                Arc::new(Mutex::new(ClientCredentials::default())),
+                test_pairing_challenge(),
+                Arc::new(Mutex::new(RpcSessionState::default())),
+                test_files(),
+                test_terminals(),
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(responses.len(), 1);
+            assert!(matches!(responses[0], ReqResMessage::ResponseUnaryError { .. }));
+            let error = RpcErrorPayload::decode(error(&responses[0])).unwrap();
+            assert_eq!(error.code, RpcErrorCode::Unauthorized);
+        }
     }
 
     #[test]

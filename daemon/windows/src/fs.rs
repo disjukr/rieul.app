@@ -3,21 +3,24 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use rieul_daemon_core::generated::ipc::{UserTrashRequest, UserTrashResponse};
+use rieul_daemon_core::generated::ipc::{
+    ReadUserAppsReq, ReadUserAppsRes, UserTrashRequest, UserTrashResponse,
+};
+use rieul_daemon_core::generated::rpc::{AppEntry, AppsList};
 use rieul_daemon_core::rpc::{
-    CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, MAX_U53, ReadFileReq,
+    CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, ReadFileReq,
     TrashItem as RpcTrashItem, TrashItemSize as RpcTrashItemSize, TrashItemsTableEvent,
-    WriteFileChunk, WriteFileMode, WriteFileResult, WriteFileStart,
+    WriteFileChunk, WriteFileMode, WriteFileResult, WriteFileStart, MAX_U53,
 };
 use rieul_daemon_core::traits::{BoxFutureResult, FileService, ServiceError, WriteFileChunkSource};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows::{
+    core::PWSTR,
     Win32::{
         Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE},
         System::RemoteDesktop::WTSQueryUserToken,
         UI::Shell::GetUserProfileDirectoryW,
     },
-    core::PWSTR,
 };
 
 #[derive(Debug, Clone)]
@@ -48,9 +51,45 @@ impl WindowsFileService {
             .await
             .map_err(|error| ServiceError::OperationFailed(error.to_string()))?
     }
+
+    async fn apps(&self, request: ReadUserAppsReq) -> Result<ReadUserAppsRes, ServiceError> {
+        let session =
+            crate::terminal_ipc::current_process_session_id().map_err(home_lookup_error)?;
+        if session == 0 {
+            return crate::terminal_ipc::call_user_apps(&self.profile, request).await;
+        }
+        read_user_apps(request).await
+    }
 }
 
 impl FileService for WindowsFileService {
+    fn app_user_scope(&self) -> BoxFutureResult<'_, String> {
+        Box::pin(async { app_user_sid().map_err(home_lookup_error) })
+    }
+
+    fn system_apps(&self, expected_user: String) -> BoxFutureResult<'_, Vec<AppEntry>> {
+        Box::pin(async move {
+            match self.apps(ReadUserAppsReq::List {}).await? {
+                ReadUserAppsRes::Items { user, snapshot } if user == expected_user => {
+                    AppsList::decode(&snapshot)
+                        .map(|value| value.apps)
+                        .map_err(|error| ServiceError::OperationFailed(error.to_string()))
+                }
+                _ => Err(ServiceError::PermissionDenied),
+            }
+        })
+    }
+
+    fn inspect_app_path(&self, expected_user: String, path: String) -> BoxFutureResult<'_, bool> {
+        Box::pin(async move {
+            match self.apps(ReadUserAppsReq::InspectPath { path }).await? {
+                ReadUserAppsRes::Path { user, directory } if user == expected_user => Ok(directory),
+                ReadUserAppsRes::NotFound {} => Err(ServiceError::NotFound),
+                _ => Err(ServiceError::PermissionDenied),
+            }
+        })
+    }
+
     fn home_directory(&self) -> BoxFutureResult<'_, String> {
         Box::pin(async {
             if crate::terminal_ipc::current_process_session_id().map_err(home_lookup_error)? == 0 {
@@ -229,8 +268,106 @@ fn home_lookup_error(error: anyhow::Error) -> ServiceError {
     ServiceError::OperationFailed(format!("Could not locate the Windows user home: {error:#}"))
 }
 
+pub(crate) async fn read_user_apps(
+    request: ReadUserAppsReq,
+) -> Result<ReadUserAppsRes, ServiceError> {
+    if crate::terminal_ipc::current_process_session_id().map_err(home_lookup_error)? == 0 {
+        return Err(ServiceError::PermissionDenied);
+    }
+    let user = app_user_sid().map_err(home_lookup_error)?;
+    match request {
+        ReadUserAppsReq::List {} => {
+            let apps = rieul_daemon_host::apps::windows::list().await?;
+            Ok(ReadUserAppsRes::Items {
+                user,
+                snapshot: AppsList { apps }.encode(),
+            })
+        }
+        ReadUserAppsReq::InspectPath { path } => {
+            match tokio::task::spawn_blocking(move || {
+                rieul_daemon_host::apps::windows::inspect_path(&path)
+            })
+            .await
+            .map_err(|error| home_lookup_error(error.into()))?
+            {
+                Ok(directory) => Ok(ReadUserAppsRes::Path { user, directory }),
+                Err(ServiceError::NotFound) => Ok(ReadUserAppsRes::NotFound {}),
+                Err(error) => Err(error),
+            }
+        }
+    }
+}
+
+fn app_user_sid() -> anyhow::Result<String> {
+    use anyhow::{ensure, Context};
+    use windows::Win32::{
+        Foundation::{LocalFree, HLOCAL},
+        Security::{
+            Authorization::ConvertSidToStringSidW, GetTokenInformation, TokenUser, TOKEN_QUERY,
+            TOKEN_USER,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let process_session = crate::terminal_ipc::current_process_session_id()?;
+    let session = if process_session == 0 {
+        crate::terminal_ipc::active_console_session_id()?
+    } else {
+        process_session
+    };
+    ensure!(
+        session != 0,
+        "No interactive Windows Apps user is available"
+    );
+    let mut token = HANDLE::default();
+    if process_session == 0 {
+        unsafe { WTSQueryUserToken(session, &mut token) }
+            .context("query active Apps user token")?;
+    } else {
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
+            .context("query process Apps user token")?;
+    }
+    let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let mut needed = 0;
+    let _ = unsafe {
+        GetTokenInformation(
+            HANDLE(token.as_raw_handle()),
+            TokenUser,
+            None,
+            0,
+            &mut needed,
+        )
+    };
+    ensure!(
+        needed >= std::mem::size_of::<TOKEN_USER>() as u32 && needed <= 4096,
+        "Invalid Apps user token size"
+    );
+    let mut bytes = vec![0_usize; (needed as usize).div_ceil(std::mem::size_of::<usize>())];
+    unsafe {
+        GetTokenInformation(
+            HANDLE(token.as_raw_handle()),
+            TokenUser,
+            Some(bytes.as_mut_ptr().cast()),
+            needed,
+            &mut needed,
+        )
+    }
+    .context("read Apps user token")?;
+    let user = unsafe { &*bytes.as_ptr().cast::<TOKEN_USER>() };
+    let mut sid = PWSTR::null();
+    unsafe { ConvertSidToStringSidW(user.User.Sid, &mut sid) }.context("convert Apps user SID")?;
+    let result = unsafe { sid.to_string() };
+    unsafe { LocalFree(Some(HLOCAL(sid.0.cast()))) };
+    if process_session == 0 {
+        ensure!(
+            crate::terminal_ipc::active_console_session_id()? == session,
+            "Apps login session changed"
+        );
+    }
+    Ok(result?)
+}
+
 fn active_user_home() -> anyhow::Result<String> {
-    use anyhow::{Context, ensure};
+    use anyhow::{ensure, Context};
 
     let session = crate::terminal_ipc::active_console_session_id()?;
     ensure!(
@@ -250,7 +387,7 @@ fn active_user_home() -> anyhow::Result<String> {
 }
 
 pub(crate) fn user_profile_directory(token: &OwnedHandle) -> anyhow::Result<String> {
-    use anyhow::{Context, ensure};
+    use anyhow::{ensure, Context};
 
     let token = HANDLE(token.as_raw_handle());
     let mut size = 0;

@@ -13,6 +13,7 @@ import {
 export { WorkbenchPaneIdScope, WorkbenchTabIdScope };
 
 export type WorkbenchTool =
+  | "apps"
   | "desktop"
   | "daemon"
   | "files"
@@ -1226,6 +1227,8 @@ function createWorkbenchTab(tool: WorkbenchTool): WorkbenchTab {
 
 function titleForTool(tool: WorkbenchTool): string {
   switch (tool) {
+    case "apps":
+      return "Apps";
     case "desktop":
       return "Screen";
     case "daemon":

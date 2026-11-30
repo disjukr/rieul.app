@@ -3,6 +3,7 @@ import { createMemo } from "solid-js";
 
 import { useBunja } from "bunja/solid";
 import { workbenchTabBunja } from "../../../state/workbench.ts";
+import { AppsTool } from "./apps/index.tsx";
 import { DesktopTool } from "./desktop/index.tsx";
 import { DaemonTool } from "./daemon/index.tsx";
 import { DaemonManagementLinks } from "./daemon/management-links.tsx";
@@ -20,6 +21,7 @@ export function WorkbenchToolContent() {
     <>
       {(() => {
         if (!tool()) return null;
+        if (tool() === "apps") return <AppsTool />;
         if (tool() === "agent") {
           return (
             <div {...styles.div()} role="status">

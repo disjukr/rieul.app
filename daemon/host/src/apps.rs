@@ -1,0 +1,533 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use rieul_daemon_core::config::profile_id_for_config_path;
+use rieul_daemon_core::generated::rpc::{AddCustomAppReq, AppArg, AppEntry};
+use rieul_daemon_core::traits::{FileService, ServiceError};
+use ring::digest::{digest, SHA256};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(windows)]
+pub mod windows;
+
+const MAX_CUSTOM_APPS: usize = 128;
+pub const MAX_SYSTEM_APPS: usize = 384;
+pub const MAX_APP_NAME: usize = 256;
+pub const MAX_APP_PATH: usize = 4096;
+pub const MAX_APP_ICON_BYTES: usize = 16 * 1024;
+const MAX_TOTAL_ICON_BYTES: usize = 2 * 1024 * 1024;
+static DISCOVERY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+#[derive(Debug)]
+pub(crate) enum AppsFailure {
+    Invalid(&'static str),
+    NotFound(&'static str),
+    Failed(anyhow::Error),
+}
+
+impl From<anyhow::Error> for AppsFailure {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+fn digest_id(input: &str) -> String {
+    digest(&SHA256, input.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn path_key(path: &str) -> String {
+    #[cfg(windows)]
+    return path
+        .strip_prefix(r"\\?\")
+        .unwrap_or(path)
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase();
+    #[cfg(not(windows))]
+    path.trim_end_matches('/').to_owned()
+}
+
+pub fn validate_local_platform_path(path: &str) -> Result<(), ServiceError> {
+    let p = Path::new(path);
+    if path.is_empty()
+        || path.len() > MAX_APP_PATH
+        || path.contains('\0')
+        || !p.is_absolute()
+        || p.components()
+            .any(|part| matches!(part, Component::ParentDir))
+    {
+        return Err(ServiceError::InvalidPath);
+    }
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        if !matches!(
+            p.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        ) || path.matches(':').count() != 1
+        {
+            // Do not cause the service or helper to open remote shares, a device
+            // namespace, or alternate data streams while inspecting a registration.
+            return Err(ServiceError::InvalidPath);
+        }
+    }
+    Ok(())
+}
+
+fn normalize_extension(extension: &str) -> Option<String> {
+    let suffix = extension
+        .strip_prefix('.')
+        .unwrap_or(extension)
+        .to_ascii_lowercase();
+    (1..=24)
+        .contains(&suffix.len())
+        .then_some(())
+        .filter(|_| {
+            suffix
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        })
+        .map(|_| format!(".{suffix}"))
+}
+
+pub fn system_entry(
+    name: String,
+    path: String,
+    os_app_id: Option<String>,
+    icon_png: Option<Vec<u8>>,
+    extensions: Vec<String>,
+) -> Option<AppEntry> {
+    let name = name.trim().to_owned();
+    if name.is_empty()
+        || name.len() > MAX_APP_NAME
+        || name.chars().any(char::is_control)
+        || validate_local_platform_path(&path).is_err()
+    {
+        return None;
+    }
+    let mut extensions = extensions
+        .iter()
+        .take(128)
+        .filter_map(|value| normalize_extension(value))
+        .collect::<Vec<_>>();
+    extensions.sort();
+    extensions.dedup();
+    extensions.truncate(32);
+    Some(AppEntry::System {
+        id: format!("system:{}", digest_id(&path_key(&path))),
+        name,
+        path,
+        icon_png: icon_png.filter(|b| valid_icon(b)),
+        os_app_id: os_app_id.filter(|id| !id.is_empty() && id.len() <= MAX_APP_NAME),
+        extensions,
+    })
+}
+
+fn valid_icon(bytes: &[u8]) -> bool {
+    (24..=MAX_APP_ICON_BYTES).contains(&bytes.len())
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+        && bytes[16..24].chunks_exact(4).all(|part| {
+            (1..=96).contains(&u32::from_be_bytes(part.try_into().expect("four bytes")))
+        })
+}
+
+fn normalize_custom(mut request: AddCustomAppReq) -> Result<AddCustomAppReq, AppsFailure> {
+    request.name = request.name.trim().to_owned();
+    if request.name.is_empty()
+        || request.name.len() > MAX_APP_NAME
+        || request.name.chars().any(char::is_control)
+    {
+        return Err(AppsFailure::Invalid("Enter a valid application name."));
+    }
+    if request.extensions.len() > 32 {
+        return Err(AppsFailure::Invalid(
+            "An app can have at most 32 extensions.",
+        ));
+    }
+    request.extensions = request
+        .extensions
+        .iter()
+        .map(|extension| {
+            normalize_extension(extension).ok_or(AppsFailure::Invalid(
+                "Enter valid file extensions, for example .txt.",
+            ))
+        })
+        .collect::<Result<_, _>>()?;
+    request.extensions.sort();
+    request.extensions.dedup();
+    if let Some(launch) = &request.launch {
+        if launch.args.len() > 64
+            || launch
+                .args
+                .iter()
+                .try_fold(0usize, |total, arg| match arg {
+                    AppArg::Literal { value } if value.contains('\0') || value.len() > 4096 => None,
+                    AppArg::Literal { value } => total.checked_add(value.len()),
+                    AppArg::InputFile {} => Some(total),
+                })
+                .is_none_or(|length| length > 8192)
+        {
+            return Err(AppsFailure::Invalid(
+                "Application arguments are too large or invalid.",
+            ));
+        }
+    }
+    Ok(request)
+}
+
+async fn user_scope(files: &dyn FileService) -> Result<String, AppsFailure> {
+    let user = files
+        .app_user_scope()
+        .await
+        .context("resolve active Apps user")?;
+    if user.is_empty() || user.contains('\0') || user.len() > MAX_APP_PATH {
+        return Err(AppsFailure::Failed(anyhow::anyhow!(
+            "invalid active Apps user"
+        )));
+    }
+    Ok(user)
+}
+
+async fn inspect(
+    files: &dyn FileService,
+    user: &str,
+    path: &str,
+    directory: Option<bool>,
+) -> Result<(), AppsFailure> {
+    validate_local_platform_path(path)
+        .map_err(|_| AppsFailure::Invalid("Use an absolute path on a local drive or volume."))?;
+    match files
+        .inspect_app_path(user.to_owned(), path.to_owned())
+        .await
+    {
+        Ok(actual) if directory.is_none_or(|expected| expected == actual) => Ok(()),
+        Ok(_) => Err(AppsFailure::Invalid(
+            "The path points to the wrong kind of item.",
+        )),
+        Err(ServiceError::NotFound) => {
+            Err(AppsFailure::NotFound("The application path was not found."))
+        }
+        Err(ServiceError::PermissionDenied | ServiceError::InvalidPath) => Err(
+            AppsFailure::Invalid("The active user cannot access that path."),
+        ),
+        Err(error) => Err(AppsFailure::Failed(error.into())),
+    }
+}
+
+struct Registry {
+    db: Connection,
+}
+
+impl Registry {
+    fn open(config: &Path) -> Result<Self> {
+        let profile = profile_id_for_config_path(config);
+        let db = Connection::open(config.with_file_name(format!("apps-{profile}.sqlite3")))?;
+        db.busy_timeout(Duration::from_secs(3))?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS custom_apps (
+                user_scope TEXT NOT NULL,
+                id TEXT NOT NULL,
+                path_key TEXT NOT NULL,
+                entry BLOB NOT NULL,
+                PRIMARY KEY (user_scope, id),
+                UNIQUE (user_scope, path_key)
+            )",
+        )?;
+        Ok(Self { db })
+    }
+
+    fn list(&self, user: &str) -> Result<Vec<AppEntry>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT entry FROM custom_apps WHERE user_scope = ?1 ORDER BY id LIMIT ?2")?;
+        let bytes = stmt.query_map(params![user, MAX_CUSTOM_APPS as u32], |row| {
+            row.get::<_, Vec<u8>>(0)
+        })?;
+        bytes
+            .map(|item| {
+                let entry = AppEntry::decode(&item?)?;
+                anyhow::ensure!(
+                    matches!(entry, AppEntry::Custom { .. }),
+                    "invalid Apps registry entry"
+                );
+                Ok(entry)
+            })
+            .collect()
+    }
+
+    fn add(&mut self, user: &str, request: AddCustomAppReq) -> Result<AppEntry, AppsFailure> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .context("lock Apps registry")?;
+        let lookup = path_key(&request.path);
+        let old = tx
+            .query_row(
+                "SELECT entry FROM custom_apps WHERE user_scope = ?1 AND path_key = ?2",
+                params![user, lookup],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .optional()
+            .context("check for duplicate Apps registration")?;
+        if let Some(old) = old {
+            return AppEntry::decode(&old)
+                .context("decode saved Apps registration")
+                .map_err(Into::into);
+        }
+        let count: u32 = tx
+            .query_row(
+                "SELECT count(*) FROM custom_apps WHERE user_scope = ?1",
+                [user],
+                |row| row.get(0),
+            )
+            .context("count Apps registrations")?;
+        if count as usize >= MAX_CUSTOM_APPS {
+            return Err(AppsFailure::Invalid(
+                "Too many custom apps are already registered.",
+            ));
+        }
+        let id = format!("custom:{:032x}", rand::random::<u128>());
+        let entry = AppEntry::Custom {
+            id: id.clone(),
+            name: request.name,
+            path: request.path,
+            icon_png: None,
+            launch: request.launch,
+            extensions: request.extensions,
+        };
+        tx.execute(
+            "INSERT INTO custom_apps(user_scope,id,path_key,entry) VALUES (?1,?2,?3,?4)",
+            params![user, id, lookup, entry.encode()],
+        )
+        .context("save Apps registration")?;
+        tx.commit().context("commit Apps registration")?;
+        Ok(entry)
+    }
+
+    fn remove(&self, user: &str, id: &str) -> Result<(), AppsFailure> {
+        if !id
+            .strip_prefix("custom:")
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(AppsFailure::Invalid("Only a custom app can be removed."));
+        }
+        self.db
+            .execute(
+                "DELETE FROM custom_apps WHERE user_scope = ?1 AND id = ?2",
+                params![user, id],
+            )
+            .context("remove Apps registration")?;
+        // Idempotent after the ID has disappeared, including when it is not in this scope.
+        Ok(())
+    }
+}
+
+fn catalog(rows: Vec<AppEntry>, mut custom: Vec<AppEntry>) -> Vec<AppEntry> {
+    let mut custom_indices = HashMap::new();
+    for (index, entry) in custom.iter().enumerate() {
+        if let AppEntry::Custom { path, .. } = entry {
+            custom_indices.insert(path_key(path), index);
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut icons = 0;
+    for mut row in rows.into_iter().take(MAX_SYSTEM_APPS) {
+        let AppEntry::System { path, icon_png, .. } = &mut row else {
+            continue;
+        };
+        let path = path_key(path);
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        if icon_png
+            .as_ref()
+            .is_some_and(|b| valid_icon(b) && icons + b.len() <= MAX_TOTAL_ICON_BYTES)
+        {
+            icons += icon_png.as_ref().map_or(0, Vec::len);
+        } else {
+            *icon_png = None;
+        }
+        if let Some(index) = custom_indices.get(&path) {
+            if let AppEntry::Custom {
+                icon_png: custom_icon,
+                ..
+            } = &mut custom[*index]
+            {
+                *custom_icon = icon_png.take();
+            }
+        } else {
+            custom.push(row);
+        }
+    }
+    fn name(entry: &AppEntry) -> &str {
+        match entry {
+            AppEntry::System { name, .. } | AppEntry::Custom { name, .. } => name,
+        }
+    }
+    custom.sort_by_cached_key(|entry| name(entry).to_lowercase());
+    custom
+}
+
+pub(crate) async fn list(
+    files: &dyn FileService,
+    config: PathBuf,
+) -> Result<Vec<AppEntry>, AppsFailure> {
+    let _permit = DISCOVERY_SLOTS
+        .try_acquire()
+        .context("Apps discovery is busy")?;
+    let user = user_scope(files).await?;
+    let system = files
+        .system_apps(user.clone())
+        .await
+        .context("discover system apps")?;
+    if user_scope(files).await? != user {
+        return Err(AppsFailure::Failed(anyhow::anyhow!(
+            "active user changed during Apps discovery"
+        )));
+    }
+    let scope = digest_id(&user);
+    let custom = tokio::task::spawn_blocking(move || Registry::open(&config)?.list(&scope))
+        .await
+        .context("join Apps registry reader")??;
+    if user_scope(files).await? != user {
+        return Err(AppsFailure::Failed(anyhow::anyhow!(
+            "active user changed during Apps discovery"
+        )));
+    }
+    Ok(catalog(system, custom))
+}
+
+pub(crate) async fn add(
+    files: &dyn FileService,
+    config: PathBuf,
+    request: AddCustomAppReq,
+) -> Result<AppEntry, AppsFailure> {
+    let request = normalize_custom(request)?;
+    let user = user_scope(files).await?;
+    inspect(files, &user, &request.path, None).await?;
+    if let Some(launch) = &request.launch {
+        inspect(files, &user, &launch.executable_path, Some(false)).await?;
+        if let Some(directory) = &launch.working_directory {
+            inspect(files, &user, directory, Some(true)).await?;
+        }
+    }
+    if user_scope(files).await? != user {
+        return Err(AppsFailure::Invalid("The active user changed; try again."));
+    }
+    tokio::task::spawn_blocking(move || Registry::open(&config)?.add(&digest_id(&user), request))
+        .await
+        .context("join Apps registry writer")?
+}
+
+pub(crate) async fn remove(
+    files: &dyn FileService,
+    config: PathBuf,
+    id: String,
+) -> Result<(), AppsFailure> {
+    let user = user_scope(files).await?;
+    tokio::task::spawn_blocking(move || Registry::open(&config)?.remove(&digest_id(&user), &id))
+        .await
+        .context("join Apps registry remover")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rieul_daemon_core::generated::rpc::CustomAppLaunch;
+
+    #[test]
+    fn custom_registry_persists_per_profile_user_and_removes_only_the_registration() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("daemon.toml");
+        let file = temp.path().join("app.exe");
+        std::fs::write(&file, b"app").unwrap();
+        let path = file.to_str().unwrap().to_owned();
+        let request = normalize_custom(AddCustomAppReq {
+            name: " App ".into(),
+            path: path.clone(),
+            launch: Some(CustomAppLaunch {
+                executable_path: path.clone(),
+                working_directory: None,
+                args: vec![
+                    AppArg::Literal {
+                        value: "--readonly".into(),
+                    },
+                    AppArg::InputFile {},
+                ],
+            }),
+            extensions: vec![".TXT".into(), "txt".into()],
+        })
+        .unwrap();
+        let first = Registry::open(&config)
+            .unwrap()
+            .add("user-a", request.clone())
+            .unwrap();
+        let AppEntry::Custom { id, extensions, .. } = &first else {
+            panic!()
+        };
+        assert_eq!(extensions, &[".txt"]);
+        let mut reopened = Registry::open(&config).unwrap();
+        assert_eq!(reopened.add("user-a", request.clone()).unwrap(), first);
+        assert_eq!(reopened.list("user-a").unwrap(), [first.clone()]);
+        assert!(reopened.list("user-b").unwrap().is_empty());
+        assert!(Registry::open(&temp.path().join("other.toml"))
+            .unwrap()
+            .list("user-a")
+            .unwrap()
+            .is_empty());
+        let system = system_entry(
+            "Discovered".into(),
+            path,
+            Some("os-id".into()),
+            None,
+            vec!["md".into()],
+        )
+        .unwrap();
+        assert_eq!(
+            catalog(vec![system.clone()], vec![first.clone()]),
+            [first.clone()]
+        );
+        reopened.remove("user-b", id).unwrap();
+        assert_eq!(reopened.list("user-a").unwrap(), [first.clone()]);
+        reopened.remove("user-a", id).unwrap();
+        reopened.remove("user-a", id).unwrap();
+        assert_eq!(
+            catalog(vec![system.clone()], reopened.list("user-a").unwrap()),
+            [system]
+        );
+        assert_eq!(std::fs::read(file).unwrap(), b"app");
+    }
+
+    #[test]
+    fn invalid_paths_and_nonliteral_arguments_rejected_before_storage() {
+        assert!(validate_local_platform_path("../app").is_err());
+        assert!(validate_local_platform_path("app\0more").is_err());
+        assert_eq!(normalize_extension("TXT").as_deref(), Some(".txt"));
+        assert_eq!(normalize_extension("*.txt"), None);
+        let request = AddCustomAppReq {
+            name: "Test".into(),
+            path: "unused".into(),
+            extensions: vec![],
+            launch: Some(CustomAppLaunch {
+                executable_path: "unused".into(),
+                working_directory: None,
+                args: vec![AppArg::Literal {
+                    value: "bad\0input".into(),
+                }],
+            }),
+        };
+        assert!(matches!(
+            normalize_custom(request),
+            Err(AppsFailure::Invalid(_))
+        ));
+    }
+}

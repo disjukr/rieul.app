@@ -78,6 +78,7 @@ export function TopBarRegion() {
           workbench().openDesktopDisplay(id);
       }}
       onAddMachine={addMachine}
+      onOpenAppsTab={() => workbench().selectTool("apps")}
       onOpenDaemonTab={() => workbench().openDaemonTab()}
       onOpenFilesTab={(event) => workbench().openFilesTab(event)}
       onOpenTerminalTab={(event) => workbench().openTerminalTab(event)}

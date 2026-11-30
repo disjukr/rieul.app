@@ -120,6 +120,9 @@ export enum ProcId {
   RenewClusterClientGrant = 117,
   GetClusterHealth = 118,
   SetClusterClientLabel = 119,
+  ListApps = 120,
+  AddCustomApp = 121,
+  RemoveCustomApp = 122,
 }
 
 export interface SubscribeWindowDetailReq {
@@ -1836,6 +1839,43 @@ export type ClusterPeerHealthStatus =
 export interface SetClusterClientLabelReq {
   label: string;
 }
+
+export interface AppsList {
+  apps: AppEntry[];
+}
+
+export type AppEntry =
+  | { type: "system"; id: string; name: string; path: string; iconPng?: Uint8Array; osAppId?: string; extensions: string[] }
+  | { type: "custom"; id: string; name: string; path: string; iconPng?: Uint8Array; launch?: CustomAppLaunch; extensions: string[] }
+;
+
+export interface CustomAppLaunch {
+  executablePath: string;
+  workingDirectory?: string;
+  args: AppArg[];
+}
+
+export type AppArg =
+  | { type: "literal"; value: string }
+  | { type: "inputFile" }
+;
+
+export interface AddCustomAppReq {
+  name: string;
+  path: string;
+  launch?: CustomAppLaunch;
+  extensions: string[];
+}
+
+export interface RemoveCustomAppReq {
+  id: string;
+}
+
+export type AppsError =
+  | { type: "failed"; message: string }
+  | { type: "invalid"; message: string }
+  | { type: "notFound"; message: string }
+;
 
 export interface CreateAgentProjectReq {
   rootPath: string;
@@ -3858,6 +3898,42 @@ export const setClusterClientLabelProc: ProcCodec<SetClusterClientLabelReq, Clus
   decodeError: decodeClusterErrorValue,
 };
 
+export const listAppsProc: ProcCodec<undefined, AppsList, AppsError> = {
+  id: ProcId.ListApps,
+  name: "ListApps",
+  stream: "unary",
+  requestType: "void",
+  responseType: "AppsList",
+  errorType: "AppsError",
+  encodeRequest: encodeVoidValue,
+  decodeResponse: decodeAppsListValue,
+  decodeError: decodeAppsErrorValue,
+};
+
+export const addCustomAppProc: ProcCodec<AddCustomAppReq, AppEntry, AppsError> = {
+  id: ProcId.AddCustomApp,
+  name: "AddCustomApp",
+  stream: "unary",
+  requestType: "AddCustomAppReq",
+  responseType: "AppEntry",
+  errorType: "AppsError",
+  encodeRequest: encodeAddCustomAppReqValue,
+  decodeResponse: decodeAppEntryValue,
+  decodeError: decodeAppsErrorValue,
+};
+
+export const removeCustomAppProc: ProcCodec<RemoveCustomAppReq, undefined, AppsError> = {
+  id: ProcId.RemoveCustomApp,
+  name: "RemoveCustomApp",
+  stream: "unary",
+  requestType: "RemoveCustomAppReq",
+  responseType: "void",
+  errorType: "AppsError",
+  encodeRequest: encodeRemoveCustomAppReqValue,
+  decodeResponse: decodeVoidValue,
+  decodeError: decodeAppsErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -3976,6 +4052,9 @@ export const procs = {
   [ProcId.RenewClusterClientGrant]: renewClusterClientGrantProc,
   [ProcId.GetClusterHealth]: getClusterHealthProc,
   [ProcId.SetClusterClientLabel]: setClusterClientLabelProc,
+  [ProcId.ListApps]: listAppsProc,
+  [ProcId.AddCustomApp]: addCustomAppProc,
+  [ProcId.RemoveCustomApp]: removeCustomAppProc,
 } as const;
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -11373,6 +11452,192 @@ export function decodeSetClusterClientLabelReqValue(value: CborValue): SetCluste
   };
 }
 
+export function encodeAppsListValue(value: AppsList): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, required(value.apps, "AppsList.apps").map((item) => encodeAppEntryValue(item)));
+  return fields;
+}
+
+export function decodeAppsListValue(value: CborValue): AppsList {
+  const fields = expectMap(value);
+  return {
+    apps: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => decodeAppEntryValue(item)), () => []),
+  };
+}
+
+export function encodeAppEntryValue(value: AppEntry): CborValue {
+  switch (value.type) {
+    case "system": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.id, "AppEntry.System.id")));
+      fields.set(2, text(required(value.name, "AppEntry.System.name")));
+      fields.set(3, text(required(value.path, "AppEntry.System.path")));
+      if (value.iconPng !== undefined) fields.set(4, bytes(value.iconPng));
+      if (value.osAppId !== undefined) fields.set(5, text(value.osAppId));
+      fields.set(6, required(value.extensions, "AppEntry.System.extensions").map((item) => text(item)));
+      return [1, fields];
+    }
+    case "custom": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.id, "AppEntry.Custom.id")));
+      fields.set(2, text(required(value.name, "AppEntry.Custom.name")));
+      fields.set(3, text(required(value.path, "AppEntry.Custom.path")));
+      if (value.iconPng !== undefined) fields.set(4, bytes(value.iconPng));
+      if (value.launch !== undefined) fields.set(5, encodeCustomAppLaunchValue(value.launch));
+      fields.set(6, required(value.extensions, "AppEntry.Custom.extensions").map((item) => text(item)));
+      return [2, fields];
+    }
+  }
+}
+
+export function decodeAppEntryValue(value: CborValue): AppEntry {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "system",
+        id: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+        name: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+        path: fieldOrDefault(fields.get(3), (value) => textValue(value), () => ""),
+        iconPng: optionalField(fields.get(4), (value) => bytesValue(value)),
+        osAppId: optionalField(fields.get(5), (value) => textValue(value)),
+        extensions: fieldOrDefault(fields.get(6), (value) => array(value).map((item) => textValue(item)), () => []),
+      };
+    case 2:
+      return {
+        type: "custom",
+        id: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+        name: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+        path: fieldOrDefault(fields.get(3), (value) => textValue(value), () => ""),
+        iconPng: optionalField(fields.get(4), (value) => bytesValue(value)),
+        launch: optionalField(fields.get(5), (value) => decodeCustomAppLaunchValue(value)),
+        extensions: fieldOrDefault(fields.get(6), (value) => array(value).map((item) => textValue(item)), () => []),
+      };
+  }
+  throw new Error(`unknown AppEntry variant ${variantId}`);
+}
+
+export function encodeCustomAppLaunchValue(value: CustomAppLaunch): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.executablePath, "CustomAppLaunch.executablePath")));
+  if (value.workingDirectory !== undefined) fields.set(2, text(value.workingDirectory));
+  fields.set(3, required(value.args, "CustomAppLaunch.args").map((item) => encodeAppArgValue(item)));
+  return fields;
+}
+
+export function decodeCustomAppLaunchValue(value: CborValue): CustomAppLaunch {
+  const fields = expectMap(value);
+  return {
+    executablePath: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    workingDirectory: optionalField(fields.get(2), (value) => textValue(value)),
+    args: fieldOrDefault(fields.get(3), (value) => array(value).map((item) => decodeAppArgValue(item)), () => []),
+  };
+}
+
+export function encodeAppArgValue(value: AppArg): CborValue {
+  switch (value.type) {
+    case "literal": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.value, "AppArg.Literal.value")));
+      return [1, fields];
+    }
+    case "inputFile": {
+      const fields = new Map<number, CborValue>();
+      return [2, fields];
+    }
+  }
+}
+
+export function decodeAppArgValue(value: CborValue): AppArg {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "literal",
+        value: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 2:
+      return {
+        type: "inputFile",
+      };
+  }
+  throw new Error(`unknown AppArg variant ${variantId}`);
+}
+
+export function encodeAddCustomAppReqValue(value: AddCustomAppReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.name, "AddCustomAppReq.name")));
+  fields.set(2, text(required(value.path, "AddCustomAppReq.path")));
+  if (value.launch !== undefined) fields.set(3, encodeCustomAppLaunchValue(value.launch));
+  fields.set(4, required(value.extensions, "AddCustomAppReq.extensions").map((item) => text(item)));
+  return fields;
+}
+
+export function decodeAddCustomAppReqValue(value: CborValue): AddCustomAppReq {
+  const fields = expectMap(value);
+  return {
+    name: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    path: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+    launch: optionalField(fields.get(3), (value) => decodeCustomAppLaunchValue(value)),
+    extensions: fieldOrDefault(fields.get(4), (value) => array(value).map((item) => textValue(item)), () => []),
+  };
+}
+
+export function encodeRemoveCustomAppReqValue(value: RemoveCustomAppReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.id, "RemoveCustomAppReq.id")));
+  return fields;
+}
+
+export function decodeRemoveCustomAppReqValue(value: CborValue): RemoveCustomAppReq {
+  const fields = expectMap(value);
+  return {
+    id: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+  };
+}
+
+export function encodeAppsErrorValue(value: AppsError): CborValue {
+  switch (value.type) {
+    case "failed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "AppsError.Failed.message")));
+      return [0, fields];
+    }
+    case "invalid": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "AppsError.Invalid.message")));
+      return [1, fields];
+    }
+    case "notFound": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "AppsError.NotFound.message")));
+      return [2, fields];
+    }
+  }
+}
+
+export function decodeAppsErrorValue(value: CborValue): AppsError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 0:
+      return {
+        type: "failed",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 1:
+      return {
+        type: "invalid",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 2:
+      return {
+        type: "notFound",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown AppsError variant ${variantId}`);
+}
+
 export function encodeCreateAgentProjectReqValue(value: CreateAgentProjectReq): CborValue {
   const fields = new Map<number, CborValue>();
   fields.set(1, text(required(value.rootPath, "CreateAgentProjectReq.rootPath")));
@@ -15727,6 +15992,57 @@ function defaultClusterPeerHealthStatus(): ClusterPeerHealthStatus {
 function defaultSetClusterClientLabelReq(): SetClusterClientLabelReq {
   return {
     label: "",
+  };
+}
+
+function defaultAppsList(): AppsList {
+  return {
+    apps: [],
+  };
+}
+
+function defaultAppEntry(): AppEntry {
+  return {
+    type: "system",
+    id: "",
+    name: "",
+    path: "",
+    extensions: [],
+  };
+}
+
+function defaultCustomAppLaunch(): CustomAppLaunch {
+  return {
+    executablePath: "",
+    args: [],
+  };
+}
+
+function defaultAppArg(): AppArg {
+  return {
+    type: "literal",
+    value: "",
+  };
+}
+
+function defaultAddCustomAppReq(): AddCustomAppReq {
+  return {
+    name: "",
+    path: "",
+    extensions: [],
+  };
+}
+
+function defaultRemoveCustomAppReq(): RemoveCustomAppReq {
+  return {
+    id: "",
+  };
+}
+
+function defaultAppsError(): AppsError {
+  return {
+    type: "failed",
+    message: "",
   };
 }
 
