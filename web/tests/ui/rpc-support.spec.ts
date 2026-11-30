@@ -25,7 +25,16 @@ test("category pages expose counts, support status, and typed RPC signatures", a
       exact: true,
     });
     const back = page.getByRole("button", { name: "Back to RPC support" });
-    await expect(index.getByRole("article")).toHaveCount(11);
+    const categories = index.getByRole("article");
+    await expect(categories).toHaveCount(11);
+    const categoryColumns = await categories
+      .first()
+      .evaluate(
+        (card) =>
+          getComputedStyle(card.parentElement!).gridTemplateColumns.split(" ")
+            .length,
+      );
+    expect(categoryColumns).toBe(width > 640 ? 2 : 1);
     await expect(index.locator("code")).toHaveCount(0);
     const unknown = page.getByText("Other advertised RPCs (2)", {
       exact: true,
@@ -84,7 +93,20 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     await expect(openScreen).toBeFocused();
     await openScreen.press("Enter");
     const detail = page.getByRole("region", { name: "Screen RPC support" });
-    await expect(detail.getByRole("listitem")).toHaveCount(screenTotal);
+    const procedures = detail.getByRole("listitem");
+    await expect(procedures).toHaveCount(screenTotal);
+    const procedureColumns = await procedures
+      .first()
+      .evaluate(
+        (card) =>
+          getComputedStyle(card.parentElement!).gridTemplateColumns.split(" ")
+            .length,
+      );
+    expect(procedureColumns).toBe(width > 640 ? 2 : 1);
+    const unavailable = detail.locator("li[data-unsupported]");
+    await expect(unavailable).toHaveCount(screenUnsupported);
+    await expect(unavailable.first()).toHaveCSS("border-top-style", "dashed");
+    await expect(unavailable.first().locator("h3 > code")).toBeVisible();
     await expect(detail.getByText("Supported", { exact: true })).toHaveCount(
       screenSupported,
     );
@@ -127,6 +149,7 @@ test("unknown, zero and full support stay distinct in an open category", async (
   });
   await page.getByRole("button", { name: "Information unavailable" }).click();
   await expect(screen.getByRole("status")).toContainText("not available yet");
+  await expect(screen.locator("li[data-unsupported]")).toHaveCount(0);
   await expect(screen.getByText("Unknown", { exact: true })).toHaveCount(
     screenTotal,
   );

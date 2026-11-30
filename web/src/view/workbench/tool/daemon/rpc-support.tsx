@@ -234,7 +234,10 @@ function RpcSupportCategoryPage(props: {
               ? "stream<" + proc.responseType + ">"
               : proc.responseType;
           return (
-            <li {...styles.procedureRow()}>
+            <li
+              {...styles.procedureRow()}
+              data-unsupported={entry.supported === false ? "" : undefined}
+            >
               <div {...styles.procedureHeader()}>
                 <h3>
                   <code>{entry.name}</code>
@@ -270,6 +273,8 @@ function RpcSupportCategoryPage(props: {
 
 namespace styles {
   export const section = style({
+    containerType: "inline-size",
+    containerName: "rpc-support",
     display: "grid",
     gap: "8px",
     minWidth: "0",
@@ -283,7 +288,10 @@ namespace styles {
   });
   export const grid = style({
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    "@container rpc-support (min-width: 640px)": {
+      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    },
     gap: "12px",
     alignItems: "start",
   });
@@ -337,6 +345,10 @@ namespace styles {
   });
   export const procedureList = style({
     display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    "@container rpc-support (min-width: 640px)": {
+      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    },
     gap: "8px",
     minWidth: "0",
     listStyle: "none",
@@ -350,7 +362,15 @@ namespace styles {
     padding: "0.75rem",
     border: `1px solid ${theme.borderLight}`,
     borderRadius: "8px",
+    backgroundColor: theme.bgPrimary,
     overflowWrap: "anywhere",
+    selectors: {
+      "&[data-unsupported]": {
+        color: theme.textTertiary,
+        backgroundColor: theme.bgSubtle,
+        borderStyle: "dashed",
+      },
+    },
   });
   export const procedureHeader = style({
     display: "flex",
