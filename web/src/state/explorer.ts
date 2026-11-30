@@ -82,8 +82,10 @@ export const explorerNavigationBunja = bunja(() => {
   try {
     storage = globalThis.localStorage;
     const saved = storage?.getItem(storageKey);
-    if (saved !== null && saved !== undefined)
-      initial = JSON.parse(saved) as ExplorerNavigationState;
+    if (saved !== null && saved !== undefined) {
+      const parsed = JSON.parse(saved) as ExplorerNavigationState | null;
+      if (parsed?.location && Array.isArray(parsed.history)) initial = parsed;
+    }
   } catch {
     /* Match the existing unavailable/corrupt-storage fallback. */
   }
@@ -227,6 +229,7 @@ export const explorerNavigationBunja = bunja(() => {
     setSelectedPath(entry.path);
   }
   return {
+    restoredNavigation: initial !== empty,
     directoryPath,
     currentPath,
     displayPath,
@@ -530,6 +533,7 @@ export const explorerBunja = bunja(() => {
     { lazy: true },
   );
   return {
+    restoredNavigation: navigation.restoredNavigation,
     currentPath: navigation.currentPath,
     directoryPath: navigation.directoryPath,
     displayPath: navigation.displayPath,

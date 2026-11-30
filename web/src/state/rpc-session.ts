@@ -385,7 +385,9 @@ function createRpcSessionController(
       // Give a suspended tab a fresh probe deadline, not a stale timer failure.
       clearPendingDatagramPing(managed.datagrams);
       sendDatagramPing(managed.datagrams);
-    } else {
+    } else if (!rpcSession) {
+      // A normal navigation emits pageshow while startup is still connecting.
+      // Keep that bounded attempt, and any calls already waiting on it.
       reconnect();
     }
   }

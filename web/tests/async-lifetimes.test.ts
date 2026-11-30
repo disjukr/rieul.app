@@ -144,6 +144,39 @@ const info = (instanceId: string): DaemonInfo => ({
   startedAtMs: 0,
   serverTimeMs: 0,
 });
+test("pageshow does not replace an initial RPC connection that is still opening", async (t) => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const windowFixture = new EventTarget();
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: windowFixture,
+  });
+  const opening = Promise.withResolvers<WebTransport>();
+  let opens = 0;
+  open = () => {
+    opens++;
+    return opening.promise;
+  };
+  getInfo = async () => info("initial");
+  const f = fixture();
+  const entry = f.store.get(rpcSessionBunja, f.read);
+  const stop = entry.mount();
+  t.after(() => {
+    stop();
+    f.store.dispose();
+    if (originalWindow)
+      Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+  await flush();
+  assert.equal(opens, 1);
+  windowFixture.dispatchEvent(new Event("pageshow"));
+  await flush();
+  assert.equal(opens, 1);
+  opening.resolve(transport());
+  await flush();
+  assert.equal(entry.value.daemonInstanceId(), "initial");
+});
 test("reconnected RPC ignores old daemon info success and failure", async (t) => {
   const requests: ReturnType<typeof Promise.withResolvers<DaemonInfo>>[] = [];
   open = async () => transport();

@@ -155,7 +155,10 @@ const overrides = [
     };
   }),
   override(rpcSessionBunja, () =>
-    rpcSessionStub({ webTransport: async () => transport }),
+    rpcSessionStub({
+      connection: () => ({ phase: "reachable" }),
+      webTransport: async () => transport,
+    }),
   ),
   override(
     machineStoreBunja,

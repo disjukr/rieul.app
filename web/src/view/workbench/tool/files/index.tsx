@@ -97,6 +97,7 @@ export function FilesTool() {
   const filesTool = useBunja(filesToolBunja);
   const machine = () => machineStore().selected();
   const isPaired = () => machineStore().selectedIsPaired();
+  const connectionPhase = createMemo(() => rpcSession().connection().phase);
   const daemonInstanceId = () => rpcSession().daemonInstanceId();
   const workbench = useBunja(workbenchBunja);
   const paneState = useBunja(workbenchPaneBunja);
@@ -145,6 +146,7 @@ export function FilesTool() {
       explorer: explorer(),
       machine: machine(),
       isPaired: isPaired(),
+      connectionPhase: connectionPhase(),
       rpcSession: rpcSession(),
     }),
     ({
@@ -152,20 +154,33 @@ export function FilesTool() {
       explorer: currentExplorer,
       machine: currentMachine,
       isPaired: currentIsPaired,
+      connectionPhase: currentConnectionPhase,
       rpcSession: currentRpcSession,
     }) => {
       if (initialFilesLocationAppliedRef.current) return;
       if (currentTab?.tool !== "files") return;
+      if (currentExplorer.restoredNavigation) {
+        initialFilesLocationAppliedRef.current = true;
+        return;
+      }
       if (currentTab.filesView === "trash") {
         initialFilesLocationAppliedRef.current = true;
         currentExplorer.replaceWithTrash();
         return;
       }
-      if (currentTab.filesView !== "home" || currentExplorer.openedFile()) {
+      if (
+        currentTab.filesView !== "home" ||
+        untrack(currentExplorer.openedFile)
+      ) {
         initialFilesLocationAppliedRef.current = true;
         return;
       }
       if (!currentMachine || !currentIsPaired) return;
+      if (currentConnectionPhase !== "reachable") {
+        setHomePending(true);
+        setHomeError(undefined);
+        return;
+      }
       let cancelled = false;
       const generation = ++homeGeneration;
       const stale = () => cancelled || generation !== homeGeneration;

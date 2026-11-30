@@ -15,6 +15,7 @@ import {
 } from "../../src/state/explorer.ts";
 import { rpcSessionBunja } from "../../src/state/rpc-session.ts";
 import { rpcSessionStub } from "../helpers/rpc-session.ts";
+import type { ConnectionState } from "../../src/state/types.ts";
 import { machineStoreBunja } from "../../src/state/machine-store.ts";
 import { machineModalBunja } from "../../src/state/machine-modal.ts";
 import {
@@ -38,9 +39,18 @@ import {
 const params = new URLSearchParams(location.search);
 const metrics = { home: 0, trash: 0, mutation: 0 };
 let finishHome: (() => void) | undefined;
+const [connection, setConnection] = createSignal<ConnectionState>({
+  phase: "reachable",
+});
+let failHome: (() => void) | undefined;
 Object.assign(window, {
   filesFixture: metrics,
   finishHome: () => finishHome?.(),
+  loseHomeConnection: () => {
+    setConnection({ phase: "offline" });
+    failHome?.();
+  },
+  restoreConnection: () => setConnection({ phase: "reachable" }),
 });
 const transport = {
   async createBidirectionalStream() {
@@ -96,10 +106,17 @@ const transport = {
           };
           if (
             message.procId === ProcId.GetDaemonEnvironment &&
+            params.has("reconnect") &&
+            metrics.home === 1
+          ) {
+            failHome = () =>
+              controller.error(new Error("RPC session was closed"));
+          } else if (
+            message.procId === ProcId.GetDaemonEnvironment &&
             params.has("pending")
-          )
+          ) {
             finishHome = respond;
-          else respond();
+          } else respond();
         },
       }),
     };
@@ -107,7 +124,7 @@ const transport = {
 } as WebTransport;
 const overrides = [
   override(rpcSessionBunja, () =>
-    rpcSessionStub({ webTransport: async () => transport }),
+    rpcSessionStub({ connection, webTransport: async () => transport }),
   ),
   override(
     machineStoreBunja,

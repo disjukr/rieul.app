@@ -115,3 +115,39 @@ for (const mode of ["empty", "pending"]) {
     );
   });
 }
+
+test("Files Home retries on a new connection after the old RPC session closes", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/files-locations.html?reconnect");
+  await expect
+    .poll(() => page.evaluate(() => (window as any).filesFixture.home))
+    .toBe(1);
+  await page.evaluate(() => (window as any).loseHomeConnection());
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.evaluate(() => (window as any).restoreConnection());
+  await expect
+    .poll(() => savedLocation(page))
+    .toEqual({ type: "directory", path: "/Users/fixture" });
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).filesFixture.home)).toBe(2);
+});
+
+test("reloading a default Files tab retains the last Windows folder", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/files-locations.html");
+  await expect
+    .poll(() => savedLocation(page))
+    .toEqual({ type: "directory", path: "/Users/fixture" });
+  await navigatePath(page, "C:/Users/fixture/Documents");
+  await expect
+    .poll(() => savedLocation(page))
+    .toEqual({ type: "directory", path: "C:/Users/fixture/Documents" });
+  await page.reload();
+  await expect(page.getByText("Documents", { exact: true })).toBeVisible();
+  await expect
+    .poll(() => savedLocation(page))
+    .toEqual({ type: "directory", path: "C:/Users/fixture/Documents" });
+  expect(await page.evaluate(() => (window as any).filesFixture.home)).toBe(0);
+});
