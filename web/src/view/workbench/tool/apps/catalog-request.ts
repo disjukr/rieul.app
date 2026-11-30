@@ -4,6 +4,7 @@ import type { AppsList } from "../../../../protocol/generated/rpc.ts";
 interface CatalogRequest {
   result: Promise<AppsList>;
   supersededBy?: CatalogRequest;
+  redirect: (replacement: Promise<AppsList>) => void;
 }
 
 const requests = new WeakMap<WebTransport, Map<string, CatalogRequest>>();
@@ -18,8 +19,13 @@ export function requestAppsCatalog(
   const pending = scoped.get(scope);
   if (pending && !afterMutation) return pending.result;
 
+  let redirect!: CatalogRequest["redirect"];
+  const replacement = new Promise<AppsList>((resolve) => {
+    redirect = resolve;
+  });
   const entry: CatalogRequest = {
-    result: listApps(transport)
+    redirect,
+    result: Promise.race([listApps(transport), replacement])
       .then(
         (value) => entry.supersededBy?.result ?? value,
         (error: unknown) => {
@@ -31,8 +37,11 @@ export function requestAppsCatalog(
         if (scoped.get(scope) === entry) scoped.delete(scope);
       }),
   };
-  // A response started before a successful mutation must not replace newer data.
-  if (pending) pending.supersededBy = entry;
+  // Redirect waiters immediately; a stale RPC need not finish first.
+  if (pending) {
+    pending.supersededBy = entry;
+    pending.redirect(entry.result);
+  }
   scoped.set(scope, entry);
   return entry.result;
 }
