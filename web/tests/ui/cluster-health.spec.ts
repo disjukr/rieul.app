@@ -37,7 +37,7 @@ test("cluster health refresh reports outbound peer status from the selected daem
     ).healthFixture.enable(),
   );
   await expect(replica.getByText("Reachable", { exact: true })).toBeVisible();
-  await expect(graph).toContainText("Checked from this daemon.");
+  await expect(graph).not.toContainText("Checked from this daemon.");
   for (const [type, label] of [
     ["unreachable", "Unreachable"],
     ["unverified", "Identity not verified"],
@@ -66,4 +66,5 @@ test("cluster health refresh reports outbound peer status from the selected daem
   );
   await refresh.click();
   await expect(replica.getByText("Unknown", { exact: true })).toBeVisible();
+  await expect(graph).toContainText("Health check did not complete.");
 });

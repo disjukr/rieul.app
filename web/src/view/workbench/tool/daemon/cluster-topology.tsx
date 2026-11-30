@@ -195,12 +195,8 @@ export function ClusterTopology(props: ClusterTopologyProps) {
       ) : (
         <p {...styles.note()}>No replicas yet.</p>
       )}
-      {replicas().length && props.health !== "unsupported" ? (
-        <p {...styles.note()}>
-          {props.health === "failed"
-            ? "Health check did not complete."
-            : "Checked from this daemon."}
-        </p>
+      {replicas().length && props.health === "failed" ? (
+        <p {...styles.note()}>Health check did not complete.</p>
       ) : null}
     </figure>
   );
