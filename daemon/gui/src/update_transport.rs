@@ -103,7 +103,13 @@ fn installed_profile(config: &Path) -> bool {
         == profile_id_for_config_path(windows_program_data_config_path())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn installed_profile(config: &Path) -> bool {
+    use rieul_daemon_core::config::{macos_system_config_path, profile_id_for_config_path};
+    profile_id_for_config_path(config) == profile_id_for_config_path(macos_system_config_path())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn installed_profile(_config: &Path) -> bool {
     true
 }

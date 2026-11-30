@@ -23,7 +23,26 @@ pub struct Updates {
     pending: Option<Request>,
     error: Option<String>,
 }
+#[derive(Debug, PartialEq, Eq)]
+pub struct DaemonVersions<'a> {
+    pub running: Option<&'a str>,
+    pub launcher_build: Option<&'a str>,
+    pub update_target: Option<&'a str>,
+}
+
 impl Updates {
+    pub fn daemon_versions<'a>(&'a self, launcher_build: Option<&'a str>) -> DaemonVersions<'a> {
+        let status = self.status.as_ref().filter(|_| self.connected);
+        let running = status.and_then(|s| version(s.current_version.as_deref()));
+        DaemonVersions {
+            running,
+            launcher_build: launcher_build.filter(|build| !build.trim().is_empty()),
+            update_target: status
+                .and_then(|s| version(s.target_version.as_deref()))
+                .filter(|target| Some(*target) != running),
+        }
+    }
+
     pub fn reconnect(&mut self) -> u64 {
         self.connection += 1;
         self.connected = false;
@@ -206,6 +225,10 @@ impl Updates {
             .or_else(|| self.status.as_ref().and_then(|s| s.reason.as_deref()))
     }
 }
+fn version(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|version| !version.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +246,40 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn daemon_info_separates_running_launcher_and_target_versions() {
+        let mut model = Updates::default();
+        assert_eq!(
+            model.daemon_versions(Some("0.9.0")),
+            DaemonVersions {
+                running: None,
+                launcher_build: Some("0.9.0"),
+                update_target: None,
+            }
+        );
+        let connection = model.reconnect();
+        let mut ready = state(UpdatePhase::Ready, 1);
+        ready.current_version = Some(" 1.2.2 ".into());
+        assert!(model.snapshot(connection, ready.clone()));
+        assert_eq!(
+            model.daemon_versions(Some("0.9.0")),
+            DaemonVersions {
+                running: Some("1.2.2"),
+                launcher_build: Some("0.9.0"),
+                update_target: Some("1.2.3"),
+            }
+        );
+        ready.current_version = Some("1.2.3".into());
+        ready.ordering.revision += 1;
+        model.snapshot(connection, ready);
+        assert_eq!(model.daemon_versions(None).update_target, None);
+        model.disconnect(connection);
+        let unknown = model.daemon_versions(None);
+        assert_eq!(unknown.running, None);
+        assert_eq!(unknown.launcher_build, None);
+        assert_eq!(unknown.update_target, None);
+    }
+
     #[test]
     fn prepared_restart_names_the_update_and_version() {
         let mut m = Updates::default();

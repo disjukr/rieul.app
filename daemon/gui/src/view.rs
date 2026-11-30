@@ -481,6 +481,23 @@ impl Render for View {
                         Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])),
                     ));
                 }
+                let versions = self
+                    .updates
+                    .daemon_versions(option_env!("RIEUL_RELEASE_VERSION"));
+                let version_label = if versions.running.is_some() {
+                    "Running daemon version"
+                } else if versions.launcher_build.is_some() {
+                    "Launcher version"
+                } else {
+                    "Daemon version"
+                };
+                let version = versions
+                    .running
+                    .or(versions.launcher_build)
+                    .unwrap_or("Unavailable");
+                let update_target = versions
+                    .update_target
+                    .map(|target| format!("Update target: {target}"));
                 div()
                     .flex()
                     .items_center()
@@ -490,19 +507,66 @@ impl Render for View {
                     .child(
                         div()
                             .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(168.))
+                            .flex_col()
+                            .gap(px(8.))
+                            .w(px(168.))
                             .flex_shrink_0()
-                            .bg(rgb(0xffffff))
-                            .rounded(px(12.))
-                            .border_1()
-                            .border_color(rgba(0xffffff75))
-                            .shadow(small_shadow())
-                            .id("daemon-qr")
-                            .role(Role::Image)
-                            .aria_label("QR code to open this daemon in Rieul")
-                            .child(img(self.qr.as_ref().unwrap().1.clone()).size(px(146.))),
+                            .child(
+                                div()
+                                    .id("daemon-version")
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.))
+                                    .px(px(12.))
+                                    .py(px(9.))
+                                    .rounded(px(6.))
+                                    .bg(rgb(0xffffff))
+                                    .border_1()
+                                    .border_color(rgb(0xd8dde7))
+                                    .role(Role::Label)
+                                    .aria_label(format!("{version_label}: {version}"))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(0x475467))
+                                            .child(version_label),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(20.))
+                                            .line_height(px(25.))
+                                            .font_weight(FontWeight::BOLD)
+                                            .child(version.to_owned()),
+                                    )
+                                    .when_some(update_target, |row, target| {
+                                        row.child(
+                                            div()
+                                                .id("daemon-update-target")
+                                                .text_size(px(11.))
+                                                .text_color(rgb(0x475467))
+                                                .role(Role::Label)
+                                                .aria_label(target.clone())
+                                                .child(target),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(168.))
+                                    .flex_shrink_0()
+                                    .bg(rgb(0xffffff))
+                                    .rounded(px(12.))
+                                    .border_1()
+                                    .border_color(rgba(0xffffff75))
+                                    .shadow(small_shadow())
+                                    .id("daemon-qr")
+                                    .role(Role::Image)
+                                    .aria_label("QR code to open this daemon in Rieul")
+                                    .child(img(self.qr.as_ref().unwrap().1.clone()).size(px(146.))),
+                            ),
                     )
                     .child(
                         div()

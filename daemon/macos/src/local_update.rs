@@ -165,6 +165,14 @@ async fn write<W: AsyncWrite + Unpin>(writer: &mut W, message: Message) -> Resul
     tokio::time::timeout(Duration::from_secs(2), writer.write_all(&bytes)).await??;
     Ok(())
 }
+fn encode_local_status(mut status: rieul_daemon_core::generated::rpc::UpdateStatus) -> Vec<u8> {
+    // The authenticated endpoint runs inside the daemon, so its own build
+    // version is authoritative even when a transaction journal refers to the
+    // previous installation and the updater has not checked for updates yet.
+    status.current_version = Some(rieul_daemon_core::rpc::daemon_build_version().into());
+    status.encode()
+}
+
 async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     updater: Arc<dyn UpdateService>,
@@ -189,12 +197,12 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 let message = if first {
                     Message::ResponseStreamStart {
                         stream_id: 1,
-                        payload: Some(status.encode()),
+                        payload: Some(encode_local_status(status)),
                     }
                 } else {
                     Message::ResponseStreamChunk {
                         stream_id: 1,
-                        payload: status.encode(),
+                        payload: encode_local_status(status),
                     }
                 };
                 first = false;
@@ -215,7 +223,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             let message = match result {
                 Ok(status) => Message::ResponseUnaryOk {
                     stream_id: 1,
-                    payload: Some(status.encode()),
+                    payload: Some(encode_local_status(status)),
                 },
                 Err(error) => Message::ResponseUnaryError {
                     stream_id: 1,
@@ -365,17 +373,38 @@ mod tests {
         write(&mut client, Operation::Subscribe.request())
             .await
             .unwrap();
-        assert!(matches!(
-            read(&mut client).await.unwrap(),
-            Message::ResponseStreamStart { stream_id: 1, .. }
-        ));
+        use rieul_daemon_core::{generated::rpc::UpdateStatus, rpc::daemon_build_version};
+        let Message::ResponseStreamStart {
+            stream_id: 1,
+            payload: Some(initial),
+        } = read(&mut client).await.unwrap()
+        else {
+            panic!("expected initial update status");
+        };
+        assert_eq!(
+            UpdateStatus::decode(&initial)
+                .unwrap()
+                .current_version
+                .as_deref(),
+            Some(daemon_build_version())
+        );
         let mut state = fixture.status().unwrap();
         state.reason = Some("fixture changed".into());
+        state.current_version = Some("old-version-in-journal".into());
         fixture.feed.publish(state);
-        assert!(matches!(
-            read(&mut client).await.unwrap(),
-            Message::ResponseStreamChunk { stream_id: 1, .. }
-        ));
+        let Message::ResponseStreamChunk {
+            stream_id: 1,
+            payload: change,
+        } = read(&mut client).await.unwrap()
+        else {
+            panic!("expected updated status");
+        };
+        let change = UpdateStatus::decode(&change).unwrap();
+        assert_eq!(
+            change.current_version.as_deref(),
+            Some(daemon_build_version())
+        );
+        assert_eq!(change.reason.as_deref(), Some("fixture changed"));
         drop(client);
         tokio::time::timeout(Duration::from_secs(1), task)
             .await
