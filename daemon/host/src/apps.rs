@@ -1,7 +1,6 @@
-#[cfg(not(windows))]
-use std::collections::HashMap;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -403,18 +402,60 @@ fn catalog(rows: Vec<AppEntry>, mut custom: Vec<AppEntry>) -> Vec<AppEntry> {
     custom
 }
 
+type ScanResult = Result<Vec<AppEntry>, String>;
+type Scan = tokio::sync::OnceCell<ScanResult>;
+type ScanKey = (PathBuf, String);
+
+// Only live requests keep scans alive. Never share results across daemon
+// profiles or active users, and never reuse the result for a later refresh.
+static ACTIVE_SCANS: LazyLock<Mutex<HashMap<ScanKey, Weak<Scan>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+async fn discover_system_apps(
+    config: &Path,
+    user: &str,
+    scan: impl std::future::Future<Output = Result<Vec<AppEntry>>>,
+) -> Result<Vec<AppEntry>> {
+    let scan_key = (config.to_owned(), user.to_owned());
+    let shared = {
+        let mut scans = ACTIVE_SCANS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        scans.retain(|_, scan| scan.strong_count() > 0);
+        if let Some(shared) = scans.get(&scan_key).and_then(Weak::upgrade) {
+            shared
+        } else {
+            let shared = Arc::new(Scan::new());
+            scans.insert(scan_key, Arc::downgrade(&shared));
+            shared
+        }
+    };
+    shared
+        .get_or_init(|| async {
+            let _permit = tokio::time::timeout(Duration::from_secs(5), DISCOVERY_SLOTS.acquire())
+                .await
+                .context("Apps discovery is busy")
+                .and_then(|permit| permit.context("Apps discovery stopped"))
+                .map_err(|error| format!("{error:#}"))?;
+            scan.await.map_err(|error| format!("{error:#}"))
+        })
+        .await
+        .clone()
+        .map_err(anyhow::Error::msg)
+}
+
 pub(crate) async fn list(
     files: &dyn FileService,
     config: PathBuf,
 ) -> Result<Vec<AppEntry>, AppsFailure> {
-    let _permit = DISCOVERY_SLOTS
-        .try_acquire()
-        .context("Apps discovery is busy")?;
     let user = user_scope(files).await?;
-    let system = files
-        .system_apps(user.clone())
-        .await
-        .context("discover system apps")?;
+    let system = discover_system_apps(&config, &user, async {
+        files
+            .system_apps(user.clone())
+            .await
+            .context("discover system apps")
+    })
+    .await?;
     if user_scope(files).await? != user {
         return Err(AppsFailure::Failed(anyhow::anyhow!(
             "active user changed during Apps discovery"
@@ -469,6 +510,56 @@ pub(crate) async fn remove(
 mod tests {
     use super::*;
     use rieul_daemon_core::generated::rpc::CustomAppLaunch;
+
+    #[tokio::test]
+    async fn open_apps_tabs_join_one_scan_and_later_refresh_runs_again() {
+        use std::cell::Cell;
+
+        let config = Path::new("combined-scan-config");
+        let count = Cell::new(0);
+        let scan = || async {
+            count.set(count.get() + 1);
+            tokio::task::yield_now().await;
+            Ok(vec![])
+        };
+        let (a, b, c) = tokio::join!(
+            discover_system_apps(config, "user", scan()),
+            discover_system_apps(config, "user", scan()),
+            discover_system_apps(config, "user", scan()),
+        );
+        for result in [a, b, c] {
+            assert!(result.unwrap().is_empty());
+        }
+        assert_eq!(count.get(), 1);
+        discover_system_apps(config, "user", scan()).await.unwrap();
+        assert_eq!(count.get(), 2);
+    }
+
+    #[tokio::test]
+    async fn scan_result_is_isolated_by_profile_and_user_and_failures_are_not_cached() {
+        let a = Path::new("isolated-profile-a");
+        let b = Path::new("isolated-profile-b");
+        let fail = || async {
+            tokio::task::yield_now().await;
+            anyhow::bail!("test scan failure")
+        };
+        let (failed, same, other_user, other_profile) = tokio::join!(
+            discover_system_apps(a, "user-a", fail()),
+            discover_system_apps(a, "user-a", async {
+                panic!("must reuse the failure in flight")
+            }),
+            discover_system_apps(a, "user-b", async { Ok(vec![]) }),
+            discover_system_apps(b, "user-a", async { Ok(vec![]) }),
+        );
+        assert_eq!(failed.unwrap_err().to_string(), "test scan failure");
+        assert_eq!(same.unwrap_err().to_string(), "test scan failure");
+        assert!(other_user.unwrap().is_empty());
+        assert!(other_profile.unwrap().is_empty());
+        assert!(discover_system_apps(a, "user-a", async { Ok(vec![]) })
+            .await
+            .unwrap()
+            .is_empty());
+    }
 
     #[test]
     fn custom_registry_persists_per_profile_user_and_removes_only_the_registration() {
