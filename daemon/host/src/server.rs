@@ -2,6 +2,8 @@ mod bidi;
 mod cluster_rpc;
 #[cfg(any(windows, target_os = "macos"))]
 mod apps_rpc;
+#[cfg(any(windows, target_os = "macos"))]
+mod process_icons;
 mod daemon_name_rpc;
 mod desktop_rpc;
 mod promotion_rpc;
@@ -1336,7 +1338,8 @@ fn build_rpc_handlers(
         handlers = handlers
             .list_apps(HostRpcHandler::list_apps_rpc)
             .add_custom_app(HostRpcHandler::add_custom_app_rpc)
-            .remove_custom_app(HostRpcHandler::remove_custom_app_rpc);
+            .remove_custom_app(HostRpcHandler::remove_custom_app_rpc)
+            .get_process_icons(HostRpcHandler::get_process_icons_rpc);
     }
 
     if crate::cluster::runtime::ENROLLMENT_SUPPORTED {
@@ -4582,6 +4585,17 @@ async fn dispatch_unary_rpc(
             "Apps request exceeds size or nesting limits",
         )]);
     }
+    if ProcId::from_u64(proc_id) == Some(ProcId::GetProcessIcons)
+        && payload.as_deref().is_some_and(|bytes| {
+            bytes.len() > 512 || !cluster_rpc::bounded_payload(bytes)
+        })
+    {
+        return Ok(vec![generic_error_message(
+            proc_id,
+            RpcErrorCode::BadMessage,
+            "Process icon request exceeds size or nesting limits",
+        )]);
+    }
     let request = match RpcRequest::decode(proc_id, payload.as_deref()) {
         Ok(request) => request,
         Err(err) => return Ok(vec![rpc_request_decode_error_message(proc_id, err)]),
@@ -7175,7 +7189,12 @@ mod tests {
         let credentials_path = client_credentials_path(&config_path);
         save(&config_path, &SystemConfig::default()).unwrap();
         let advertised = build_rpc_handlers(None, None, None, None);
-        for proc in [ProcId::ListApps, ProcId::AddCustomApp, ProcId::RemoveCustomApp] {
+        for proc in [
+            ProcId::ListApps,
+            ProcId::AddCustomApp,
+            ProcId::RemoveCustomApp,
+            ProcId::GetProcessIcons,
+        ] {
             assert!(advertised.supported_procs().contains(&proc));
             let responses = handle_rpc_messages(
                 vec![request_message(proc, None)],

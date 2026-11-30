@@ -55,6 +55,7 @@ export const rpcCategoryById: Record<ProcId, CategoryId> = {
   [ProcId.PurgeTrashItems]: "files",
   [ProcId.GetDaemonEnvironment]: "daemon",
   [ProcId.SubscribeProcesses]: "processes",
+  [ProcId.GetProcessIcons]: "processes",
   [ProcId.SubscribeProcessDetail]: "processes",
   [ProcId.SubscribeWindows]: "processes",
   [ProcId.SubscribeWindowDetail]: "processes",

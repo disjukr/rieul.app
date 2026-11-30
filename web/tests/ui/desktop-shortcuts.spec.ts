@@ -62,7 +62,7 @@ test("rail shortcuts select a monitor in an internal pane without control, and S
     panes[0].tabs.filter(
       (tab: { desktopDisplayId?: string }) => tab.desktopDisplayId === "second",
     ),
-  ).toHaveLength(1);
+  ).toHaveLength(2);
 });
 
 test("Screen menu is opt-in, dismisses on Escape/outside, and hides for one monitor or a different host", async ({

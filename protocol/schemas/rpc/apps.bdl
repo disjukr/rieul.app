@@ -8,6 +8,7 @@
 @ description
 | Returns one combined catalog snapshot. IDs are scoped to this daemon.
 | The optional inline icon is PNG. An unavailable icon is omitted.
+| A system app can be installed without an accessible native path.
 @ id - 120
 @ stream - unary
 proc ListApps = void -> AppsList throws AppsError
@@ -39,7 +40,7 @@ union AppEntry {
     @ id - 2
     name: string,
     @ id - 3
-    path: string,
+    path?: string,
     @ id - 4
     iconPng?: bytes,
     @ id - 5

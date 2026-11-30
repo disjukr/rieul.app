@@ -39,6 +39,15 @@ test("Apps snapshots preserve system and custom metadata across CBOR", () => {
           ],
         },
       },
+      {
+        type: "system",
+        id: "system-packaged-editor",
+        name: "Packaged Editor",
+        path: undefined,
+        iconPng: undefined,
+        osAppId: "Example.Editor_publisher",
+        extensions: [],
+      },
     ],
   };
   assert.deepEqual(

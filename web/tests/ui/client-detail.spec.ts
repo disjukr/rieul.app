@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 interface ClientDetailFixtureWindow extends Window {
   clientDetailFixture: {
-    localSnapshot(): void;
+    localSnapshot(count?: number): void;
     grant: string;
     opened: string[];
     revoked: string[];
@@ -85,4 +85,38 @@ test("cluster and direct client details share a view without mixing terminal own
       );
     }),
   ).toBe(true);
+});
+
+test("Daemon overview shows all five clients inline and links to the list when it grows", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/client-detail.html");
+  const overview = page.getByLabel("Daemon overview");
+  const clients = overview.getByRole("region", {
+    name: "Clients",
+    exact: true,
+  });
+  await expect(
+    clients.getByRole("button", { name: /Chrome on Windows/ }),
+  ).toBeVisible();
+  await expect(clients.getByRole("button", { name: /Firefox/ })).toBeVisible();
+  const setDirect = async (count: number) => {
+    await page.evaluate(
+      (n) =>
+        (
+          window as unknown as ClientDetailFixtureWindow
+        ).clientDetailFixture.localSnapshot(n),
+      count,
+    );
+  };
+  await setDirect(4); // Plus one signed cluster client.
+  await expect(clients.getByRole("listitem")).toHaveCount(5);
+  await expect(clients.getByRole("button", { name: /View all/ })).toHaveCount(
+    0,
+  );
+  await setDirect(5);
+  await expect(clients.getByRole("listitem")).toHaveCount(0);
+  await clients.getByRole("button", { name: "View all 6 clients" }).click();
+  const list = page.getByRole("region", { name: "Clients", exact: true });
+  await expect(list.getByRole("article")).toHaveCount(6);
 });

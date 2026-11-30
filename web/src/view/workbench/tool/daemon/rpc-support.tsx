@@ -1,7 +1,98 @@
 import { createMemo } from "solid-js";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { summarizeRpcSupport } from "../../../../protocol/rpc-support.ts";
+import { ChevronRight } from "../../../../solid/icons.tsx";
+import { Button } from "../../../ui/button.tsx";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
+
+export function RpcSupportOverview(props: {
+  supportedProcIds?: readonly number[];
+  onOpenDetails: () => void;
+}) {
+  const aggregate = createMemo(() => {
+    const { known, categories } = summarizeRpcSupport(props.supportedProcIds);
+    const total = categories.reduce((sum, category) => sum + category.total, 0);
+    const supported = known
+      ? categories.reduce((sum, category) => sum + (category.supported ?? 0), 0)
+      : undefined;
+    return { total, supported };
+  });
+  return (
+    <section {...styles.section()} aria-label="RPC support">
+      <h2 {...daemonOverviewHeading()}>RPC support</h2>
+      <div {...styles.card()}>
+        <div {...styles.overview()}>
+          <RpcSupportDonut
+            total={aggregate().total}
+            supported={aggregate().supported}
+          />
+          <div {...styles.counts()}>
+            <strong>
+              {aggregate().supported === undefined
+                ? "Support unknown"
+                : aggregate().supported +
+                  " of " +
+                  aggregate().total +
+                  " RPCs supported"}
+            </strong>
+            <span>
+              {aggregate().supported === undefined
+                ? aggregate().total + " RPCs known to this client"
+                : "Out of the RPCs known to this client"}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              className={styles.detailsButton().class}
+              onClick={props.onOpenDetails}
+            >
+              View RPC details
+              <ChevronRight size={13} />
+            </Button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function RpcSupportDonut(props: { total: number; supported?: number }) {
+  const percent = createMemo(() =>
+    props.supported === undefined || !props.total
+      ? undefined
+      : (props.supported / props.total) * 100,
+  );
+  return (
+    <div {...styles.donut()} aria-hidden="true">
+      <svg viewBox="0 0 100 100" {...styles.svg()}>
+        <circle
+          cx="50"
+          cy="50"
+          r="40"
+          fill="none"
+          stroke={theme.borderLight}
+          stroke-width="9"
+        />
+        {percent() !== undefined && percent()! > 0 ? (
+          <circle
+            cx="50"
+            cy="50"
+            r="40"
+            fill="none"
+            stroke={theme.accent}
+            stroke-width="9"
+            pathLength="100"
+            stroke-dasharray={percent() + " 100"}
+            transform="rotate(-90 50 50)"
+          />
+        ) : null}
+      </svg>
+      <span {...styles.percent()}>
+        {percent() === undefined ? "?" : Math.round(percent()!) + "%"}
+      </span>
+    </div>
+  );
+}
 
 export function RpcSupportSection(props: {
   supportedProcIds?: readonly number[];
@@ -25,36 +116,10 @@ export function RpcSupportSection(props: {
           >
             <h3 {...styles.category()}>{category.label}</h3>
             <div {...styles.overview()}>
-              <div {...styles.donut()} aria-hidden="true">
-                <svg viewBox="0 0 100 100" {...styles.svg()}>
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="40"
-                    fill="none"
-                    stroke={theme.borderLight}
-                    stroke-width="9"
-                  />
-                  {category.percent !== undefined ? (
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="40"
-                      fill="none"
-                      stroke={theme.accent}
-                      stroke-width="9"
-                      pathLength="100"
-                      stroke-dasharray={`${(category.supported! / category.total) * 100} 100`}
-                      transform="rotate(-90 50 50)"
-                    />
-                  ) : null}
-                </svg>
-                <span {...styles.percent()}>
-                  {category.percent === undefined
-                    ? "—"
-                    : `${category.percent}%`}
-                </span>
-              </div>
+              <RpcSupportDonut
+                total={category.total}
+                supported={category.supported}
+              />
               <div {...styles.counts()}>
                 <strong>
                   {category.percent === undefined
@@ -177,6 +242,10 @@ namespace styles {
     fontSize: "13px",
     color: theme.textSecondary,
     selectors: { "& strong": { color: theme.textPrimary, fontSize: "14px" } },
+  });
+  export const detailsButton = style({
+    justifySelf: "start",
+    marginTop: "4px",
   });
   export const details = style({ borderTop: `1px solid ${theme.borderLight}` });
   export const summary = style({

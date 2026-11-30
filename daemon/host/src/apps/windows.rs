@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_ATTRIBUTE_REPARSE_POINT};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
-use super::{system_entry, validate_local_platform_path, MAX_SYSTEM_APPS};
+use super::{system_entry_by_identity, validate_local_platform_path, MAX_SYSTEM_APPS};
 
 pub fn inspect_path(path: &str) -> Result<bool, ServiceError> {
     validate_local_platform_path(path)?;
@@ -169,6 +169,9 @@ async fn read_inventory(
                         rows[index][key] = field.clone();
                     }
                 }
+                if let Some(path) = value.get("installPath") {
+                    rows[index]["path"] = path.clone();
+                }
             }
             _ => break,
         }
@@ -183,7 +186,13 @@ fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
         .take(MAX_SYSTEM_APPS)
         .filter_map(|row| {
             let name = row["name"].as_str()?.to_owned();
-            let path = row["path"].as_str()?.to_owned();
+            let path = row["path"]
+                .as_str()
+                .filter(|path| validate_local_platform_path(path).is_ok())
+                .map(ToOwned::to_owned);
+            let identity = row["identity"]
+                .as_str()
+                .filter(|id| id.len() <= 2048 && !id.chars().any(char::is_control))?;
             let id = row["osAppId"].as_str().map(ToOwned::to_owned);
             let icon = row["icon"]
                 .as_str()
@@ -195,7 +204,7 @@ fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
                 .flatten()
                 .filter_map(|value| value.as_str().map(ToOwned::to_owned))
                 .collect();
-            system_entry(name, path, id, icon, extensions)
+            system_entry_by_identity(name, path, &identity.to_lowercase(), id, icon, extensions)
         })
         .collect()
 }
@@ -208,14 +217,18 @@ mod tests {
     #[test]
     fn accepts_installed_path_metadata_without_loading_unsafe_paths() {
         let rows = decode_rows(vec![
-            json!({"name":"App","path":"C:\\Apps\\App.exe","osAppId":"app","extensions":[".TXT","*"]}),
-            json!({"name":"Bad","path":"\\\\remote\\share\\App.exe"}),
-            json!({"name":"Device","path":"\\\\.\\NUL"}),
+            json!({"name":"App","identity":"arp:app","path":"C:\\Apps\\App.exe","osAppId":"app","extensions":[".TXT","*"]}),
+            json!({"name":"No path","identity":"package:pkg"}),
+            json!({"name":"Bad","identity":"arp:bad","path":"\\\\remote\\share\\App.exe"}),
+            json!({"name":"Device","identity":"arp:device","path":"\\\\.\\NUL"}),
         ]);
-        assert!(
-            matches!(&rows[..], [AppEntry::System { os_app_id: Some(id), extensions, .. }]
-            if id == "app" && extensions == &[".txt"])
-        );
+        assert!(matches!(&rows[..], [
+                AppEntry::System { os_app_id: Some(id), extensions, .. },
+                AppEntry::System { path: None, .. },
+                AppEntry::System { path: None, .. },
+                AppEntry::System { path: None, .. },
+            ]
+            if id == "app" && extensions == &[".txt"]));
     }
 
     #[tokio::test]
@@ -227,6 +240,22 @@ mod tests {
             .all(|row| matches!(row, AppEntry::System { .. })));
     }
 
+    #[test]
+    fn catalog_identity_is_independent_of_the_optional_install_path() {
+        let rows = decode_rows(vec![
+            json!({"name":"First component","identity":"arp:one","path":"C:\\Apps"}),
+            json!({"name":"Second component","identity":"arp:two","path":"C:\\Apps"}),
+            json!({"name":"Packaged viewer","identity":"package:viewer"}),
+            json!({"name":"Packaged viewer","identity":"PACKAGE:VIEWER","path":"D:\\Apps"}),
+        ]);
+        let installed = super::super::catalog(rows, vec![]);
+        assert_eq!(installed.len(), 3);
+        assert!(matches!(
+            &installed[1],
+            AppEntry::System { name, path: None, .. } if name == "Packaged viewer"
+        ));
+    }
+
     #[tokio::test]
     async fn stalled_optional_metadata_preserves_discovered_apps() {
         use tokio::io::AsyncWriteExt;
@@ -234,7 +263,7 @@ mod tests {
         let (input, mut output) = tokio::io::duplex(1024);
         output
             .write_all(
-                br#"{"index":0,"name":"App","path":"C:\\Apps\\App.exe"}
+                br#"{"index":0,"name":"App","identity":"arp:app","path":"C:\\Apps\\App.exe"}
 {"index":0,"name":"wrong","path":"C:\\wrong.exe","extensions":[".TXT"]}
 {"index":1,"name":"not yet received""#,
             )
@@ -250,7 +279,7 @@ mod tests {
         assert!(!complete);
         assert!(matches!(
             &apps[..],
-            [AppEntry::System { name, path, extensions, .. }]
+            [AppEntry::System { name, path: Some(path), extensions, .. }]
                 if name == "App" && path == r"C:\Apps\App.exe" && extensions == &[".txt"]
         ));
         drop(output);

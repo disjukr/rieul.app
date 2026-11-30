@@ -85,11 +85,35 @@ test("Windows and Processes are pages within the same Daemon tab", async ({
   const management = page.getByRole("navigation", {
     name: "Daemon management",
   });
+  await expect(management).toContainText("4 windows");
+  await expect(management).toContainText("1 process");
+  const previews = management.locator("img");
+  await expect(previews).toHaveCount(2);
+  await expect
+    .poll(() =>
+      previews.evaluateAll((images) =>
+        images.every((image) => (image as HTMLImageElement).naturalWidth > 0),
+      ),
+    )
+    .toBe(true);
+  await page.evaluate(() =>
+    (
+      window as unknown as { daemonCountsFixture: { patch(): void } }
+    ).daemonCountsFixture.patch(),
+  );
+  await expect(management).toContainText("3 windows");
+  await expect(management).toContainText("2 processes");
   await management
     .getByRole("button", { name: "Windows", exact: true })
     .click();
   const windows = page.getByRole("navigation", { name: "Window location" });
   await expect(windows).toContainText("Windows");
+  await expect(
+    page
+      .getByRole("row")
+      .filter({ hasText: "Untitled window (PID 4125)" })
+      .locator("img"),
+  ).toHaveCount(1);
   await page
     .getByText("Untitled window (PID 4125)", { exact: true })
     .dblclick();
@@ -104,9 +128,14 @@ test("Windows and Processes are pages within the same Daemon tab", async ({
   await processes
     .getByRole("button", { name: "Processes", exact: true })
     .click();
-  await expect(page.getByRole("grid", { name: "Processes" })).toContainText(
-    "Fixture process",
-  );
+  const processGrid = page.getByRole("grid", { name: "Processes" });
+  await expect(processGrid).toContainText("Fixture process");
+  await expect(
+    processGrid
+      .getByRole("row")
+      .filter({ hasText: "Fixture process" })
+      .locator("img"),
+  ).toHaveCount(1);
   await processes.getByRole("button", { name: "Daemon", exact: true }).click();
   await management
     .getByRole("button", { name: "Processes", exact: true })
@@ -115,6 +144,22 @@ test("Windows and Processes are pages within the same Daemon tab", async ({
   await expect(processes).toContainText("PID 4125");
   await expect(daemonTab).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(tabCount);
+});
+
+test("Daemon overview counts remain available without the icon RPC", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/windows.html?daemon&legacy");
+  await page
+    .getByRole("navigation", { name: "Workbench tools" })
+    .getByRole("button", { name: "Daemon", exact: true })
+    .click();
+  const management = page.getByRole("navigation", {
+    name: "Daemon management",
+  });
+  await expect(management).toContainText("4 windows");
+  await expect(management).toContainText("1 process");
+  await expect(management.locator("img")).toHaveCount(0);
 });
 
 test("Daemon overview uses equal headings and two independently packed columns", async ({

@@ -686,3 +686,44 @@ union SubscribeProcessModulesError {
     message: string,
   ),
 }
+
+@ description
+| Looks up native application icons for up to 32 host process IDs. Icons
+| are optional and absent for unknown, exited, or unreadable processes.
+| Windows table rows can use their owning process ID with this same method.
+| Icons are PNG images no larger than 16 KiB each.
+@ id - 123
+@ stream - unary
+proc GetProcessIcons = GetProcessIconsReq -> ProcessIcons throws GetProcessIconsError
+
+struct GetProcessIconsReq {
+  @ id - 1
+  pids: u53[],
+}
+
+struct ProcessIcons {
+  @ id - 1
+  icons: ProcessIcon[],
+}
+
+struct ProcessIcon {
+  @ id - 1
+  pid: u53,
+
+  @ id - 2
+  iconPng: bytes,
+}
+
+union GetProcessIconsError {
+  @ id - 0
+  Failed(
+    @ id - 1
+    message: string,
+  ),
+
+  @ id - 1
+  Invalid(
+    @ id - 1
+    message: string,
+  ),
+}

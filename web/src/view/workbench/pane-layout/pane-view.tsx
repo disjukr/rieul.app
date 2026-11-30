@@ -263,12 +263,13 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
   function performCloseWorkbenchTab(tabId: string) {
     if (!pane()) return;
     const closingTab = pane()!.tabs.find((tab) => tab.id === tabId);
-    if (pane()!.tabs.length > 1) {
-      if (closingTab) closeTerminalSessions([closingTab]);
-      paneState().closeTab(tabId);
+    if (!closingTab) return;
+    if (pane()!.tabs.length === 1 && canClosePane()) {
+      performClosePane();
       return;
     }
-    performClosePane();
+    closeTerminalSessions([closingTab]);
+    paneState().closeTab(tabId);
   }
   function detachTerminalTab(tabId: string) {
     setTabContextMenu(undefined);
@@ -283,7 +284,6 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
       paneState().removePane();
       return;
     }
-    paneState().addFilesTab();
     paneState().closeTab(tabId);
   }
   function duplicateWorkbenchTab(tabId: string) {
@@ -410,6 +410,12 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
               {...styles.workbenchPaneSurface({
                 className: "workbench-pane-surface",
               })}
+              style={{
+                visibility:
+                  pane()?.tabs.length === 0 && !canClosePane()
+                    ? "hidden"
+                    : undefined,
+              }}
             >
               <header
                 {...styles.workbenchPaneHead({

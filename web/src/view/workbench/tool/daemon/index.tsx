@@ -38,7 +38,7 @@ import {
   removeClient,
   renewClientCredential,
 } from "../../../../protocol/generated/client.ts";
-import { RpcSupportSection } from "./rpc-support.tsx";
+import { RpcSupportOverview, RpcSupportSection } from "./rpc-support.tsx";
 import {
   DaemonOverviewEntry,
   daemonOverview,
@@ -108,6 +108,9 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
   const clientsRef = {
     current: [] as ClientInfo[],
   };
+  const rpcSupportPageOpen = createMemo(
+    () => tab()?.daemonManagementPage === "rpcSupport",
+  );
   const requestedClientId = () => tab()?.daemonClientDetailId;
   const clientsPageOpen = createMemo(
     () =>
@@ -319,8 +322,15 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
     },
   );
   function openRootPage() {
+    if (rpcSupportPageOpen()) {
+      tabState().setDaemonManagementPage(undefined);
+      return;
+    }
     tabState().setDaemonClientDetailId(undefined);
     tabState().setDaemonClientsPageOpen(false);
+  }
+  function openRpcSupportPage() {
+    tabState().setDaemonManagementPage("rpcSupport");
   }
   function openClientsPage() {
     tabState().setDaemonClientDetailId(undefined);
@@ -374,12 +384,13 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
             <div {...styles.daemonHeader()}>
               <DaemonBreadcrumb
                 clientsPageOpen={clientsPageOpen()}
+                rpcSupportPageOpen={rpcSupportPageOpen()}
                 clientDetailOpen={clientDetailId() !== undefined}
                 clientDetailLabel={clientDetail()?.label}
                 onOpenClients={openClientsPage}
                 onOpenRoot={openRootPage}
               />
-              {clientsPageOpen() ? null : (
+              {clientsPageOpen() || rpcSupportPageOpen() ? null : (
                 <span
                   class={`${styles.statusPill().class} ${connection().phase}`}
                 >
@@ -395,7 +406,11 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
               )}
             </div>
             <div {...styles.daemonContent()}>
-              {daemonInfo().phase === "ready" ? (
+              {rpcSupportPageOpen() ? (
+                <RpcSupportSection
+                  supportedProcIds={readyDaemonInfo()?.supportedProcIds}
+                />
+              ) : daemonInfo().phase === "ready" ? (
                 <DaemonInfoView
                   managementLinks={props.managementLinks}
                   endpoint={machine()?.baseUrl}
@@ -422,6 +437,7 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
                   terminalSessionsState={terminalSessionsState()}
                   onOpenClient={openClientDetail}
                   onOpenClients={openClientsPage}
+                  onOpenRpcSupport={openRpcSupportPage}
                   onCloseTerminalSession={closeSelectedTerminalSession}
                   onOpenTerminalSession={openTerminalSession}
                   onRemoveClient={removeSelectedClient}
@@ -464,6 +480,7 @@ function formatDaemonConnectionLabel(connection: ConnectionState): string {
 }
 interface DaemonBreadcrumbProps {
   clientsPageOpen: boolean;
+  rpcSupportPageOpen: boolean;
   clientDetailOpen: boolean;
   clientDetailLabel?: string;
   onOpenClients: () => void;
@@ -477,10 +494,15 @@ function DaemonBreadcrumb(props: DaemonBreadcrumbProps) {
         const items: BreadcrumbItem[] = [
           {
             label: "Daemon",
-            onClick: props.clientsPageOpen ? props.onOpenRoot : undefined,
+            onClick:
+              props.clientsPageOpen || props.rpcSupportPageOpen
+                ? props.onOpenRoot
+                : undefined,
           },
         ];
-        if (props.clientDetailOpen) {
+        if (props.rpcSupportPageOpen) {
+          items.push({ label: "RPC support" });
+        } else if (props.clientDetailOpen) {
           items.push(
             {
               label: "Clients",
@@ -585,6 +607,7 @@ interface DaemonInfoViewProps {
   supportedProcIds: number[];
   terminalSessionsState: TerminalSessionsState;
   onOpenClients: () => void;
+  onOpenRpcSupport: () => void;
   uptimeSeconds?: number;
   version: string;
 }
@@ -696,7 +719,10 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
 
             <DaemonOverviewEntry>{props.managementLinks}</DaemonOverviewEntry>
             <DaemonOverviewEntry>
-              <RpcSupportSection supportedProcIds={props.supportedProcIds} />
+              <RpcSupportOverview
+                supportedProcIds={props.supportedProcIds}
+                onOpenDetails={props.onOpenRpcSupport}
+              />
             </DaemonOverviewEntry>
           </div>
         );
@@ -717,16 +743,7 @@ function ClientsOverviewSection(props: ClientsOverviewSectionProps) {
       {(() => {
         return (
           <section {...styles.overviewSection()} aria-label="Clients">
-            <h2 {...daemonOverviewHeading()}>
-              <button
-                type="button"
-                {...styles.sectionTitleButton()}
-                onClick={props.onOpenClients}
-              >
-                Clients
-                <ChevronRight size={13} />
-              </button>
-            </h2>
+            <h2 {...daemonOverviewHeading()}>Clients</h2>
             <div {...styles.clientOverviewCard()}>
               <ClientsOverviewContent
                 cluster={props.cluster}
@@ -749,78 +766,72 @@ interface ClientsOverviewContentProps {
   onOpenClient: (clientId: string) => void;
   onOpenClients: () => void;
 }
+const inlineClientLimit = 5;
+
 function ClientsOverviewContent(props: ClientsOverviewContentProps) {
-  const clusterCount = () => props.cluster.grants()?.size ?? 0;
-  const currentGrant = () => {
-    const id = props.cluster.currentGrant();
-    return id ? props.cluster.row(id) : undefined;
-  };
+  const count = createMemo(
+    () =>
+      props.clientsState.clients.length + (props.cluster.grants()?.size ?? 0),
+  );
+  const rows = createMemo(() => {
+    if (count() > inlineClientLimit) return [];
+    const clients = props.clientsState.clients.map((client) => ({
+      id: client.clientId,
+      label: client.label || "Unnamed client",
+      meta: "Direct pairing",
+      current: client.clientId === props.currentClientId,
+    }));
+    for (const grantId of props.cluster.grants()?.keys() ?? []) {
+      const row = props.cluster.row(grantId);
+      if (!row) continue;
+      clients.push({
+        id: row.subject,
+        label: row.label,
+        meta: "Cluster access",
+        current: row.current,
+      });
+    }
+    return clients.sort((a, b) => Number(b.current) - Number(a.current));
+  });
   return (
     <>
       {(() => {
-        if (props.clientsState.phase !== "ready" && !clusterCount()) {
-          return <span>{clientsOverviewLabel(props.clientsState)}</span>;
+        if (!count()) {
+          return <span>{clientsOverviewEmptyLabel(props.clientsState)}</span>;
         }
-        const currentClient = createMemo(() =>
-          props.currentClientId
-            ? props.clientsState.clients.find(
-                (client) => client.clientId === props.currentClientId,
-              )
-            : undefined,
-        );
-        const current = () => {
-          const local = currentClient();
-          if (local)
-            return {
-              id: local.clientId,
-              label: local.label || "Unnamed client",
-              meta: local.clientId,
-            };
-          const grant = currentGrant();
+        if (count() > inlineClientLimit) {
           return (
-            grant && {
-              id: grant.subject,
-              label: grant.label,
-              meta: "Cluster access",
-            }
-          );
-        };
-        if (!current()) {
-          return (
-            <>
-              <span>
-                {clientsOverviewLabel(props.clientsState, clusterCount())}
-              </span>
-            </>
+            <Button size="sm" variant="outline" onClick={props.onOpenClients}>
+              View all {count()} clients
+              <ChevronRight size={13} />
+            </Button>
           );
         }
-        const otherClientCount = createMemo(
-          () => props.clientsState.clients.length + clusterCount() - 1,
-        );
         return (
-          <>
-            <button
-              type="button"
-              {...styles.clientOverviewCurrentButton()}
-              onClick={() => {
-                const row = current();
-                if (row) props.onOpenClient(row.id);
+          <ul {...styles.clientOverviewList()}>
+            <For each={rows().map((row) => row.id)}>
+              {(id) => {
+                const row = () => rows().find((row) => row.id === id);
+                return (
+                  <li>
+                    <button
+                      type="button"
+                      {...styles.clientOverviewRowButton()}
+                      onClick={() => props.onOpenClient(id)}
+                    >
+                      <div {...styles.clientNameRow()}>
+                        <strong>{row()?.label}</strong>
+                        {row()?.current ? (
+                          <em {...styles.currentClientBadge()}>This client</em>
+                        ) : null}
+                      </div>
+                      <span>{row()?.meta}</span>
+                    </button>
+                  </li>
+                );
               }}
-            >
-              <div {...styles.clientNameRow()}>
-                <strong>{current()?.label}</strong>
-                <em {...styles.currentClientBadge()}>This client</em>
-              </div>
-              <span>{current()?.meta}</span>
-            </button>
-            <button
-              type="button"
-              {...styles.clientOverviewMetaButton()}
-              onClick={props.onOpenClients}
-            >
-              {otherClientsLabel(otherClientCount())}
-            </button>
-          </>
+            </For>
+          </ul>
         );
       })()}
     </>
@@ -1487,27 +1498,13 @@ function clientDetailPendingMessage(clientsState: ClientsState): string {
   }
   return "Loading client detail";
 }
-function clientsOverviewLabel(
-  clientsState: ClientsState,
-  clusterCount = 0,
-): string {
-  if (clusterCount) {
-    const count = clientsState.clients.length + clusterCount;
-    return count === 1 ? "1 client" : `${count} clients`;
-  }
+function clientsOverviewEmptyLabel(clientsState: ClientsState): string {
   if (clientsState.phase === "error") {
     return clientsState.message ?? "Client list failed";
   }
-  if (clientsState.phase === "loading") return "Loading clients";
-  const count = clientsState.clients.length;
-  if (count === 0) return "No paired clients";
-  if (count === 1) return "1 paired client";
-  return `${count} paired clients`;
-}
-function otherClientsLabel(count: number): string {
-  if (count === 0) return "No other clients...";
-  if (count === 1) return "1 other client...";
-  return `${count} other clients...`;
+  if (clientsState.phase === "loading" || clientsState.phase === "idle")
+    return "Loading clients";
+  return "No paired clients";
 }
 interface DaemonInfoStateViewProps {
   hasMachine: boolean;
@@ -1629,30 +1626,6 @@ namespace styles {
     color: "rgb(102 112 133 / 1)",
     fontWeight: 800,
   });
-  export const sectionTitleButton = style({
-    font: "inherit",
-    color: "inherit",
-    display: "inline-flex",
-    selectors: {
-      "& svg": {
-        flex: "0 0 auto",
-      },
-      "&:hover": {
-        backgroundColor: "rgb(238 243 251 / 1)",
-        color: "rgb(52 64 84 / 1)",
-      },
-    },
-    cursor: "pointer",
-    WebkitAppearance: "none",
-    appearance: "none",
-    alignItems: "center",
-    gap: "3px",
-    borderColor: "transparent",
-    borderRadius: "0.5rem",
-    backgroundColor: "transparent",
-    paddingLeft: "0",
-    paddingRight: "4px",
-  });
 
   export const clientOverviewCard = style({
     display: "grid",
@@ -1669,9 +1642,21 @@ namespace styles {
     fontSize: "14px",
     color: "rgb(102 112 133 / 1)",
   });
-  export const clientOverviewCurrentButton = style({
+  export const clientOverviewList = style({
+    display: "grid",
+    gap: "2px",
+    margin: "0",
+    padding: "0",
+    listStyle: "none",
+    minWidth: "0",
+    selectors: { "& li": { minWidth: "0" } },
+  });
+  export const clientOverviewRowButton = style({
     fontFamily: "inherit",
     display: "grid",
+    width: "100%",
+    borderColor: "transparent",
+    backgroundColor: "transparent",
     selectors: {
       "& span": {
         minWidth: "0",
@@ -1705,31 +1690,6 @@ namespace styles {
     paddingBottom: "7px",
     textAlign: "left",
     color: "rgb(52 64 84 / 1)",
-  });
-  export const clientOverviewMetaButton = style({
-    fontFamily: "inherit",
-    display: "inline",
-    minHeight: "0",
-    cursor: "pointer",
-    WebkitAppearance: "none",
-    appearance: "none",
-    justifySelf: "start",
-    gap: "0",
-    borderWidth: "0px",
-    selectors: {
-      "&:hover": {
-        borderColor: "transparent",
-        backgroundColor: "transparent",
-        color: "rgb(52 64 84 / 1)",
-      },
-    },
-    borderRadius: "0",
-    backgroundColor: "transparent",
-    padding: "0",
-    textAlign: "left",
-    fontSize: "1rem",
-    color: "rgb(102 112 133 / 1)",
-    fontWeight: 650,
   });
   export const clientList = style({
     display: "grid",

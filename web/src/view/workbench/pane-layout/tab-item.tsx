@@ -37,7 +37,6 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
   const tab = () => tabState().tab();
   const active = () => tabState().active();
   const dirty = () => tabState().dirty();
-  const showClose = () => tabState().showClose();
   const label = useWorkbenchTabLabel(tab);
   const navigation = useBunja(explorerNavigationBunja);
   const specialLocation = () => navigation().specialLocation();
@@ -88,27 +87,25 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
               />
               <span {...styles.workbenchTabTitle()}>{label()}</span>
             </button>
-            {showClose() ? (
-              <button
-                type="button"
-                {...styles.workbenchTabClose({ className: "tab-close" })}
-                draggable={false}
-                onMouseDown={(event) => event.stopPropagation()}
-                onClick={() => props.onClose()}
-                title={dirty() ? "Unsaved changes" : "Close tab"}
-                aria-label={
-                  dirty()
-                    ? `Close ${label()} with unsaved changes`
-                    : `Close ${label()}`
-                }
-              >
-                {dirty() ? (
-                  <span {...styles.span()} aria-hidden="true" />
-                ) : (
-                  <X size={11} />
-                )}
-              </button>
-            ) : null}
+            <button
+              type="button"
+              {...styles.workbenchTabClose({ className: "tab-close" })}
+              draggable={false}
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={() => props.onClose()}
+              title={dirty() ? "Unsaved changes" : "Close tab"}
+              aria-label={
+                dirty()
+                  ? `Close ${label()} with unsaved changes`
+                  : `Close ${label()}`
+              }
+            >
+              {dirty() ? (
+                <span {...styles.span()} aria-hidden="true" />
+              ) : (
+                <X size={11} />
+              )}
+            </button>
           </div>
         );
       })()}

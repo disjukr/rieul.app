@@ -26,7 +26,6 @@ export function TopBarRegion() {
   const connection = () => machinePanel().connection();
   const daemonInfo = () => rpcSession().daemonInfo();
   const activeTool = () => workbench().activeTool();
-  const panes = () => workbench().panes();
   const terminalShells = () => terminalShellsState().terminalShells();
   const machinePanelCollapsed = () => layout().machinePanelCollapsed();
 
@@ -64,7 +63,6 @@ export function TopBarRegion() {
       machine={selected()}
       machinePanelCollapsed={machinePanelCollapsed()}
       machines={machines()}
-      panes={panes()}
       selectedMachineId={selectedId()}
       terminalShells={terminalShells()}
       desktopDisplays={desktopDisplays().displays()}
@@ -75,15 +73,14 @@ export function TopBarRegion() {
             .displays()
             .some((d) => d.displayId === id)
         )
-          workbench().openDesktopDisplay(id);
+          workbench().openDesktopDisplay(id, { newTab: true });
       }}
       onAddMachine={addMachine}
-      onOpenAppsTab={() => workbench().selectTool("apps")}
-      onOpenDaemonTab={() => workbench().openDaemonTab()}
+      onOpenAppsTab={() => workbench().openNewToolTab("apps")}
+      onOpenDaemonTab={() => workbench().openNewToolTab("daemon")}
       onOpenFilesTab={(event) => workbench().openFilesTab(event)}
       onOpenTerminalTab={(event) => workbench().openTerminalTab(event)}
-      onOpenDesktopTab={() => workbench().selectTool("desktop")}
-      onSelectTab={(paneId, tabId) => workbench().selectTab(paneId, tabId)}
+      onOpenDesktopTab={() => workbench().openNewToolTab("desktop")}
       onConfigureMachine={configureMachine}
       onDeleteMachine={deleteMachine}
       onReconnectMachine={reconnectMachine}

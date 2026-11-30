@@ -129,6 +129,7 @@ import {
   listAppsProc,
   addCustomAppProc,
   removeCustomAppProc,
+  getProcessIconsProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -214,6 +215,7 @@ import type {
   FinishClusterJoinReq,
   GetClusterClientAdoptionReq,
   GetDetachedClientChallengeReq,
+  GetProcessIconsReq,
   GetScheduleNextRunsReq,
   GetScheduleNextRunsRes,
   JobInfo,
@@ -230,6 +232,7 @@ import type {
   PreparePrimaryTransferReq,
   ProcessDetailEvent,
   ProcessesTableEvent,
+  ProcessIcons,
   ProcessModulesTableEvent,
   ProcessResourcesInUseTableEvent,
   ProcessSocketsInUseTableEvent,
@@ -773,4 +776,8 @@ export function addCustomApp(transport: WebTransport, request: AddCustomAppReq):
 
 export function removeCustomApp(transport: WebTransport, request: RemoveCustomAppReq): Promise<undefined> {
   return callUnary(transport, removeCustomAppProc, request);
+}
+
+export function getProcessIcons(transport: WebTransport, request: GetProcessIconsReq): Promise<ProcessIcons> {
+  return callUnary(transport, getProcessIconsProc, request);
 }

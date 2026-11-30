@@ -34,7 +34,6 @@ import type { DaemonInfoState } from "../../state/rpc-session.ts";
 import type { ConnectionState } from "../../state/types.ts";
 import type {
   WorkbenchFilesTabConfig,
-  WorkbenchPane,
   WorkbenchTab,
   WorkbenchTerminalTabConfig,
   WorkbenchTool,
@@ -87,7 +86,6 @@ interface AppTopbarProps {
   machine?: Machine;
   machinePanelCollapsed: boolean;
   machines: Machine[];
-  panes: WorkbenchPane[];
   selectedMachineId?: string;
   terminalShells: AvailableShellInfo[];
   desktopDisplays?: DesktopDisplay[];
@@ -99,7 +97,6 @@ interface AppTopbarProps {
   onOpenDesktopTab: () => void;
   onOpenFilesTab: (config?: WorkbenchFilesTabConfig) => void;
   onOpenTerminalTab: (config?: WorkbenchTerminalTabConfig) => void;
-  onSelectTab: (paneId: string, tabId: string) => void;
   onConfigureMachine: (machineId: string) => void;
   onDeleteMachine: (machineId: string) => void;
   onReconnectMachine: (machineId: string) => void;
@@ -183,8 +180,6 @@ export function AppTopbar(componentProps: AppTopbarProps) {
     },
   );
 
-  const tabTargets = createMemo(() => tabTargetsForPanes(componentProps.panes));
-
   function openToolMenu(tool: LauncherTool, target: HTMLElement) {
     if (tool === "desktop" && (componentProps.desktopDisplays?.length ?? 0) < 2)
       return;
@@ -223,23 +218,6 @@ export function AppTopbar(componentProps: AppTopbarProps) {
     });
   }
 
-  function selectLatestToolTab(tool: LauncherTool) {
-    if (tool === "desktop") {
-      closeToolMenu();
-      componentProps.onOpenDesktopTab();
-      revealWorkbenchOnMobile();
-      return;
-    }
-    const latest = latestTabTarget(tabTargets(), tool);
-    if (!latest) {
-      openToolTab()[tool]();
-      revealWorkbenchOnMobile();
-      return;
-    }
-    componentProps.onSelectTab(latest.paneId, latest.tab.id);
-    revealWorkbenchOnMobile();
-  }
-
   function runMachineAction(
     machineId: string | undefined,
     action: (machineId: string) => void,
@@ -263,14 +241,9 @@ export function AppTopbar(componentProps: AppTopbarProps) {
 
   function openDefaultTerminal() {
     const shell = defaultTerminalShell();
-    closeToolMenu();
-    if (!shell) {
-      componentProps.onOpenTerminalTab();
-      revealWorkbenchOnMobile();
-      return;
-    }
-    componentProps.onOpenTerminalTab(terminalTabConfigForShell(shell));
-    revealWorkbenchOnMobile();
+    componentProps.onOpenTerminalTab(
+      shell ? terminalTabConfigForShell(shell) : undefined,
+    );
   }
 
   function openTerminalForShell(shell: AvailableShellInfo) {
@@ -303,7 +276,7 @@ export function AppTopbar(componentProps: AppTopbarProps) {
     );
   }
 
-  function openToolTabFromMenu(tool: LauncherTool) {
+  function launchToolTab(tool: LauncherTool) {
     closeToolMenu();
     openToolTab()[tool]();
     revealWorkbenchOnMobile();
@@ -335,7 +308,7 @@ export function AppTopbar(componentProps: AppTopbarProps) {
   ) {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      selectLatestToolTab(tool);
+      launchToolTab(tool);
     }
   }
 
@@ -502,9 +475,7 @@ export function AppTopbar(componentProps: AppTopbarProps) {
             ))
           )
         ) : (
-          <FloatingMenuItem
-            onClick={() => openToolTabFromMenu(toolMenu()!.tool)}
-          >
+          <FloatingMenuItem onClick={() => launchToolTab(toolMenu()!.tool)}>
             <ToolIcon tool={toolMenu()!.tool} size={14} />
             {toolMenu()!.tool === "desktop"
               ? "Displays"
@@ -676,7 +647,7 @@ export function AppTopbar(componentProps: AppTopbarProps) {
           {...styles.toolNameButton()}
           aria-haspopup="menu"
           aria-label={label}
-          onClick={() => selectLatestToolTab(tool)}
+          onClick={() => launchToolTab(tool)}
           onContextMenu={(event) => {
             event.preventDefault();
             openToolMenu(tool, event.currentTarget);
@@ -967,31 +938,6 @@ function connectionDetail(
   }
   if (connection?.phase === "idle") return "Checking daemon availability";
   return "Daemon unavailable";
-}
-
-interface ToolTabTarget {
-  paneId: string;
-  tab: WorkbenchTab;
-}
-
-function tabTargetsForPanes(panes: WorkbenchPane[]): ToolTabTarget[] {
-  return panes.flatMap((pane) =>
-    pane.tabs.map((tab) => ({
-      paneId: pane.id,
-      tab,
-    })),
-  );
-}
-
-function latestTabTarget(
-  targets: ToolTabTarget[],
-  tool: WorkbenchTool,
-): ToolTabTarget | undefined {
-  for (let index = targets.length - 1; index >= 0; index--) {
-    const target = targets[index];
-    if (target.tab.tool === tool) return target;
-  }
-  return undefined;
 }
 
 function ToolIcon(props: { size: number; tool: WorkbenchTab["tool"] }) {

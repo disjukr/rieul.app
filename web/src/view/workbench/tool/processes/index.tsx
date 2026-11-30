@@ -55,6 +55,7 @@ import {
 } from "../../../../state/workbench.ts";
 import { Button } from "../../../ui/button.tsx";
 import { Breadcrumb } from "../../../ui/breadcrumb.tsx";
+import { ProcessIcon, useProcessIcons } from "../process-icons.tsx";
 import {
   PropertyList,
   PropertyListItem,
@@ -339,6 +340,7 @@ interface ProcessListViewProps {
   onOpenProcess: (process: ProcessInfo) => void;
 }
 function ProcessListView(props: ProcessListViewProps) {
+  const icons = useProcessIcons();
   const _model = useBunja(processesBunja);
   const state = () => _model().state();
   return (
@@ -408,6 +410,7 @@ function ProcessListView(props: ProcessListViewProps) {
                     </span>
                     <span {...styles.processCell()}>
                       <span {...styles.processName()}>
+                        <ProcessIcon icons={icons} pid={process.pid} />
                         {process.name || "(unnamed)"}
                       </span>
                     </span>
@@ -435,6 +438,7 @@ interface ProcessChildrenViewProps {
   pid: number;
 }
 function ProcessChildrenView(props: ProcessChildrenViewProps) {
+  const icons = useProcessIcons();
   const _model2 = useBunja(processesBunja);
   const state = () => _model2().state();
   const tree = createMemo(() => buildProcessTreeNodes(state().rows, props.pid));
@@ -504,6 +508,7 @@ function ProcessChildrenView(props: ProcessChildrenViewProps) {
                       }}
                     >
                       <span {...styles.processName()}>
+                        <ProcessIcon icons={icons} pid={process.pid} />
                         {process.name || "(unnamed)"}
                       </span>
                     </span>

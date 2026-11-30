@@ -11,6 +11,13 @@ test("launches Apps from the rail and manages custom metadata without running ap
     catalog.getByText(String.raw`C:\Program Files\Editor\editor.exe`),
   ).toBeVisible();
   await expect(catalog.getByText("Opens .txt")).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "Search apps" });
+  await search.fill("Packaged viewer");
+  const packaged = catalog.getByRole("listitem");
+  await expect(packaged).toHaveCount(1);
+  await expect(packaged).toContainText("Packaged viewer");
+  await expect(packaged.locator("code")).toHaveCount(0);
+  await search.clear();
   await expect(
     catalog.getByRole("button", { name: "Remove System editor" }),
   ).toHaveCount(0);

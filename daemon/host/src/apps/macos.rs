@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-use super::{system_entry, validate_local_platform_path, MAX_APP_ICON_BYTES, MAX_SYSTEM_APPS};
+use super::{MAX_APP_ICON_BYTES, MAX_SYSTEM_APPS, system_entry, validate_local_platform_path};
 
 #[derive(Clone, Copy)]
 pub struct User {
@@ -136,10 +136,47 @@ pub async fn list(user: User, home: PathBuf) -> Result<Vec<AppEntry>, ServiceErr
     Ok(entries)
 }
 
-async fn inspect_bundle(user: User, path: PathBuf, with_icon: bool) -> Option<AppEntry> {
-    let bundle = path.to_str()?.to_owned();
+pub(crate) fn process_bundle(exe: &Path, home: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    if macos.file_name()? != "MacOS"
+        || contents.file_name()? != "Contents"
+        || !bundle.extension()?.eq_ignore_ascii_case("app")
+    {
+        return None;
+    }
+    let user_applications = home.join("Applications");
+    let allowed_roots = [
+        Path::new("/Applications"),
+        Path::new("/System/Applications"),
+        Path::new("/System/Library/CoreServices"),
+        user_applications.as_path(),
+    ];
+    if !allowed_roots.iter().any(|root| bundle.starts_with(root))
+        || !physical_parts(Path::new("/"), exe.strip_prefix("/").ok()?)?.is_file()
+    {
+        return None;
+    }
+    use std::os::unix::ffi::OsStrExt;
+    let native = std::ffi::CString::new(bundle.as_os_str().as_bytes()).ok()?;
+    let mut mount = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::statfs(native.as_ptr(), mount.as_mut_ptr()) } != 0
+        || unsafe { mount.assume_init().f_flags } & libc::MNT_LOCAL as u32 == 0
+    {
+        return None;
+    }
+    Some(bundle.to_owned())
+}
+
+pub(crate) async fn process_bundle_icon(user: User, path: &Path) -> Option<Vec<u8>> {
+    let plist = read_bundle_plist(user, path).await;
+    bundle_icon(user, path, &plist).await
+}
+
+async fn read_bundle_plist(user: User, path: &Path) -> Value {
     let plist = path.join("Contents/Info.plist");
-    let plist = if physical_parts(&path, Path::new("Contents/Info.plist")).is_some() {
+    if physical_parts(path, Path::new("Contents/Info.plist")).is_some() {
         let mut plutil = command(user, "/usr/bin/plutil");
         plutil
             .args(["-convert", "json", "-o", "-", "--"])
@@ -150,7 +187,12 @@ async fn inspect_bundle(user: User, path: PathBuf, with_icon: bool) -> Option<Ap
         }
     } else {
         Value::Null
-    };
+    }
+}
+
+async fn inspect_bundle(user: User, path: PathBuf, with_icon: bool) -> Option<AppEntry> {
+    let bundle = path.to_str()?.to_owned();
+    let plist = read_bundle_plist(user, &path).await;
     let display_name = plist["CFBundleDisplayName"]
         .as_str()
         .or_else(|| plist["CFBundleName"].as_str())

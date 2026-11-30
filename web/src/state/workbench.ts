@@ -28,7 +28,7 @@ export type WorkbenchProcessPage =
   | "heldSockets"
   | "modules";
 
-export type DaemonManagementPage = "windows" | "processes";
+export type DaemonManagementPage = "windows" | "processes" | "rpcSupport";
 
 export interface WorkbenchTab {
   // Retain saved metadata for unavailable legacy tabs; never start a session.
@@ -135,7 +135,7 @@ export const workbenchBunja = bunja(() => {
   const activePaneId = createMemo(() => activePaneFromState(state())?.id);
   const activeTool = createMemo(() => {
     const tool = activeTabFromPane(activePaneFromState(state()))?.tool;
-    return tool === "agent" ? undefined : (tool ?? "files");
+    return tool === "agent" ? undefined : tool;
   });
   const panes = createMemo(() => state().panes);
 
@@ -170,13 +170,28 @@ export const workbenchBunja = bunja(() => {
     updateState((current) => openToolTabInActivePane(current, tool));
   }
 
-  function openDesktopDisplay(displayId: string) {
+  function openNewToolTab(tool: WorkbenchTool) {
+    const tab = createWorkbenchTab(tool);
+    updateState((current) => openTabInActivePane(current, tab));
+  }
+
+  function openDesktopDisplay(
+    displayId: string,
+    options: { newTab?: boolean } = {},
+  ) {
+    const tab = {
+      ...createWorkbenchTab("desktop"),
+      desktopDisplayId: displayId,
+      title: `Display ${displayId}`,
+    };
     updateState((current) => {
       const pane = activePaneFromState(current);
       if (!pane) return current;
-      const existing = pane.tabs.find(
-        (tab) => tab.tool === "desktop" && tab.desktopDisplayId === displayId,
-      );
+      const existing =
+        !options.newTab &&
+        pane.tabs.find(
+          (tab) => tab.tool === "desktop" && tab.desktopDisplayId === displayId,
+        );
       if (existing)
         return {
           ...current,
@@ -184,11 +199,7 @@ export const workbenchBunja = bunja(() => {
             item.id === pane.id ? activatePaneTab(item, existing.id) : item,
           ),
         };
-      return openTabInPane(current, pane.id, {
-        ...createWorkbenchTab("desktop"),
-        desktopDisplayId: displayId,
-        title: `Display ${displayId}`,
-      });
+      return openTabInPane(current, pane.id, tab);
     });
   }
 
@@ -618,8 +629,9 @@ export const workbenchBunja = bunja(() => {
   function closeTab(paneId: string, tabId: string) {
     updatePanes((current) =>
       current.map((pane) => {
-        if (pane.id !== paneId || pane.tabs.length <= 1) return pane;
+        if (pane.id !== paneId) return pane;
         const closingTab = pane.tabs.find((tab) => tab.id === tabId);
+        if (!closingTab) return pane;
         const tabs = pane.tabs.filter((tab) => tab.id !== tabId);
         const activeTabId =
           pane.activeTabId === tabId
@@ -734,6 +746,7 @@ export const workbenchBunja = bunja(() => {
     panes,
     setLayout,
     selectTool,
+    openNewToolTab,
     openDesktopDisplay,
     focusPane,
     addPane,
@@ -957,9 +970,6 @@ export const workbenchTabBunja = bunja(() => {
   const focused = createMemo(
     () => pane.active() && pane.pane()?.activeTabId === tabId,
   );
-  const showClose = createMemo(
-    () => (pane.pane()?.tabs.length ?? 0) > 1 || pane.paneCount() > 1,
-  );
   const dirty = createMemo(() => Boolean(tab()?.dirty));
 
   function selectTab() {
@@ -1018,7 +1028,6 @@ export const workbenchTabBunja = bunja(() => {
     active,
     dirty,
     focused,
-    showClose,
     selectTab,
 
     setDaemonClientDetailId,

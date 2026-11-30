@@ -123,6 +123,7 @@ export enum ProcId {
   ListApps = 120,
   AddCustomApp = 121,
   RemoveCustomApp = 122,
+  GetProcessIcons = 123,
 }
 
 export interface SubscribeWindowDetailReq {
@@ -612,6 +613,24 @@ export type SubscribeProcessModulesError =
   | { type: "notFound"; message: string }
   | { type: "permissionDenied"; message: string }
   | { type: "unsupported"; message: string }
+;
+
+export interface GetProcessIconsReq {
+  pids: number[];
+}
+
+export interface ProcessIcons {
+  icons: ProcessIcon[];
+}
+
+export interface ProcessIcon {
+  pid: number;
+  iconPng: Uint8Array;
+}
+
+export type GetProcessIconsError =
+  | { type: "failed"; message: string }
+  | { type: "invalid"; message: string }
 ;
 
 export interface StartPairingReq {
@@ -1845,7 +1864,7 @@ export interface AppsList {
 }
 
 export type AppEntry =
-  | { type: "system"; id: string; name: string; path: string; iconPng?: Uint8Array; osAppId?: string; extensions: string[] }
+  | { type: "system"; id: string; name: string; path?: string; iconPng?: Uint8Array; osAppId?: string; extensions: string[] }
   | { type: "custom"; id: string; name: string; path: string; iconPng?: Uint8Array; launch?: CustomAppLaunch; extensions: string[] }
 ;
 
@@ -3934,6 +3953,18 @@ export const removeCustomAppProc: ProcCodec<RemoveCustomAppReq, undefined, AppsE
   decodeError: decodeAppsErrorValue,
 };
 
+export const getProcessIconsProc: ProcCodec<GetProcessIconsReq, ProcessIcons, GetProcessIconsError> = {
+  id: ProcId.GetProcessIcons,
+  name: "GetProcessIcons",
+  stream: "unary",
+  requestType: "GetProcessIconsReq",
+  responseType: "ProcessIcons",
+  errorType: "GetProcessIconsError",
+  encodeRequest: encodeGetProcessIconsReqValue,
+  decodeResponse: decodeProcessIconsValue,
+  decodeError: decodeGetProcessIconsErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4055,6 +4086,7 @@ export const procs = {
   [ProcId.ListApps]: listAppsProc,
   [ProcId.AddCustomApp]: addCustomAppProc,
   [ProcId.RemoveCustomApp]: removeCustomAppProc,
+  [ProcId.GetProcessIcons]: getProcessIconsProc,
 } as const;
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -6461,6 +6493,79 @@ export function decodeSubscribeProcessModulesErrorValue(value: CborValue): Subsc
       };
   }
   throw new Error(`unknown SubscribeProcessModulesError variant ${variantId}`);
+}
+
+export function encodeGetProcessIconsReqValue(value: GetProcessIconsReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, required(value.pids, "GetProcessIconsReq.pids").map((item) => u53(item)));
+  return fields;
+}
+
+export function decodeGetProcessIconsReqValue(value: CborValue): GetProcessIconsReq {
+  const fields = expectMap(value);
+  return {
+    pids: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => integer(item)), () => []),
+  };
+}
+
+export function encodeProcessIconsValue(value: ProcessIcons): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, required(value.icons, "ProcessIcons.icons").map((item) => encodeProcessIconValue(item)));
+  return fields;
+}
+
+export function decodeProcessIconsValue(value: CborValue): ProcessIcons {
+  const fields = expectMap(value);
+  return {
+    icons: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => decodeProcessIconValue(item)), () => []),
+  };
+}
+
+export function encodeProcessIconValue(value: ProcessIcon): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, u53(required(value.pid, "ProcessIcon.pid")));
+  fields.set(2, bytes(required(value.iconPng, "ProcessIcon.iconPng")));
+  return fields;
+}
+
+export function decodeProcessIconValue(value: CborValue): ProcessIcon {
+  const fields = expectMap(value);
+  return {
+    pid: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+    iconPng: fieldOrDefault(fields.get(2), (value) => bytesValue(value), () => new Uint8Array()),
+  };
+}
+
+export function encodeGetProcessIconsErrorValue(value: GetProcessIconsError): CborValue {
+  switch (value.type) {
+    case "failed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "GetProcessIconsError.Failed.message")));
+      return [0, fields];
+    }
+    case "invalid": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "GetProcessIconsError.Invalid.message")));
+      return [1, fields];
+    }
+  }
+}
+
+export function decodeGetProcessIconsErrorValue(value: CborValue): GetProcessIconsError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 0:
+      return {
+        type: "failed",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 1:
+      return {
+        type: "invalid",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown GetProcessIconsError variant ${variantId}`);
 }
 
 export function encodeStartPairingReqValue(value: StartPairingReq): CborValue {
@@ -11471,7 +11576,7 @@ export function encodeAppEntryValue(value: AppEntry): CborValue {
       const fields = new Map<number, CborValue>();
       fields.set(1, text(required(value.id, "AppEntry.System.id")));
       fields.set(2, text(required(value.name, "AppEntry.System.name")));
-      fields.set(3, text(required(value.path, "AppEntry.System.path")));
+      if (value.path !== undefined) fields.set(3, text(value.path));
       if (value.iconPng !== undefined) fields.set(4, bytes(value.iconPng));
       if (value.osAppId !== undefined) fields.set(5, text(value.osAppId));
       fields.set(6, required(value.extensions, "AppEntry.System.extensions").map((item) => text(item)));
@@ -11498,7 +11603,7 @@ export function decodeAppEntryValue(value: CborValue): AppEntry {
         type: "system",
         id: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
         name: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
-        path: fieldOrDefault(fields.get(3), (value) => textValue(value), () => ""),
+        path: optionalField(fields.get(3), (value) => textValue(value)),
         iconPng: optionalField(fields.get(4), (value) => bytesValue(value)),
         osAppId: optionalField(fields.get(5), (value) => textValue(value)),
         extensions: fieldOrDefault(fields.get(6), (value) => array(value).map((item) => textValue(item)), () => []),
@@ -14614,6 +14719,32 @@ function defaultSubscribeProcessModulesError(): SubscribeProcessModulesError {
   };
 }
 
+function defaultGetProcessIconsReq(): GetProcessIconsReq {
+  return {
+    pids: [],
+  };
+}
+
+function defaultProcessIcons(): ProcessIcons {
+  return {
+    icons: [],
+  };
+}
+
+function defaultProcessIcon(): ProcessIcon {
+  return {
+    pid: 0,
+    iconPng: new Uint8Array(),
+  };
+}
+
+function defaultGetProcessIconsError(): GetProcessIconsError {
+  return {
+    type: "failed",
+    message: "",
+  };
+}
+
 function defaultStartPairingReq(): StartPairingReq {
   return {
     confirmationCode: "",
@@ -16006,7 +16137,6 @@ function defaultAppEntry(): AppEntry {
     type: "system",
     id: "",
     name: "",
-    path: "",
     extensions: [],
   };
 }

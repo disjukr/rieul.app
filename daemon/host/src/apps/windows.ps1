@@ -60,19 +60,15 @@ function IconOf([string] $exe) {
     }
     return $icons[$exe]
 }
-function AddApp([string] $name,[string] $path,[string] $exe,[string] $id) {
-    if ($catalog.Count -ge 384 -or -not $path -or -not $name -or $name.Length -gt 256) { return }
-    WriteRow @{ index = $catalog.Count; name = $name; path = $path; osAppId = $id }
-    $catalog.Add(@{ path = $path; iconSource = $exe })
+$seen = @{}
+function AddApp([string] $name,[string] $identity,[string] $location,[string] $iconSource,[string] $id,[uri] $logo) {
+    if ($catalog.Count -ge 384 -or -not $identity -or -not $name -or $name.Length -gt 256 -or $seen.ContainsKey($identity)) { return }
+    $seen[$identity] = $true
+    WriteRow @{ index = $catalog.Count; name = $name; identity = $identity; osAppId = $id }
+    $catalog.Add(@{ location = $location; iconSource = $iconSource; exe = ''; logo = $logo })
 }
 function WriteRow($row) {
     [Console]::WriteLine((ConvertTo-Json -InputObject $row -Depth 4 -Compress))
-}
-function AlreadyRepresented([string] $exe) {
-    foreach ($item in $catalog) {
-        if ($exe -eq $item.path -or $exe.StartsWith(($item.path.TrimEnd('\') + '\'),[StringComparison]::OrdinalIgnoreCase)) { return $true }
-    }
-    return $false
 }
 function DefaultValue([string] $key) {
     $entry = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
@@ -120,98 +116,98 @@ function ReadRegisteredTypes {
     }
 }
 
-# Registry-backed installed applications. Only return a real installation
-# path, falling back to a validated local executable when no directory is known.
+
+# Use only installed registrations for membership. Paths, file handlers and
+# icons enrich those registrations; Start shortcuts and App Paths do not add apps.
 $uninstallRoots = @(
   'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
   'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
   'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
 )
 foreach ($root in $uninstallRoots) {
-    foreach ($entry in (Get-ChildItem -LiteralPath $root | Select-Object -First 750)) {
-        if ($elapsed.Elapsed.TotalSeconds -ge 9) { break }
+    foreach ($entry in (Get-ChildItem -LiteralPath $root | Select-Object -First 1024)) {
+        if ($catalog.Count -ge 384 -or $elapsed.Elapsed.TotalSeconds -ge 9) { break }
         $name = [string] $entry.GetValue('DisplayName')
         if (-not $name -or $entry.GetValue('SystemComponent') -eq 1 -or $entry.GetValue('ParentKeyName')) { continue }
-        $exe = ExeFrom ([string]$entry.GetValue('DisplayIcon'))
-        $location = LocalPath ([string]$entry.GetValue('InstallLocation'))
-        if (-not $location) { $location = $exe }
-        AddApp $name $location $exe $entry.PSChildName
+        $kind = [string] $entry.GetValue('ReleaseType')
+        if ($kind -in @('Update','Security Update','Hotfix','Update Rollup','Service Pack')) { continue }
+        AddApp $name ('arp:' + $entry.Name) ([string]$entry.GetValue('InstallLocation')) ([string]$entry.GetValue('DisplayIcon')) $entry.PSChildName
     }
 }
 
-# App Paths provides a real executable even when the application has no
-# uninstall entry (including programs registered only by the current user).
-foreach ($root in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths','HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths')) {
-    foreach ($entry in (Get-ChildItem -LiteralPath $root | Select-Object -First 384)) {
-        if ($elapsed.Elapsed.TotalSeconds -ge 12) { break }
-        $candidate = ExeFrom ([string] $entry.GetValue(''))
-        if (-not $candidate) { continue }
-        # Do not duplicate an app already represented by its discovered install directory.
-        if (AlreadyRepresented $candidate) { continue }
-        $name = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate).FileDescription
-        if (-not $name) { $name = [IO.Path]::GetFileNameWithoutExtension($candidate) }
-        AddApp $name $candidate $candidate $entry.PSChildName
+# PackageManager reads installed packages for the helper's active user without
+# enumerating other users or depending on winget or a network catalog.
+# On current Windows 11, Settings moves these inbox registrations into
+# System > System components. They are not installed-app catalog entries.
+# Match exact package families so similarly named third-party apps are untouched.
+$separateComponents = @{}
+if ([Environment]::OSVersion.Version.Build -ge 22631) {
+    foreach ($family in @(
+        'Microsoft.WindowsStore_8wekyb3d8bbwe',
+        'Microsoft.Windows.DevHome_8wekyb3d8bbwe',
+        'Microsoft.XboxGamingOverlay_8wekyb3d8bbwe',
+        'Microsoft.GetHelp_8wekyb3d8bbwe',
+        'Microsoft.YourPhone_8wekyb3d8bbwe',
+        'MicrosoftWindows.CrossDevice_cw5n1h2txyewy',
+        'Microsoft.ApplicationCompatibilityEnhancements_8wekyb3d8bbwe'
+    )) { $separateComponents[$family] = $true }
+}
+try {
+    $packages = [Windows.Management.Deployment.PackageManager,Windows.Management.Deployment,ContentType=WindowsRuntime]::new()
+    foreach ($package in $packages.FindPackagesForUser('')) {
+        if ($catalog.Count -ge 384 -or $elapsed.Elapsed.TotalSeconds -ge 18) { break }
+        try {
+            if ($package.IsFramework -or $package.IsResourcePackage -or $package.IsBundle -or $package.IsOptional -or $package.SignatureKind -eq 'System') { continue }
+            $id = [string] $package.Id.FamilyName
+            if ($separateComponents.ContainsKey($id)) { continue }
+            # Installed extensions do not necessarily have a launchable app
+            # entry. Never require one to list an installed package.
+            $name = ''
+            try { $name = [string] $package.DisplayName } catch {}
+            if (-not $name) { $name = [string] $package.Id.Name }
+            $location = ''
+            try { $location = [string] $package.InstalledPath } catch {}
+            $logo = $null
+            try { $logo = $package.Logo } catch {}
+            AddApp $name ('package:' + $id) $location '' $id $logo
+        } catch { continue }
     }
+} catch {
+    # Package inventory may be unavailable on Windows Server runners.
+    # Keep the classic installed registrations in that case.
 }
 
 ReadRegisteredTypes
-$associated = 0
-function WriteAssociations([int] $index) {
-    $exe = $catalog[$index].iconSource
-    if (-not $exe) { return }
+for ($index = 0; $index -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 26; $index++) {
+    $item = $catalog[$index]
+    $exe = ExeFrom $item.iconSource
+    $item.exe = $exe
+    $location = LocalPath $item.location
+    if (-not $location) { $location = $exe }
     $types = @(ExeTypes $exe)
-    if ($registered.ContainsKey($exe)) { $types += @($registered[$exe]) }
-    if ($types.Count -gt 0) {
-        WriteRow @{ index = $index; extensions = @($types | Select-Object -First 32) }
+    if ($exe -and $registered.ContainsKey($exe)) { $types += @($registered[$exe]) }
+    if ($location -or $types.Count -gt 0) {
+        WriteRow @{ index = $index; installPath = $location; extensions = @($types | Select-Object -First 32) }
     }
-}
-while ($associated -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 21) {
-    WriteAssociations $associated
-    $associated++
-}
-
-# Some installed Win32 apps publish only a Start Menu shortcut. Read the
-# stored target string without resolving or invoking the shortcut. Ignore URL,
-# virtual and network targets before opening any app metadata.
-if ($catalog.Count -lt 384 -and $elapsed.Elapsed.TotalSeconds -lt 26) {
-    $shortcutReader = New-Object -ComObject WScript.Shell
-}
-if ($shortcutReader) {
-    $directories = New-Object 'System.Collections.Generic.Queue[object]'
-    foreach ($folder in @('Programs', 'CommonPrograms')) {
-        $root = LocalPath ([Environment]::GetFolderPath($folder))
-        if ($root) { $directories.Enqueue(@($root, 0)) }
-    }
-    $checked = 0
-    while ($directories.Count -gt 0 -and $checked -lt 1024 -and $catalog.Count -lt 384 -and $elapsed.Elapsed.TotalSeconds -lt 26) {
-        $directory, $depth = $directories.Dequeue()
-        foreach ($item in (Get-ChildItem -LiteralPath $directory | Select-Object -First 256)) {
-            if ((++$checked) -gt 1024 -or $elapsed.Elapsed.TotalSeconds -ge 26) { break }
-            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
-            if ($item.PSIsContainer) {
-                if ($depth -lt 3 -and $directories.Count -lt 256) {
-                    $directories.Enqueue(@($item.FullName, $depth + 1))
-                }
-                continue
-            }
-            if ($item.Extension -ne '.lnk' -or $item.Length -gt 131072 -or $item.BaseName -match '(?i)^uninstall\b') { continue }
-            try {
-                $link = $shortcutReader.CreateShortcut($item.FullName)
-                $candidate = ExeFrom $link.TargetPath
-            } catch { continue }
-            if (-not $candidate -or (AlreadyRepresented $candidate)) { continue }
-            AddApp $item.BaseName $candidate $candidate ''
-        }
-    }
-}
-while ($associated -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 27) {
-    WriteAssociations $associated
-    $associated++
 }
 for ($index = 0; $index -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 29; $index++) {
-    $exe = $catalog[$index].iconSource
-    if (-not $exe) { continue }
-    $icon = IconOf (LocalPath $exe)
+    $item = $catalog[$index]
+    $icon = $null
+    if ($item.exe) {
+        $icon = IconOf (LocalPath $item.exe)
+    } elseif ($item.logo -and $item.logo.IsFile) {
+        try {
+            $logoPath = LocalPath $item.logo.LocalPath
+            if ($logoPath -and ([IO.FileInfo]::new($logoPath)).Length -le 16384) {
+                # Rust accepts only bounded, small PNG payloads.
+                $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($logoPath))
+                try {
+                    $bytes = $reader.ReadBytes(16385)
+                    if ($bytes.Length -le 16384) { $icon = [Convert]::ToBase64String($bytes) }
+                } finally { $reader.Dispose() }
+            }
+        } catch {}
+    }
     if ($icon) { WriteRow @{ index = $index; icon = $icon } }
 }
 WriteRow @{ done = $true }

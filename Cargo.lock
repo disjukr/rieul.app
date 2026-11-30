@@ -2133,6 +2133,7 @@ dependencies = [
  "chrono",
  "http",
  "jsonc-parser",
+ "libc",
  "notify",
  "portable-pty",
  "rand",

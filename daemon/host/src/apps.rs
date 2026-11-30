@@ -1,4 +1,6 @@
-use std::collections::{HashMap, HashSet};
+#[cfg(not(windows))]
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -99,9 +101,24 @@ fn normalize_extension(extension: &str) -> Option<String> {
         .map(|_| format!(".{suffix}"))
 }
 
+#[cfg(any(test, target_os = "macos"))]
 pub fn system_entry(
     name: String,
     path: String,
+    os_app_id: Option<String>,
+    icon_png: Option<Vec<u8>>,
+    extensions: Vec<String>,
+) -> Option<AppEntry> {
+    validate_local_platform_path(&path).ok()?;
+    let key = path_key(&path);
+    system_entry_by_identity(name, Some(path), &key, os_app_id, icon_png, extensions)
+}
+
+#[cfg(any(test, target_os = "macos", windows))]
+fn system_entry_by_identity(
+    name: String,
+    path: Option<String>,
+    identity: &str,
     os_app_id: Option<String>,
     icon_png: Option<Vec<u8>>,
     extensions: Vec<String>,
@@ -110,7 +127,7 @@ pub fn system_entry(
     if name.is_empty()
         || name.len() > MAX_APP_NAME
         || name.chars().any(char::is_control)
-        || validate_local_platform_path(&path).is_err()
+        || identity.is_empty()
     {
         return None;
     }
@@ -123,7 +140,7 @@ pub fn system_entry(
     extensions.dedup();
     extensions.truncate(32);
     Some(AppEntry::System {
-        id: format!("system:{}", digest_id(&path_key(&path))),
+        id: format!("system:{}", digest_id(identity)),
         name,
         path,
         icon_png: icon_png.filter(|b| valid_icon(b)),
@@ -332,7 +349,9 @@ impl Registry {
 }
 
 fn catalog(rows: Vec<AppEntry>, mut custom: Vec<AppEntry>) -> Vec<AppEntry> {
+    #[cfg(not(windows))]
     let mut custom_indices = HashMap::new();
+    #[cfg(not(windows))]
     for (index, entry) in custom.iter().enumerate() {
         if let AppEntry::Custom { path, .. } = entry {
             custom_indices.insert(path_key(path), index);
@@ -341,11 +360,10 @@ fn catalog(rows: Vec<AppEntry>, mut custom: Vec<AppEntry>) -> Vec<AppEntry> {
     let mut seen = HashSet::new();
     let mut icons = 0;
     for mut row in rows.into_iter().take(MAX_SYSTEM_APPS) {
-        let AppEntry::System { path, icon_png, .. } = &mut row else {
+        let AppEntry::System { id, icon_png, .. } = &mut row else {
             continue;
         };
-        let path = path_key(path);
-        if !seen.insert(path.clone()) {
+        if !seen.insert(id.clone()) {
             continue;
         }
         if icon_png
@@ -356,17 +374,25 @@ fn catalog(rows: Vec<AppEntry>, mut custom: Vec<AppEntry>) -> Vec<AppEntry> {
         } else {
             *icon_png = None;
         }
-        if let Some(index) = custom_indices.get(&path) {
-            if let AppEntry::Custom {
-                icon_png: custom_icon,
-                ..
-            } = &mut custom[*index]
-            {
-                *custom_icon = icon_png.take();
+        #[cfg(not(windows))]
+        if let AppEntry::System {
+            path: Some(path),
+            icon_png,
+            ..
+        } = &mut row
+        {
+            if let Some(index) = custom_indices.get(&path_key(path)) {
+                if let AppEntry::Custom {
+                    icon_png: custom_icon,
+                    ..
+                } = &mut custom[*index]
+                {
+                    *custom_icon = icon_png.take();
+                }
+                continue;
             }
-        } else {
-            custom.push(row);
         }
+        custom.push(row);
     }
     fn name(entry: &AppEntry) -> &str {
         match entry {
@@ -492,9 +518,15 @@ mod tests {
             vec!["md".into()],
         )
         .unwrap();
+        #[cfg(not(windows))]
         assert_eq!(
             catalog(vec![system.clone()], vec![first.clone()]),
             [first.clone()]
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            catalog(vec![system.clone()], vec![first.clone()]),
+            [first.clone(), system.clone()]
         );
         reopened.remove("user-b", id).unwrap();
         assert_eq!(reopened.list("user-a").unwrap(), [first.clone()]);

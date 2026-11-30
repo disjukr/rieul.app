@@ -60,6 +60,83 @@ test.beforeEach(async ({ page }) => {
 async function state(page: Page) {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), key);
 }
+test("closing every tab leaves a blank workbench after reload and the rail opens a new tab", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator('[data-tab-id="t3"] .tab-close').click();
+  await page.locator('[data-tab-id="t2"] .tab-close').click();
+  await page.locator('[data-tab-id="t1"] .tab-close').click();
+  const rail = page.getByRole("navigation", { name: "Workbench tools" });
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await expect(page.locator(".workbench-pane-surface")).toBeHidden();
+  expect((await state(page)).panes).toMatchObject([
+    { id: "p1", tabs: [], activeTabId: "" },
+  ]);
+
+  await page.reload();
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await expect(page.locator(".workbench-pane-surface")).toBeHidden();
+  await rail.getByRole("button", { name: "Daemon", exact: true }).click();
+  await expect(
+    page.getByRole("tab", { name: "Daemon", exact: true }),
+  ).toBeVisible();
+});
+
+test("rail tools and variants always open new tabs in the focused pane", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator('[data-tab-id="t3"] [role="tab"]').click();
+  const rail = page.getByRole("navigation", { name: "Workbench tools" });
+  for (let index = 0; index < 2; index++) {
+    await rail.getByRole("button", { name: "Files menu" }).click();
+    await page.getByRole("menuitem", { name: "Home", exact: true }).click();
+  }
+  for (const name of [
+    "Daemon",
+    "Daemon",
+    "Apps",
+    "Apps",
+    "Files",
+    "Files",
+    "Screen",
+    "Screen",
+    "Terminal",
+    "Terminal",
+  ]) {
+    await rail.getByRole("button", { name, exact: true }).click();
+  }
+  const saved = await state(page);
+  expect(saved.activePaneId).toBe("p2");
+  expect(saved.panes[0].tabs.map((tab: { id: string }) => tab.id)).toEqual([
+    "t1",
+    "t2",
+  ]);
+  expect(saved.panes[1].tabs.map((tab: { tool: string }) => tab.tool)).toEqual([
+    "files",
+    "files",
+    "files",
+    "daemon",
+    "daemon",
+    "apps",
+    "apps",
+    "files",
+    "files",
+    "desktop",
+    "desktop",
+    "terminal",
+    "terminal",
+  ]);
+  expect(saved.panes[1].tabs.slice(1, 3)).toMatchObject([
+    { filesView: "home" },
+    { filesView: "home" },
+  ]);
+  const ids = saved.panes[1].tabs.map((tab: { id: string }) => tab.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(saved.panes[1].activeTabId).toBe(ids.at(-1));
+});
+
 test("pointer tab reorder and cross-pane drop use final pointer coordinates and preserve mounted tab DOM", async ({
   page,
 }) => {

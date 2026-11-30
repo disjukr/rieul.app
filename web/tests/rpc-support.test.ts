@@ -26,7 +26,7 @@ test("every current schema RPC belongs to exactly one stable category", () => {
       ["apps", 3],
       ["sockets", 2],
       ["terminal", 7],
-      ["processes", 8],
+    ["processes", 9],
       ["commands", 7],
       ["schedules", 5],
       ["agents", 19],

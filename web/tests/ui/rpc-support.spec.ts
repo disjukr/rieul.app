@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { rpcCategoryById } from "../../src/protocol/rpc-support";
+import { procs } from "../../src/protocol/generated/rpc.ts";
 
 const screenTotal = Object.values(rpcCategoryById).filter(
   (category) => category === "screen",
@@ -173,4 +174,46 @@ test("unknown, zero and full support stay distinct across reactive changes", asy
     screenTotal,
   );
   await expect(page.getByText(/Other advertised RPCs/)).toHaveCount(0);
+});
+
+test("Daemon overview shows one aggregate donut and links to per-RPC details", async ({
+  page,
+}) => {
+  const fixture = "/tests/fixtures/windows.html?daemon&rpc=";
+  await page.goto(fixture + "advertised");
+  await page
+    .getByRole("navigation", { name: "Workbench tools" })
+    .getByRole("button", { name: "Daemon", exact: true })
+    .click();
+  const overview = page.getByLabel("Daemon overview");
+  const card = overview.getByRole("region", { name: "RPC support" });
+  const total = Object.keys(procs).length;
+  const donut = card.locator('svg[viewBox="0 0 100 100"]');
+  await expect(donut).toHaveCount(1);
+  await expect(card).toContainText("5 of " + total + " RPCs supported");
+  await expect(card).toContainText(Math.round((5 / total) * 100) + "%");
+  await expect(card.getByRole("article")).toHaveCount(0);
+
+  const openDetails = card.getByRole("button", { name: "View RPC details" });
+  await openDetails.press("Enter");
+  await expect(overview).toHaveCount(0);
+  const location = page.getByRole("navigation", { name: "Daemon location" });
+  await expect(location).toContainText("RPC support");
+  const details = page.getByRole("region", {
+    name: "RPC support",
+    exact: true,
+  });
+  await expect(details.getByRole("article")).toHaveCount(11);
+  await expect(details.getByText("Other advertised RPCs (1)")).toBeVisible();
+
+  await location.getByRole("button", { name: "Daemon" }).click();
+  await expect(donut).toHaveCount(1);
+  await page.goto(fixture + "empty");
+  await expect(card).toContainText("0 of " + total + " RPCs supported");
+  await expect(card).toContainText("0%");
+  await openDetails.click();
+  await page.goto(fixture + "unknown");
+  await expect(location).toContainText("RPC support");
+  await expect(details.getByRole("status")).toContainText("not available yet");
+  await expect(details.getByText("0% supported")).toHaveCount(0);
 });

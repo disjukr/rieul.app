@@ -124,7 +124,7 @@ function AppsCatalog(props: {
       (app) =>
         !query ||
         app.name.toLocaleLowerCase().includes(query) ||
-        app.path.toLocaleLowerCase().includes(query),
+        app.path?.toLocaleLowerCase().includes(query),
     );
   });
 
@@ -280,7 +280,9 @@ function AppsCatalog(props: {
                     {app.type === "custom" ? "Custom" : "System"}
                   </span>
                 </div>
-                <code {...styles.path()}>{app.path}</code>
+                <Show when={app.path} keyed>
+                  {(path) => <code {...styles.path()}>{path}</code>}
+                </Show>
                 <Show when={app.extensions.length}>
                   <small {...styles.muted()}>
                     Opens {app.extensions.join(", ")}

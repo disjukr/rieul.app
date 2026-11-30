@@ -109,7 +109,16 @@ const sessions = [
 const revoked: string[] = [];
 const opened: string[] = [];
 let clients: ReadableStreamDefaultController<Uint8Array> | undefined;
-function localSnapshot() {
+function localSnapshot(count = 1) {
+  const rows = Array.from({ length: count }, (_, index) =>
+    index === 0
+      ? direct
+      : {
+          ...direct,
+          clientId: `direct-${index}`,
+          label: `Client ${index + 1}`,
+        },
+  );
   clients?.enqueue(
     encodeReqResMessageSequence([
       {
@@ -117,7 +126,7 @@ function localSnapshot() {
         payload: encodeCbor(
           encodeClientsTableEventValue({
             type: "snapshot",
-            rows: [direct],
+            rows,
           }),
         ),
       },

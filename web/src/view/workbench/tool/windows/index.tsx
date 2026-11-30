@@ -29,6 +29,7 @@ import {
 } from "../../../../state/workbench.ts";
 import { Button } from "../../../ui/button.tsx";
 import { Breadcrumb, type BreadcrumbItem } from "../../../ui/breadcrumb.tsx";
+import { ProcessIcon, useProcessIcons } from "../process-icons.tsx";
 import {
   PropertyList,
   PropertyListItem,
@@ -198,6 +199,7 @@ interface WindowListViewProps {
   onOpenWindow: (window: WindowInfo) => void;
 }
 function WindowListView(props: WindowListViewProps) {
+  const icons = useProcessIcons();
   const rowsRef = {
     current: [] as WindowInfo[],
   };
@@ -344,6 +346,7 @@ function WindowListView(props: WindowListViewProps) {
                       title={windowTitle(window)}
                     >
                       <span {...styles.windowTitle()}>
+                        <ProcessIcon icons={icons} pid={window.processId} />
                         {windowTitle(window)}
                       </span>
                     </span>

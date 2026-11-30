@@ -496,19 +496,19 @@ function ShortcutWorkbench() {
         machine={machines.find((m) => m.id === machineId())}
         machinePanelCollapsed={false}
         machines={machines}
-        panes={wb().panes()}
         selectedMachineId={machineId()}
         terminalShells={[]}
         desktopDisplays={displays()}
-        onOpenDesktopDisplay={(id) => wb().openDesktopDisplay(id)}
+        onOpenDesktopDisplay={(id) =>
+          wb().openDesktopDisplay(id, { newTab: true })
+        }
         onRefreshDesktopDisplays={async () => {}}
         onAddMachine={() => {}}
-        onOpenAppsTab={() => wb().selectTool("apps")}
+        onOpenAppsTab={() => wb().openNewToolTab("apps")}
         onOpenDaemonTab={() => {}}
-        onOpenDesktopTab={() => wb().selectTool("desktop")}
+        onOpenDesktopTab={() => wb().openNewToolTab("desktop")}
         onOpenFilesTab={() => {}}
         onOpenTerminalTab={() => {}}
-        onSelectTab={(pane, tab) => wb().selectTab(pane, tab)}
         onConfigureMachine={() => {}}
         onDeleteMachine={() => {}}
         onReconnectMachine={() => {}}

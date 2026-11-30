@@ -42,6 +42,13 @@ const system: AppEntry = {
   ),
 };
 const methods: number[] = [];
+const packaged: AppEntry = {
+  type: "system",
+  id: "system:packaged",
+  name: "Packaged viewer",
+  osAppId: "Example.Viewer_publisher",
+  extensions: [],
+};
 Object.assign(window, { fixtureAppMethods: methods });
 const transport = {
   async createBidirectionalStream() {
@@ -67,7 +74,7 @@ const transport = {
           let payload: Uint8Array | undefined;
           if (proc === ProcId.ListApps) {
             payload = encodeCbor(
-              encodeAppsListValue({ apps: [system, ...custom] }),
+              encodeAppsListValue({ apps: [system, packaged, ...custom] }),
             );
           } else if (proc === ProcId.AddCustomApp && request.payload) {
             const app: AppEntry = {

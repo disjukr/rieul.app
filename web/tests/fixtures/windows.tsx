@@ -6,11 +6,13 @@ import { createSignal } from "solid-js";
 
 import { decodeCbor, encodeCbor } from "../../src/protocol/cbor.ts";
 import {
+  decodeGetProcessIconsReqValue,
   decodeSubscribeWindowDetailReqValue,
   encodeSubscribeWindowDetailErrorValue,
   encodeClientsTableEventValue,
   encodeTerminalSessionsTableEventValue,
   encodeProcessDetailEventValue,
+  encodeProcessIconsValue,
   encodeProcessesTableEventValue,
   type ProcessInfo,
   encodeWindowDetailEventValue,
@@ -53,7 +55,16 @@ const vanishedWindow: WindowInfo = {
   title: "Stale entry",
 };
 const rows = [windowWithPid, windowWithoutPid, titledWindow, vanishedWindow];
-const daemonPage = new URLSearchParams(location.search).has("daemon");
+const options = new URLSearchParams(location.search);
+const daemonPage = options.has("daemon");
+const daemonIcons = daemonPage && !options.has("legacy");
+const rpcFixture = options.get("rpc");
+const iconPng = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2yoAAAAASUVORK5CYII=",
+  ),
+  (byte) => byte.charCodeAt(0),
+);
 const process: ProcessInfo = {
   pid: 4125,
   name: "Fixture process",
@@ -85,6 +96,44 @@ function Fixture() {
   });
   let list: ReadableStreamDefaultController<Uint8Array> | undefined;
   let detail: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let processList: ReadableStreamDefaultController<Uint8Array> | undefined;
+  if (daemonPage)
+    Object.assign(window, {
+      daemonCountsFixture: {
+        patch() {
+          list?.enqueue(
+            encodeReqResMessageSequence([
+              {
+                kind: ReqResMessageKind.ResponseStreamChunk,
+                payload: encodeCbor(
+                  encodeWindowsTableEventValue({
+                    type: "patch",
+                    removes: [titledWindow.windowId],
+                    upserts: [],
+                  }),
+                ),
+              },
+            ]),
+          );
+          processList?.enqueue(
+            encodeReqResMessageSequence([
+              {
+                kind: ReqResMessageKind.ResponseStreamChunk,
+                payload: encodeCbor(
+                  encodeProcessesTableEventValue({
+                    type: "patch",
+                    removePids: [],
+                    upserts: [
+                      { ...process, pid: 7394, name: "Another process" },
+                    ],
+                  }),
+                ),
+              },
+            ]),
+          );
+        },
+      },
+    });
   const transport = {
     async createBidirectionalStream() {
       let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -97,6 +146,8 @@ function Fixture() {
             setCancelledLists((n) => n + 1);
           } else if (detail === controller) {
             detail = undefined;
+          } else if (processList === controller) {
+            processList = undefined;
           }
         },
       });
@@ -149,7 +200,24 @@ function Fixture() {
                   }),
                 ),
               });
+            } else if (daemonIcons && procId === ProcId.GetProcessIcons) {
+              const { pids } = decodeGetProcessIconsReqValue(
+                decodeCbor(request.payload!),
+              );
+              send({
+                kind: ReqResMessageKind.ResponseUnaryOk,
+                payload: encodeCbor(
+                  encodeProcessIconsValue({
+                    icons: pids.includes(process.pid)
+                      ? [{ pid: process.pid, iconPng }]
+                      : [],
+                  }),
+                ),
+              });
+              controller.close();
             } else if (daemonPage) {
+              if (procId === ProcId.SubscribeProcesses)
+                processList = controller;
               const payload =
                 procId === ProcId.SubscribeClients
                   ? encodeClientsTableEventValue({ type: "snapshot", rows: [] })
@@ -201,24 +269,38 @@ function Fixture() {
   const rpc = rpcSessionStub({
     daemonInfo: createSignal<
       ReturnType<Model<typeof rpcSessionBunja>["daemonInfo"]>
-    >({
-      phase: "ready",
-      receivedAtMs: 0,
-      daemonInfo: {
-        instanceId: "fixture",
-        version: "fixture",
-        os: "macos",
-        supportedProcIds: [
-          ProcId.SubscribeWindows,
-          ProcId.SubscribeWindowDetail,
-          ...(daemonPage
-            ? [ProcId.SubscribeProcesses, ProcId.SubscribeProcessDetail]
-            : []),
-        ],
-        startedAtMs: 0,
-        serverTimeMs: 0,
-      },
-    })[0],
+    >(
+      rpcFixture === "unknown"
+        ? { phase: "idle" }
+        : {
+            phase: "ready",
+            receivedAtMs: 0,
+            daemonInfo: {
+              instanceId: "fixture",
+              version: "fixture",
+              os: "macos",
+              supportedProcIds:
+                rpcFixture === "empty"
+                  ? []
+                  : [
+                      ProcId.SubscribeWindows,
+                      ProcId.SubscribeWindowDetail,
+                      ...(daemonPage
+                        ? [
+                            ProcId.SubscribeProcesses,
+                            ProcId.SubscribeProcessDetail,
+                          ]
+                        : []),
+                      ...(daemonIcons ? [ProcId.GetProcessIcons] : []),
+                      ...(rpcFixture === "advertised"
+                        ? [ProcId.SubscribeProcesses, 65000]
+                        : []),
+                    ],
+              startedAtMs: 0,
+              serverTimeMs: 0,
+            },
+          },
+    )[0],
     webTransport: async () => transport as unknown as WebTransport,
   });
   const changeDetail = (windowDetailId?: string, title = "Windows") =>
