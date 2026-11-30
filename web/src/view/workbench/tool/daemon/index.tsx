@@ -39,6 +39,11 @@ import {
   renewClientCredential,
 } from "../../../../protocol/generated/client.ts";
 import { RpcSupportSection } from "./rpc-support.tsx";
+import {
+  DaemonOverviewEntry,
+  daemonOverview,
+  daemonOverviewHeading,
+} from "./overview-layout.tsx";
 import type { ClientInfo } from "../../../../protocol/generated/rpc.ts";
 import { machineStoreBunja } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
@@ -632,56 +637,68 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
           );
         }
         return (
-          <>
-            <div {...styles.overviewColumns()}>
-              <PropertyList>
-                <DaemonNameRow
-                  name={props.daemonName}
-                  endpoint={props.endpoint}
-                  editable={props.canEditDaemonName}
-                />
-                <PropertyListItem label="Endpoint">
-                  <PropertyValue>{props.endpoint ?? "Unknown"}</PropertyValue>
-                </PropertyListItem>
-                <DaemonVersionRow version={props.version} />
-                <PropertyListItem label="Machine OS">
-                  <PropertyValue>{props.os}</PropertyValue>
-                </PropertyListItem>
-                <PropertyListItem label="Daemon instance ID">
-                  <PropertyValue>{props.instanceId}</PropertyValue>
-                  <span {...styles.summaryNote()}>
-                    Changes every time the daemon starts.
-                  </span>
-                </PropertyListItem>
-                <PropertyListItem label="Daemon time">
-                  <PropertyValue>
-                    {formatDaemonTimestamp(props.serverTimeMs)}
-                  </PropertyValue>
-                </PropertyListItem>
-                <PropertyListItem label="Daemon started">
-                  <PropertyValue>
-                    {formatDaemonTimestamp(props.startedAtMs)}
-                  </PropertyValue>
-                  <span {...styles.summaryNote()}>
-                    Uptime {formatDaemonUptime(props.uptimeSeconds)}
-                  </span>
-                </PropertyListItem>
-              </PropertyList>
+          <div {...daemonOverview()} aria-label="Daemon overview">
+            <DaemonOverviewEntry>
+              <section
+                {...styles.overviewSection()}
+                aria-label="Daemon information"
+              >
+                <h2 {...daemonOverviewHeading()}>Daemon information</h2>
+                <PropertyList>
+                  <DaemonNameRow
+                    name={props.daemonName}
+                    endpoint={props.endpoint}
+                    editable={props.canEditDaemonName}
+                  />
+                  <PropertyListItem label="Endpoint">
+                    <PropertyValue>{props.endpoint ?? "Unknown"}</PropertyValue>
+                  </PropertyListItem>
+                  <DaemonVersionRow version={props.version} />
+                  <PropertyListItem label="Machine OS">
+                    <PropertyValue>{props.os}</PropertyValue>
+                  </PropertyListItem>
+                  <PropertyListItem label="Daemon instance ID">
+                    <PropertyValue>{props.instanceId}</PropertyValue>
+                    <span {...styles.summaryNote()}>
+                      Changes every time the daemon starts.
+                    </span>
+                  </PropertyListItem>
+                  <PropertyListItem label="Daemon time">
+                    <PropertyValue>
+                      {formatDaemonTimestamp(props.serverTimeMs)}
+                    </PropertyValue>
+                  </PropertyListItem>
+                  <PropertyListItem label="Daemon started">
+                    <PropertyValue>
+                      {formatDaemonTimestamp(props.startedAtMs)}
+                    </PropertyValue>
+                    <span {...styles.summaryNote()}>
+                      Uptime {formatDaemonUptime(props.uptimeSeconds)}
+                    </span>
+                  </PropertyListItem>
+                </PropertyList>
+              </section>
+            </DaemonOverviewEntry>
 
+            <DaemonOverviewEntry>
               <ClusterSection />
-            </div>
+            </DaemonOverviewEntry>
 
-            <ClientsOverviewSection
-              cluster={props.cluster}
-              clientsState={props.clientsState}
-              currentClientId={props.currentClientId}
-              onOpenClient={props.onOpenClient}
-              onOpenClients={props.onOpenClients}
-            />
+            <DaemonOverviewEntry>
+              <ClientsOverviewSection
+                cluster={props.cluster}
+                clientsState={props.clientsState}
+                currentClientId={props.currentClientId}
+                onOpenClient={props.onOpenClient}
+                onOpenClients={props.onOpenClients}
+              />
+            </DaemonOverviewEntry>
 
-            {props.managementLinks}
-            <RpcSupportSection supportedProcIds={props.supportedProcIds} />
-          </>
+            <DaemonOverviewEntry>{props.managementLinks}</DaemonOverviewEntry>
+            <DaemonOverviewEntry>
+              <RpcSupportSection supportedProcIds={props.supportedProcIds} />
+            </DaemonOverviewEntry>
+          </div>
         );
       })()}
     </>
@@ -699,15 +716,17 @@ function ClientsOverviewSection(props: ClientsOverviewSectionProps) {
     <>
       {(() => {
         return (
-          <section {...styles.procSection()}>
-            <button
-              type="button"
-              {...styles.sectionTitleButton()}
-              onClick={props.onOpenClients}
-            >
-              Clients
-              <ChevronRight size={13} />
-            </button>
+          <section {...styles.overviewSection()} aria-label="Clients">
+            <h2 {...daemonOverviewHeading()}>
+              <button
+                type="button"
+                {...styles.sectionTitleButton()}
+                onClick={props.onOpenClients}
+              >
+                Clients
+                <ChevronRight size={13} />
+              </button>
+            </h2>
             <div {...styles.clientOverviewCard()}>
               <ClientsOverviewContent
                 cluster={props.cluster}
@@ -1548,15 +1567,10 @@ namespace styles {
     overflow: "auto",
     padding: "1rem",
   });
-  export const overviewColumns = style({
+  export const overviewSection = style({
     display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr)",
-    alignItems: "start",
-    gap: "18px",
-    "@container workbench-tab-page (min-width:1000px)": {
-      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-      columnGap: "24px",
-    },
+    gap: "8px",
+    minWidth: 0,
   });
   export const statusPill = style({
     minWidth: "0",
@@ -1616,9 +1630,8 @@ namespace styles {
     fontWeight: 800,
   });
   export const sectionTitleButton = style({
-    fontFamily: "inherit",
-    marginBottom: "8px",
-    height: "24px",
+    font: "inherit",
+    color: "inherit",
     display: "inline-flex",
     selectors: {
       "& svg": {
@@ -1637,11 +1650,8 @@ namespace styles {
     borderColor: "transparent",
     borderRadius: "0.5rem",
     backgroundColor: "transparent",
-    paddingLeft: "4px",
+    paddingLeft: "0",
     paddingRight: "4px",
-    fontSize: "1rem",
-    color: "rgb(102 112 133 / 1)",
-    fontWeight: 800,
   });
 
   export const clientOverviewCard = style({

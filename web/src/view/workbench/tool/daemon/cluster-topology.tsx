@@ -20,6 +20,7 @@ import {
 } from "../../../../solid/icons.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { IconButton } from "../../../ui/icon-button.tsx";
+import { daemonOverviewHeading } from "./overview-layout.tsx";
 
 interface ClusterTopologyProps {
   history: VerifiedCluster;
@@ -163,7 +164,7 @@ export function ClusterTopology(props: ClusterTopologyProps) {
   return (
     <figure {...styles.graph()} aria-label="Cluster topology">
       <figcaption {...styles.heading()}>
-        <h3 {...styles.title()}>Cluster topology</h3>
+        <h2 {...daemonOverviewHeading()}>Cluster topology</h2>
         <div {...styles.headerActions()}>
           <span>
             {nodes().length} {nodes().length === 1 ? "daemon" : "daemons"}
@@ -227,11 +228,6 @@ namespace styles {
     gap: "10px",
     minWidth: 0,
     margin: 0,
-  });
-  export const title = style({
-    margin: 0,
-    fontSize: "1rem",
-    fontWeight: 800,
   });
   export const heading = style({
     display: "flex",

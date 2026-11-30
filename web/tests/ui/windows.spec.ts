@@ -116,3 +116,66 @@ test("Windows and Processes are pages within the same Daemon tab", async ({
   await expect(daemonTab).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(tabCount);
 });
+
+test("Daemon overview uses equal headings and two independently packed columns", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2400, height: 1000 });
+  await page.goto("/tests/fixtures/windows.html?daemon");
+  await page
+    .getByRole("navigation", { name: "Workbench tools" })
+    .getByRole("button", { name: "Daemon", exact: true })
+    .click();
+  const names = [
+    "Daemon information",
+    "Cluster",
+    "Clients",
+    "Windows and processes",
+    "RPC support",
+  ];
+  const regions = names.map((name) =>
+    page.getByRole("region", { name, exact: true }),
+  );
+  const style = await Promise.all(
+    regions.map((region) =>
+      region.getByRole("heading", { level: 2 }).evaluate((node) => {
+        const s = getComputedStyle(node);
+        return [s.fontSize, s.fontWeight, s.lineHeight, s.color];
+      }),
+    ),
+  );
+  expect(style.every((values) => values.join() === style[0]!.join())).toBe(
+    true,
+  );
+  const boxes = () =>
+    Promise.all(regions.map(async (region) => (await region.boundingBox())!));
+  await expect
+    .poll(async () => {
+      const [info, cluster, ...next] = await boxes();
+      if (!info || !cluster || next.some((rect) => !rect)) return false;
+      const columns = new Set(
+        [info, cluster, ...next].map((rect) => Math.round(rect.x)),
+      );
+      return (
+        columns.size === 2 &&
+        Math.abs(info.y - cluster.y) < 2 &&
+        next.some(
+          (rect) =>
+            rect.y < Math.max(info.y + info.height, cluster.y + cluster.height),
+        )
+      );
+    })
+    .toBe(true);
+  await page.setViewportSize({ width: 950, height: 1000 });
+  await expect
+    .poll(async () => {
+      const rects = await boxes();
+      return rects.every(
+        (rect, index) =>
+          Math.abs(rect.x - rects[0]!.x) < 2 &&
+          (index === 0 ||
+            rect.y >= rects[index - 1]!.y + rects[index - 1]!.height),
+      );
+    })
+    .toBe(true);
+});

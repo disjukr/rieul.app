@@ -508,7 +508,10 @@ test("daemon overview puts cluster beside basic info only when the pane is wide"
   await expect(page.getByText("Pairing expired or was revoked.")).toBeVisible();
   await page.evaluate(() => window.clusterFixture.poll());
   const cluster = page.getByRole("region", { name: "Cluster", exact: true });
-  const info = page.locator("dl").filter({ hasText: "Daemon instance ID" });
+  const info = page.getByRole("region", {
+    name: "Daemon information",
+    exact: true,
+  });
   await expect(cluster).toBeVisible();
   await expect(info).toBeVisible();
   await expect

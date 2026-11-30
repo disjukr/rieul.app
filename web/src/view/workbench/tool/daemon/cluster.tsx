@@ -30,6 +30,7 @@ import {
 import { Button } from "../../../ui/button.tsx";
 import { ModalDialog } from "../../../ui/dialog.tsx";
 import { ClusterTopology } from "./cluster-topology.tsx";
+import { daemonOverviewHeading } from "./overview-layout.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
 export function ClusterSection() {
   const session = useBunja(rpcSessionBunja),
@@ -308,7 +309,7 @@ export function ClusterSection() {
   }
   return (
     <section {...styles.section()} aria-label="Cluster">
-      {!topology() ? <h3 {...styles.heading()}>Cluster</h3> : null}
+      {!topology() ? <h2 {...daemonOverviewHeading()}>Cluster</h2> : null}
       {!topology() || status().message !== "Cluster access is ready." ? (
         <p role="status">{status().message}</p>
       ) : null}
@@ -513,12 +514,6 @@ namespace styles {
     display: "grid",
     gap: "8px",
     minWidth: "0",
-  });
-  export const heading = style({
-    margin: 0,
-    fontSize: "1rem",
-    fontWeight: 800,
-    color: theme.textSecondary,
   });
   export const actions = style({
     display: "flex",

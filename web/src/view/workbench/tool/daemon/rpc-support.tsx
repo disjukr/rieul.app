@@ -1,6 +1,7 @@
 import { createMemo } from "solid-js";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { summarizeRpcSupport } from "../../../../protocol/rpc-support.ts";
+import { daemonOverviewHeading } from "./overview-layout.tsx";
 
 export function RpcSupportSection(props: {
   supportedProcIds?: readonly number[];
@@ -8,7 +9,7 @@ export function RpcSupportSection(props: {
   const support = createMemo(() => summarizeRpcSupport(props.supportedProcIds));
   return (
     <section {...styles.section()} aria-label="RPC support">
-      <h2 {...styles.heading()}>RPC support</h2>
+      <h2 {...daemonOverviewHeading()}>RPC support</h2>
       <p {...styles.description()}>
         Supported RPCs out of those known to this client. This is protocol
         support, not feature quality or completeness.
@@ -119,20 +120,16 @@ export function RpcSupportSection(props: {
 }
 namespace styles {
   export const section = style({
-    marginTop: "24px",
+    display: "grid",
+    gap: "8px",
     minWidth: "0",
     color: theme.textPrimary,
-  });
-  export const heading = style({
-    fontSize: "16px",
-    fontWeight: 800,
-    marginBottom: "8px",
   });
   export const description = style({
     color: theme.textSecondary,
     fontSize: "13px",
     lineHeight: 1.5,
-    marginBottom: "16px",
+    margin: "0",
   });
   export const grid = style({
     display: "grid",
