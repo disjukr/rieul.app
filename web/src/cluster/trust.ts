@@ -101,9 +101,10 @@ export interface VerifiedCluster {
   members: Map<string, ClusterMember>;
   removedMembers: Map<string, { member: ClusterMember; prefix: ClusterHead }>;
   renewalEnabled: boolean;
+  labelsEnabled: boolean;
   grants: Map<
     string,
-    { client: Uint8Array; expires: number; issuer: Uint8Array }
+    { client: Uint8Array; expires: number; issuer: Uint8Array; label?: string }
   >;
   hashes: Uint8Array[];
 }
@@ -149,6 +150,15 @@ function mutation(raw: Uint8Array): CborValue[] {
     case 5:
       if (raw.length !== 49) fail();
       return [5, b(1, 33), n(33), n(41)];
+    case 6:
+      if (raw.length < 34 || raw.length > 289) fail();
+      return [
+        6,
+        b(1, 33),
+        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+          b(33, raw.length),
+        ),
+      ];
     default:
       return fail();
   }
@@ -184,7 +194,7 @@ export async function verifyHistory(
   ]);
   const grants = new Map<
     string,
-    { client: Uint8Array; expires: number; issuer: Uint8Array }
+    { client: Uint8Array; expires: number; issuer: Uint8Array; label?: string }
   >();
   const removedMembers: VerifiedCluster["removedMembers"] = new Map();
   const seen = new Set([hex(g.rootAdmissionId)]),
@@ -195,6 +205,7 @@ export async function verifyHistory(
     sequence = 0,
     previous = cluster;
   let renewalEnabled = false;
+  let labelsEnabled = false;
   const hashes = [cluster];
   for (const e of history.entries) {
     if (
@@ -332,6 +343,18 @@ export async function verifyHistory(
         renewalEnabled = true;
         break;
       }
+      case 6: {
+        const grant = grants.get(hex(target)) ?? fail();
+        const label = m[2] as string;
+        if (
+          grant.label !== undefined ||
+          /[\u0000-\u001f\u007f-\u009f]/.test(label)
+        )
+          fail();
+        grants.set(hex(target), { ...grant, label });
+        labelsEnabled = true;
+        break;
+      }
     }
     previous = await hash([encodeCbor(body), e.signature]);
     sequence = e.sequence;
@@ -355,7 +378,15 @@ export async function verifyHistory(
     )
       fail();
   }
-  return { head, members, removedMembers, renewalEnabled, grants, hashes };
+  return {
+    head,
+    members,
+    removedMembers,
+    renewalEnabled,
+    labelsEnabled,
+    grants,
+    hashes,
+  };
 }
 export function equalHead(a: ClusterHead, b: ClusterHead) {
   return (

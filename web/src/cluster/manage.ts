@@ -40,15 +40,16 @@ export async function joinCluster(target: WebTransport, source: Machine) {
       clusterId: state.head.clusterId,
     });
     const verified = await verifyHistory(history);
-    if (
-      verified.renewalEnabled &&
-      !(await rpc.getDaemonInfo(target)).supportedProcIds.includes(
-        ProcId.RenewClusterClientGrant,
+    if (verified.renewalEnabled || verified.labelsEnabled) {
+      const { supportedProcIds } = await rpc.getDaemonInfo(target);
+      if (
+        (verified.renewalEnabled &&
+          !supportedProcIds.includes(ProcId.RenewClusterClientGrant)) ||
+        (verified.labelsEnabled &&
+          !supportedProcIds.includes(ProcId.SetClusterClientLabel))
       )
-    )
-      throw new Error(
-        "Update this daemon before joining a cluster with renewable client approvals",
-      );
+        throw new Error("Update this daemon before joining this cluster");
+    }
     const current = await rpc.getClusterState(target);
     if (
       current.type !== "unaffiliated" &&

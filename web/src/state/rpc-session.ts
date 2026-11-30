@@ -31,7 +31,9 @@ import {
   getDaemonInfo,
   renewClientCredential,
   renewClusterClientGrant,
+  setClusterClientLabel,
   startPairing,
+  subscribeClients,
 } from "../protocol/generated/client.ts";
 import type {
   DaemonInfo,
@@ -50,7 +52,32 @@ import {
 import { MachineBaseUrlScope } from "./machine-scopes.ts";
 import { machineBunja, machineStoreBunja } from "./machine-store.ts";
 import type { Machine } from "./machines.ts";
+import { browserClientLabel, clusterDisplayLabel } from "./client-label.ts";
 import type { ConnectionState } from "./types.ts";
+// The first client-table event is an authenticated snapshot. Read the exact
+// direct ID before retiring it; never match cluster and local rows by label.
+async function readOwnPairingLabel(transport: WebTransport, clientId: string) {
+  const stream = subscribeClients(transport);
+  let cancelTimer: (() => void) | undefined;
+  try {
+    const event = await Promise.race([
+      stream.next(),
+      new Promise<undefined>((resolve) => {
+        const timer = setTimeout(resolve, 1000);
+        cancelTimer = () => clearTimeout(timer);
+      }),
+    ]);
+    return event && !event.done && event.value.type === "snapshot"
+      ? event.value.rows.find((row) => row.clientId === clientId)?.label
+      : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    cancelTimer?.();
+    void stream.return(undefined).catch(() => {});
+  }
+}
+
 const CLIENT_CREDENTIAL_RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DATAGRAM_PING_INTERVAL_MS = 5000;
 const DATAGRAM_PING_TIMEOUT_MS = 5000;
@@ -79,6 +106,7 @@ interface ManagedRpcSession {
   promotionInFlight?: boolean;
   clusterLifecycleInFlight?: boolean;
   clusterRenewRetryAt?: number;
+  clusterLabelRetryAt?: number;
   datagrams: DatagramRuntime;
   credentialRenewalStarted: boolean;
   renewalTimer?: ReturnType<typeof setInterval>;
@@ -950,6 +978,39 @@ function createRpcSessionController(
       const grant = verified.grants.get(hex(record.grantId));
       const now = Date.now();
       if (!grant || grant.expires * 1000 <= now || !current()) return;
+      async function withPrimary<T>(
+        operation: (transport: WebTransport) => Promise<T>,
+      ): Promise<T | undefined> {
+        const primaryId = hex(verified.head.primaryAdmissionId);
+        const member = verified.members.get(primaryId);
+        if (!member) return;
+        if (
+          primaryId === admissionId &&
+          session.authenticatedClientId === clusterIdentity(binding)
+        )
+          return operation(session.transport);
+        const primary = {
+          id: machine.id,
+          name: machine.name,
+          baseUrl: endpoint(member.endpoint),
+          cluster: { id: record.id, admissionId: primaryId },
+        };
+        const controller = new AbortController();
+        let fresh: WebTransport | undefined;
+        const timer = setTimeout(() => {
+          controller.abort();
+          if (fresh) closeProtocolWebTransport(fresh);
+        }, 10_000);
+        try {
+          fresh = await openWebTransport(primary, undefined, controller.signal);
+          await authenticateCluster(fresh, primary);
+          if (!current() || controller.signal.aborted) return;
+          return await operation(fresh);
+        } finally {
+          clearTimeout(timer);
+          if (fresh) closeProtocolWebTransport(fresh);
+        }
+      }
       if (
         info.supportedProcIds.includes(ProcId.RenewClusterClientGrant) &&
         (session.clusterRenewRetryAt ?? 0) <= now &&
@@ -958,50 +1019,47 @@ function createRpcSessionController(
       ) {
         session.clusterRenewRetryAt =
           now + (verified.renewalEnabled ? 60_000 : 300_000);
-        const primaryId = hex(verified.head.primaryAdmissionId);
-        const member = verified.members.get(primaryId);
-        if (member) {
-          if (
-            primaryId === admissionId &&
-            session.authenticatedClientId === clusterIdentity(binding)
-          ) {
-            const history = await renewClusterClientGrant(session.transport);
-            await verifyHistory(history, record.history);
-            record = await storeHistory(history, record.grantId);
-          } else {
-            const primary = {
-              id: machine.id,
-              name: machine.name,
-              baseUrl: endpoint(member.endpoint),
-              cluster: { id: record.id, admissionId: primaryId },
-            };
-            const controller = new AbortController();
-            let fresh: WebTransport | undefined;
-            const timer = setTimeout(() => {
-              controller.abort();
-              if (fresh) closeProtocolWebTransport(fresh);
-            }, 10_000);
-            try {
-              fresh = await openWebTransport(
-                primary,
-                undefined,
-                controller.signal,
-              );
-              await authenticateCluster(fresh, primary);
-              if (!current() || controller.signal.aborted) return;
-              const history = await renewClusterClientGrant(fresh);
-              await verifyHistory(history, record.history);
-              record = await storeHistory(history, record.grantId);
-            } finally {
-              clearTimeout(timer);
-              if (fresh) closeProtocolWebTransport(fresh);
-            }
-          }
+        const history = await withPrimary((transport) =>
+          renewClusterClientGrant(transport),
+        );
+        if (history) {
+          await verifyHistory(history, record.history);
+          record = await storeHistory(history, record.grantId);
           if (!current()) return;
           if (record.history) {
             verified = await verifyHistory(record.history);
             await env.applyCluster(record);
           }
+        }
+      }
+      if (
+        current() &&
+        grant.label === undefined &&
+        info.supportedProcIds.includes(ProcId.SetClusterClientLabel) &&
+        (session.clusterLabelRetryAt ?? 0) <= now
+      ) {
+        session.clusterLabelRetryAt = now + 300_000;
+        try {
+          const pairedLabel =
+            session.localPairing &&
+            machine.clientId &&
+            session.authenticatedClientId === machine.clientId
+              ? await readOwnPairingLabel(session.transport, machine.clientId)
+              : undefined;
+          if (!current()) return;
+          const label = clusterDisplayLabel(
+            pairedLabel || browserClientLabel(),
+          );
+          const history = await withPrimary((transport) =>
+            setClusterClientLabel(transport, { label }),
+          );
+          if (history && current()) {
+            await verifyHistory(history, record.history);
+            record = await storeHistory(history, record.grantId);
+            if (current()) await env.applyCluster(record);
+          }
+        } catch {
+          // Display metadata must not block activation or promotion on mixed versions.
         }
       }
       if (

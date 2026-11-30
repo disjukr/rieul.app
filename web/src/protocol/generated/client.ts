@@ -125,6 +125,7 @@ import {
   setDaemonNameProc,
   renewClusterClientGrantProc,
   getClusterHealthProc,
+  setClusterClientLabelProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -250,6 +251,7 @@ import type {
   SelectExistingDesktopReq,
   SetAgentSessionConfigReq,
   SetAgentSessionConfigRes,
+  SetClusterClientLabelReq,
   SetDaemonNameReq,
   SetDesktopControlReq,
   SetDesktopQualityReq,
@@ -748,4 +750,8 @@ export function renewClusterClientGrant(transport: WebTransport): Promise<Cluste
 
 export function getClusterHealth(transport: WebTransport): Promise<ClusterHealth> {
   return callUnary(transport, getClusterHealthProc, undefined);
+}
+
+export function setClusterClientLabel(transport: WebTransport, request: SetClusterClientLabelReq): Promise<ClusterHistory> {
+  return callUnary(transport, setClusterClientLabelProc, request);
 }

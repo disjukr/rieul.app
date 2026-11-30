@@ -12,6 +12,7 @@ pub(super) fn is_cluster_proc(proc: u64) -> bool {
                 | ProcId::GetDetachedClientChallenge
                 | ProcId::FinalizeClusterClientPromotion
                 | ProcId::RenewClusterClientGrant
+                | ProcId::SetClusterClientLabel
                 | ProcId::ReadClusterJoinHistory
                 | ProcId::ConfigureClusterJoinSync
                 | ProcId::GetClusterRevocationIssues
@@ -526,6 +527,35 @@ mod tests {
             raw_join_call(&session, ProcId::RenewClusterClientGrant, None).await,
             ReqResMessage::ResponseUnaryOk { payload: Some(replay) } if replay == bytes
         ));
+        let label = SetClusterClientLabelReq { label: "Chrome on Windows".into() };
+        assert!(matches!(
+            f.unary(ProcId::SetClusterClientLabel, Some(label.encode())).await,
+            ReqResMessage::ResponseUnaryError { .. }
+        ), "a direct session must not label a cluster grant");
+        assert!(matches!(
+            runtime::label::register(&path, &principal, &label.label, Some([0; 32])),
+            Err(RuntimeError::Conflict),
+        ));
+        assert!(matches!(
+            runtime::label::register(&path, &principal, "bad\0label", None),
+            Err(RuntimeError::InvalidState),
+        ));
+        let ReqResMessage::ResponseUnaryOk { payload: Some(named) } =
+            raw_join_call(&session, ProcId::SetClusterClientLabel, Some(label.encode())).await
+        else {
+            panic!("verified primary should accept this grant's label")
+        };
+        let named_history = ClusterHistory::decode(&named).unwrap();
+        assert_eq!(named_history.head.sequence, renewed.head.sequence + 1);
+        let change = &named_history.entries.last().unwrap().mutation;
+        assert_eq!(change[0], 6);
+        assert_eq!(&change[1..33], proof.grant_id.as_slice());
+        assert_eq!(&change[33..], label.label.as_bytes());
+        let changed_label = SetClusterClientLabelReq { label: "Other label".into() };
+        assert!(matches!(
+            raw_join_call(&session, ProcId::SetClusterClientLabel, Some(changed_label.encode())).await,
+            ReqResMessage::ResponseUnaryOk { payload: Some(replay) } if replay == named
+        ), "registration may not overwrite a label or consume additional journal entries");
         let wrong = FinalizeClusterClientPromotionReq {
             client_id: other.client_id,
             client_secret: direct.client_secret.clone(),

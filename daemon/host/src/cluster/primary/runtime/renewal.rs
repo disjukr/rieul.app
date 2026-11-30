@@ -39,6 +39,10 @@ pub(crate) fn compatibility_check(
     if has_renewal(&entries) {
         return Ok(None);
     }
+    Ok(Some(compatibility_plan(&node, &state)?))
+}
+
+pub(super) fn compatibility_plan(node: &Node, state: &State) -> Result<CompatibilityCheck, RuntimeError> {
     let peers = state
         .members
         .iter()
@@ -54,11 +58,11 @@ pub(crate) fn compatibility_check(
             ))
         })
         .collect::<Result<_, RuntimeError>>()?;
-    Ok(Some(CompatibilityCheck {
+    Ok(CompatibilityCheck {
         head: state.head,
         cluster: state.cluster,
         peers,
-    }))
+    })
 }
 
 pub(crate) fn renew(

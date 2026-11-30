@@ -594,3 +594,14 @@ union ClusterPeerHealthStatus {
   @ id - 4
   NotChecked,
 }
+
+// A live cluster client can register its display-only label once per grant.
+// The primary checks member compatibility before journaling the first label.
+@ id - 119
+@ stream - unary
+proc SetClusterClientLabel = SetClusterClientLabelReq -> ClusterHistory throws ClusterError
+
+struct SetClusterClientLabelReq {
+  @ id - 1
+  label: string,
+}

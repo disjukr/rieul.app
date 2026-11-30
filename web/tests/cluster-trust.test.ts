@@ -117,3 +117,37 @@ test("signed HTTPS default port survives machine persistence without becoming po
   saveMachines(loadMachines(storage), storage);
   assert.equal(loadMachines(storage)[0].baseUrl, "https://fixture.test");
 });
+
+test("an authenticated journal label backfills only its existing grant", async () => {
+  const f = await fixture();
+  await f.admit();
+  const adopted = await f.adopt();
+  assert.equal(
+    (await verifyHistory(adopted)).grants.get(hex(id(5)))?.label,
+    undefined,
+  );
+  const named = await f.label("Chrome · Windows");
+  const verified = await verifyHistory(named, adopted);
+  assert.equal(verified.labelsEnabled, true);
+  assert.equal(verified.grants.size, 1);
+  assert.equal(verified.grants.get(hex(id(5)))?.label, "Chrome · Windows");
+  const changed = structuredClone(named);
+  changed.entries.at(-1)!.mutation[33] ^= 1;
+  await assert.rejects(verifyHistory(changed, adopted));
+  await f.label("second label");
+  await assert.rejects(verifyHistory(f.history, named));
+});
+
+test("signed labels still require a known grant and valid display text", async () => {
+  for (const [label, grant] of [
+    ["unknown grant", id(99)],
+    ["bad\nlabel", id(5)],
+    ["a".repeat(257), id(5)],
+  ] as const) {
+    const f = await fixture();
+    await f.admit();
+    await f.adopt();
+    await f.label(label, grant);
+    await assert.rejects(verifyHistory(f.history));
+  }
+});

@@ -119,6 +119,7 @@ export enum ProcId {
   SetDaemonName = 116,
   RenewClusterClientGrant = 117,
   GetClusterHealth = 118,
+  SetClusterClientLabel = 119,
 }
 
 export interface SubscribeWindowDetailReq {
@@ -1831,6 +1832,10 @@ export type ClusterPeerHealthStatus =
   | { type: "unverified" }
   | { type: "notChecked" }
 ;
+
+export interface SetClusterClientLabelReq {
+  label: string;
+}
 
 export interface CreateAgentProjectReq {
   rootPath: string;
@@ -3841,6 +3846,18 @@ export const getClusterHealthProc: ProcCodec<undefined, ClusterHealth, ClusterEr
   decodeError: decodeClusterErrorValue,
 };
 
+export const setClusterClientLabelProc: ProcCodec<SetClusterClientLabelReq, ClusterHistory, ClusterError> = {
+  id: ProcId.SetClusterClientLabel,
+  name: "SetClusterClientLabel",
+  stream: "unary",
+  requestType: "SetClusterClientLabelReq",
+  responseType: "ClusterHistory",
+  errorType: "ClusterError",
+  encodeRequest: encodeSetClusterClientLabelReqValue,
+  decodeResponse: decodeClusterHistoryValue,
+  decodeError: decodeClusterErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -3958,6 +3975,7 @@ export const procs = {
   [ProcId.SetDaemonName]: setDaemonNameProc,
   [ProcId.RenewClusterClientGrant]: renewClusterClientGrantProc,
   [ProcId.GetClusterHealth]: getClusterHealthProc,
+  [ProcId.SetClusterClientLabel]: setClusterClientLabelProc,
 } as const;
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -11342,6 +11360,19 @@ export function decodeClusterPeerHealthStatusValue(value: CborValue): ClusterPee
   throw new Error(`unknown ClusterPeerHealthStatus variant ${variantId}`);
 }
 
+export function encodeSetClusterClientLabelReqValue(value: SetClusterClientLabelReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.label, "SetClusterClientLabelReq.label")));
+  return fields;
+}
+
+export function decodeSetClusterClientLabelReqValue(value: CborValue): SetClusterClientLabelReq {
+  const fields = expectMap(value);
+  return {
+    label: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+  };
+}
+
 export function encodeCreateAgentProjectReqValue(value: CreateAgentProjectReq): CborValue {
   const fields = new Map<number, CborValue>();
   fields.set(1, text(required(value.rootPath, "CreateAgentProjectReq.rootPath")));
@@ -15690,6 +15721,12 @@ function defaultClusterPeerHealth(): ClusterPeerHealth {
 function defaultClusterPeerHealthStatus(): ClusterPeerHealthStatus {
   return {
     type: "reachable",
+  };
+}
+
+function defaultSetClusterClientLabelReq(): SetClusterClientLabelReq {
+  return {
+    label: "",
   };
 }
 

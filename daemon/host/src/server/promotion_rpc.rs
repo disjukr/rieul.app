@@ -50,6 +50,50 @@ impl HostRpcHandler {
         })
     }
 
+    pub(super) fn set_cluster_client_label_rpc<'a>(
+        &'a mut self,
+        request: rieul_daemon_core::generated::rpc::SetClusterClientLabelReq,
+    ) -> RpcHandlerFuture<'a, Result<UnaryRpcOutcome>> {
+        Box::pin(async move {
+            let proc = ProcId::SetClusterClientLabel.as_u64();
+            let Some((path, principal)) = self.session_state.lock().await.cluster_principal.clone()
+            else {
+                return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
+            };
+            let result = async {
+                let check_path = path.clone();
+                let check_principal = principal.clone();
+                let check = tokio::task::spawn_blocking(move || {
+                    runtime::label::compatibility_check(&check_path, &check_principal)
+                })
+                .await
+                .map_err(|_| RuntimeError::Storage)??;
+                if let Some(check) = &check {
+                    runtime::worker::verify_cluster_capability(check, ProcId::SetClusterClientLabel).await?;
+                }
+                tokio::task::spawn_blocking(move || {
+                    runtime::label::register(&path, &principal, request.label.trim(), check.map(|plan| plan.head))
+                })
+                .await
+                .map_err(|_| RuntimeError::Storage)?
+            }
+            .await;
+            Ok(match result {
+                Ok(history) => RpcResponse::SetClusterClientLabel(history).into(),
+                Err(RuntimeError::Unauthorized) => UnaryRpcOutcome::Message(unauthorized_message(proc)),
+                Err(RuntimeError::PrimaryUnavailable) => UnaryRpcOutcome::Message(error_message(
+                    proc, "primary_unavailable", "Primary or an active member is unavailable",
+                )),
+                Err(RuntimeError::Conflict) => UnaryRpcOutcome::Message(error_message(
+                    proc, "conflict", "Cluster history changed during compatibility check",
+                )),
+                Err(_) => UnaryRpcOutcome::Message(error_message(
+                    proc, "invalid_state", "The client label or cluster state is not supported",
+                )),
+            })
+        })
+    }
+
     pub(super) fn renew_cluster_client_grant_rpc<'a>(
         &'a mut self,
         _: (),
@@ -69,7 +113,7 @@ impl HostRpcHandler {
                 .await
                 .map_err(|_| RuntimeError::Storage)??;
                 if let Some(check) = &checked {
-                    runtime::worker::verify_renewal_capabilities(check).await?;
+                    runtime::worker::verify_cluster_capability(check, ProcId::RenewClusterClientGrant).await?;
                 }
                 tokio::task::spawn_blocking(move || {
                     runtime::renewal::renew(&path, &principal, checked.map(|plan| plan.head))

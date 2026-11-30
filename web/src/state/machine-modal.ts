@@ -1,3 +1,4 @@
+import { browserClientLabel } from "./client-label.ts";
 import {
   createSignal,
   createMemo,
@@ -350,7 +351,4 @@ function createPairingConfirmationCode(): string {
   const bytes = new Uint8Array(1);
   crypto.getRandomValues(bytes);
   return (bytes[0] % 100).toString().padStart(2, "0");
-}
-function browserClientLabel(): string {
-  return globalThis.navigator?.userAgent.trim() || "web";
 }

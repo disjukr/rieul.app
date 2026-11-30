@@ -236,3 +236,34 @@ test("Clients combines direct and cluster access while keeping removal scoped", 
   ).toBe(true);
   await page.screenshot({ path: "tmp/cluster-management-narrow.png" });
 });
+
+test("Clients uses the name supplied by an authenticated cluster client", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/cluster.html");
+  await page.evaluate(async () => {
+    const fixture = (
+      window as unknown as {
+        clusterFixture: {
+          management(transition: "active", label: string): Promise<void>;
+        };
+      }
+    ).clusterFixture;
+    await fixture.management("active", "Chrome on Windows");
+  });
+  const clients = page.getByRole("region", { name: "Clients", exact: true });
+  const row = clients.getByRole("article", {
+    name: "Chrome on Windows",
+    exact: true,
+  });
+  await expect(
+    row.getByText("Chrome on Windows", { exact: true }),
+  ).toBeVisible();
+  await expect(row.getByText("Cluster access", { exact: true })).toBeVisible();
+  await expect(
+    row.getByRole("button", { name: "Remove Chrome on Windows" }),
+  ).toBeVisible();
+  await expect(
+    clients.getByRole("article", { name: /Cluster client/ }),
+  ).toHaveCount(0);
+});

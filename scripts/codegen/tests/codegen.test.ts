@@ -100,7 +100,8 @@ const rustBaseline = {
   "socket-wire":
     "72af8be28ae16e56d51180ab97c92e6884d7f25a810570e02e7bacf8b3b61109",
   // Additive display inventory, bidi dispatcher, and socket proxy associations; existing tags unchanged.
-    rpc: "2cf3980f008795f72865519a57607bb7edb2fdde4c091e9ccf0478572f4a4ca0",
+  // Additive cluster client display-label procedure at ID 119.
+  rpc: "c194158e97660820dfe1b9250bd8eadde09d0ad001bc4294e7e78dc9ae9101ac",
   // Additive user-session Recycle Bin procedure at ID 16; existing tags unchanged.
   ipc: "231ffe64f1498a8f5cf1bc553a0b8f1f5cee14c264f07efb22cbb0d90c8a01bf",
 };

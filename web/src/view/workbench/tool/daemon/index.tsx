@@ -836,7 +836,9 @@ export function ClientsSection(props: ClientsSectionProps) {
                     const grant = () => cluster.grants()?.get(id);
                     return (
                       <ClientAccessRow
-                        label={`Cluster client ${id.slice(0, 12)}`}
+                        label={
+                          grant()?.label ?? `Cluster client ${id.slice(0, 12)}`
+                        }
                         id={id}
                         scope="Cluster"
                         current={cluster.currentGrant() === id}

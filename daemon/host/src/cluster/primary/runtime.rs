@@ -6,6 +6,7 @@ pub(crate) mod join;
 pub(crate) mod health;
 pub(crate) mod peer;
 pub(crate) mod renewal;
+pub(crate) mod label;
 pub(crate) mod worker;
 use super::*;
 use rieul_daemon_core::generated::rpc::*;

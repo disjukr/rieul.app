@@ -598,6 +598,7 @@ mod tests {
                 state.grants.insert(
                     [i; 32],
                     Grant {
+                        label: None,
                         client: [9; 32],
                         expires: (now() + 3600) as u64,
                     },

@@ -26,10 +26,12 @@ Object.assign(window, {
     localRemovals,
     async management(
       transition: "active" | "sealed" | "awaitingActivation" | "replica",
+      label?: string,
     ) {
       const f = await fixture();
       await f.admit();
       await f.adopt();
+      if (label !== undefined) await f.label(label);
       const history = f.history;
       setStatus({
         supported: true,

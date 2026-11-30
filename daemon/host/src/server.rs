@@ -1346,6 +1346,7 @@ fn build_rpc_handlers(
             .begin_cluster_client_adoption(HostRpcHandler::begin_cluster_client_adoption_rpc)
             .finalize_cluster_client_promotion(HostRpcHandler::finalize_cluster_client_promotion_rpc)
             .renew_cluster_client_grant(HostRpcHandler::renew_cluster_client_grant_rpc)
+            .set_cluster_client_label(HostRpcHandler::set_cluster_client_label_rpc)
             .complete_cluster_client_adoption(HostRpcHandler::complete_cluster_client_adoption_rpc)
             .get_cluster_client_adoption(HostRpcHandler::get_cluster_client_adoption_rpc)
             .adopt_cluster_client(HostRpcHandler::adopt_cluster_client_rpc)

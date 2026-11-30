@@ -148,8 +148,9 @@ pub(crate) async fn join_exchange(
     .map_err(|_| RuntimeError::PrimaryUnavailable)?
 }
 
-pub(crate) async fn verify_renewal_capabilities(
+pub(crate) async fn verify_cluster_capability(
     check: &renewal::CompatibilityCheck,
+    required_proc: ProcId,
 ) -> Result<(), RuntimeError> {
     if check.peers.is_empty() {
         return Ok(());
@@ -169,7 +170,7 @@ pub(crate) async fn verify_renewal_capabilities(
                         .map_err(|_| RuntimeError::InvalidProof)?;
                 if !info
                     .supported_proc_ids
-                    .contains(&ProcId::RenewClusterClientGrant.as_u64())
+                    .contains(&required_proc.as_u64())
                 {
                     return Err(RuntimeError::InvalidState);
                 }

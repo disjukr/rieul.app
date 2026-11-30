@@ -153,6 +153,12 @@ export async function fixture() {
       ),
     );
   }
+  async function label(label: string, grant = id(5)) {
+    return append(
+      [6, grant, label],
+      concat(new Uint8Array([6]), grant, new TextEncoder().encode(label)),
+    );
+  }
   return {
     root,
     member,
@@ -160,6 +166,7 @@ export async function fixture() {
     append,
     admit,
     adopt,
+    label,
     get history() {
       return history;
     },

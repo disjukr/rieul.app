@@ -76,6 +76,7 @@ enum Mutation {
         previous_expires: u64,
         expires: u64,
     },
+    Label { grant: Id, label: String },
     Transfer {
         id: Id,
         key: Id,
@@ -120,6 +121,7 @@ impl Mutation {
             Self::Renew { grant, previous_expires, expires } => vec![
                 Value::U64(5), b(grant), Value::U64(*previous_expires), Value::U64(*expires),
             ],
+            Self::Label { grant, label } => vec![Value::U64(6), b(grant), Value::Text(label.clone())],
             Self::Transfer {
                 id,
                 key,
@@ -174,6 +176,7 @@ impl Mutation {
             Self::Renew { grant, previous_expires, expires } => [
                 &[5][..], &grant[..], &previous_expires.to_be_bytes()[..], &expires.to_be_bytes()[..],
             ].concat(),
+            Self::Label { grant, label } => [&[6][..], &grant[..], label.as_bytes()].concat(),
             Self::Transfer {
                 id,
                 key,
@@ -226,6 +229,10 @@ impl Mutation {
                 grant: bytes[1..33].try_into().unwrap(),
                 previous_expires: u64::from_be_bytes(bytes[33..41].try_into().unwrap()),
                 expires: u64::from_be_bytes(bytes[41..49].try_into().unwrap()),
+            }),
+            (Some(6), 34..=289) => Ok(Self::Label {
+                grant: bytes[1..33].try_into().unwrap(),
+                label: std::str::from_utf8(&bytes[33..]).map_err(|_| Error::Invalid)?.to_owned(),
             }),
             _ => Err(Error::Invalid),
         }
@@ -343,7 +350,12 @@ fn issuer_adoption_body(
 struct Grant {
     client: Id,
     expires: u64,
+    label: Option<String>,
 }
+fn valid_client_label(label: &str) -> bool {
+    !label.is_empty() && label.len() <= 256 && !label.chars().any(char::is_control)
+}
+
 fn verify(public: Id, body: &[u8], sig: &[u8]) -> Result<(), Error> {
     signature::UnparsedPublicKey::new(&signature::ED25519, public)
         .verify(body, sig)
@@ -464,6 +476,7 @@ impl State {
                     Grant {
                         client: *client,
                         expires: *expires,
+                        label: None,
                     },
                 );
             }
@@ -481,6 +494,13 @@ impl State {
                     return Err(Error::Invalid);
                 }
                 current.expires = *expires;
+            }
+            Mutation::Label { grant, label } => {
+                let current = self.grants.get_mut(grant).ok_or(Error::Invalid)?;
+                if current.label.is_some() || !valid_client_label(label) {
+                    return Err(Error::Invalid);
+                }
+                current.label = Some(label.clone());
             }
             Mutation::Transfer {
                 id,
