@@ -7,6 +7,9 @@ $catalog = New-Object 'System.Collections.Generic.List[object]'
 $registered = @{}
 $icons = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
 $fixed = New-Object 'System.Collections.Generic.Dictionary[string,bool]' ([StringComparer]::OrdinalIgnoreCase)
+$handlerByProgId = @{}
+$typesByExecutable = @{}
+$registry = @{ HKCU = [Microsoft.Win32.Registry]::CurrentUser; HKLM = [Microsoft.Win32.Registry]::LocalMachine }
 $checkedPaths = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)
 
 function LocalPath([string] $path) {
@@ -70,52 +73,79 @@ function AddApp([string] $name,[string] $identity,[string] $location,[string] $i
 function WriteRow($row) {
     [Console]::WriteLine((ConvertTo-Json -InputObject $row -Depth 4 -Compress))
 }
-function DefaultValue([string] $key) {
-    $entry = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
-    if ($null -ne $entry) { $entry.GetValue('') }
+function OpenKey([string] $path) {
+    try { return $registry[$path.Substring(0,4)].OpenSubKey($path.Substring(6)) }
+    catch {}
+}
+function DefaultValue([string] $path) {
+    $entry = OpenKey $path
+    if ($null -eq $entry) { return }
+    try { return $entry.GetValue('') } finally { $entry.Dispose() }
 }
 function ExeTypes([string] $exe) {
     if (-not $exe) { return }
     $base = [IO.Path]::GetFileName($exe)
-    foreach ($class in @('HKCU:\Software\Classes','HKLM:\Software\Classes')) {
-        $types = Get-Item -LiteralPath "$class\Applications\$base\SupportedTypes" -ErrorAction SilentlyContinue
-        if ($null -ne $types) { $types.GetValueNames() }
+    if (-not $typesByExecutable.ContainsKey($base)) {
+        $typesByExecutable[$base] = @(
+            foreach ($class in @('HKCU:\Software\Classes','HKLM:\Software\Classes')) {
+                $types = OpenKey "$class\Applications\$base\SupportedTypes"
+                if ($null -ne $types) {
+                    try { $types.GetValueNames() } finally { $types.Dispose() }
+                }
+            }
+        )
     }
+    return $typesByExecutable[$base]
 }
-
-function ReadRegisteredTypes {
-    foreach ($registryRoot in @('HKCU:\Software','HKLM:\Software','HKLM:\Software\WOW6432Node')) {
-        $applications = Get-Item -LiteralPath "$registryRoot\RegisteredApplications"
-        if ($null -eq $applications) { continue }
-        foreach ($appName in ($applications.GetValueNames() | Select-Object -First 384)) {
-            if ($elapsed.Elapsed.TotalSeconds -ge 18) { break }
-            $capSubKey = [string] $applications.GetValue($appName)
-            if ($capSubKey -notmatch '(?i)^Software\\[^:/*?]+$' -or $capSubKey -match '(?:^|\\)\.\.(?:\\|$)') { continue }
-            $hive = $registryRoot.Substring(0,5)
-            $capPath = "$hive\$capSubKey"
-            $cap = Get-Item -LiteralPath $capPath
-            $assoc = Get-Item -LiteralPath "$capPath\FileAssociations"
-            if ($null -eq $cap -or $null -eq $assoc) { continue }
-            $exe = ExeFrom ([string]$cap.GetValue('ApplicationIcon'))
-            foreach ($extension in ($assoc.GetValueNames() | Select-Object -First 64)) {
-                if ($elapsed.Elapsed.TotalSeconds -ge 18) { break }
-                $progId = [string] $assoc.GetValue($extension)
-                $handler = $exe
-                if (-not $handler -and $progId -match '^[a-zA-Z0-9_.-]{1,256}$') {
-                    foreach ($class in @('HKCU:\Software\Classes','HKLM:\Software\Classes')) {
-                        $handler = ExeFrom ([string](DefaultValue "$class\$progId\shell\open\command"))
-                        if ($handler) { break }
-                    }
-                }
-                if ($handler) {
-                    if (-not $registered.ContainsKey($handler)) { $registered[$handler] = @() }
-                    $registered[$handler] += $extension
-                }
+function HandlerForProgId([string] $progId) {
+    if (-not $handlerByProgId.ContainsKey($progId)) {
+        $handlerByProgId[$progId] = ''
+        foreach ($class in @('HKCU:\Software\Classes','HKLM:\Software\Classes')) {
+            $handler = ExeFrom ([string](DefaultValue "$class\$progId\shell\open\command"))
+            if ($handler) {
+                $handlerByProgId[$progId] = $handler
+                break
             }
         }
     }
+    return $handlerByProgId[$progId]
 }
-
+function ReadRegisteredTypes {
+    foreach ($registryRoot in @('HKCU:\Software','HKLM:\Software','HKLM:\Software\WOW6432Node')) {
+        $applications = OpenKey "$registryRoot\RegisteredApplications"
+        if ($null -eq $applications) { continue }
+        try {
+            foreach ($appName in ($applications.GetValueNames() | Select-Object -First 384)) {
+                if ($elapsed.Elapsed.TotalSeconds -ge 18) { break }
+                $capSubKey = [string] $applications.GetValue($appName)
+                if ($capSubKey -notmatch '(?i)^Software\\[^:/*?]+$' -or $capSubKey -match '(?:^|\\)\.\.(?:\\|$)') { continue }
+                $hive = $registryRoot.Substring(0,5)
+                $capPath = "$hive\$capSubKey"
+                $cap = OpenKey $capPath
+                $assoc = OpenKey "$capPath\FileAssociations"
+                try {
+                    if ($null -eq $cap -or $null -eq $assoc) { continue }
+                    $exe = ExeFrom ([string]$cap.GetValue('ApplicationIcon'))
+                    foreach ($extension in ($assoc.GetValueNames() | Select-Object -First 64)) {
+                        if ($elapsed.Elapsed.TotalSeconds -ge 18) { break }
+                        $progId = [string] $assoc.GetValue($extension)
+                        $handler = $exe
+                        if (-not $handler -and $progId -match '^[a-zA-Z0-9_.-]{1,256}$') {
+                            $handler = HandlerForProgId $progId
+                        }
+                        if ($handler) {
+                            if (-not $registered.ContainsKey($handler)) { $registered[$handler] = New-Object 'System.Collections.Generic.List[string]' }
+                            $registered[$handler].Add($extension)
+                        }
+                    }
+                } finally {
+                    if ($null -ne $cap) { $cap.Dispose() }
+                    if ($null -ne $assoc) { $assoc.Dispose() }
+                }
+            }
+        } finally { $applications.Dispose() }
+    }
+}
 
 # Use only installed registrations for membership. Paths, file handlers and
 # icons enrich those registrations; Start shortcuts and App Paths do not add apps.

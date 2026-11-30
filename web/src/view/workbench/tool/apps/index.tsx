@@ -6,6 +6,7 @@ import {
   For,
   onCleanup,
   Show,
+  untrack,
 } from "solid-js";
 import {
   addCustomApp,
@@ -32,6 +33,8 @@ import { Button } from "../../../ui/button.tsx";
 import { TextField } from "../../../ui/field.tsx";
 import { IconButton } from "../../../ui/icon-button.tsx";
 
+import { readCachedApps, writeCachedApps } from "./catalog-cache.ts";
+
 export function AppsTool() {
   const session = useBunja(rpcSessionBunja);
   const machines = useBunja(machineStoreBunja);
@@ -45,8 +48,14 @@ export function AppsTool() {
       const ids = daemon.daemonInfo.supportedProcIds;
       if (!ids.includes(ProcId.ListApps)) return undefined;
       return {
-        machineId: machine.id,
-        instanceId: daemon.daemonInfo.instanceId,
+        cacheKey: JSON.stringify([
+          machine.id,
+          machine.baseUrl,
+          machine.clientId,
+          machine.cluster,
+          machine.detached,
+          daemon.daemonInfo.instanceId,
+        ]),
         rpc: session(),
         add: ids.includes(ProcId.AddCustomApp),
         remove: ids.includes(ProcId.RemoveCustomApp),
@@ -57,8 +66,7 @@ export function AppsTool() {
         a === b ||
         (!!a &&
           !!b &&
-          a.machineId === b.machineId &&
-          a.instanceId === b.instanceId &&
+          a.cacheKey === b.cacheKey &&
           a.rpc === b.rpc &&
           a.add === b.add &&
           a.remove === b.remove),
@@ -80,8 +88,10 @@ export function AppsTool() {
         keyed
         fallback={
           <>
-            <h2 {...styles.heading()}>Apps</h2>
-            <p role="status" {...styles.muted()}>
+            <header {...styles.header()}>
+              <h2 {...styles.heading()}>Apps</h2>
+            </header>
+            <p role="status" {...styles.empty()}>
               {status()}
             </p>
           </>
@@ -89,6 +99,7 @@ export function AppsTool() {
       >
         {(current) => (
           <AppsCatalog
+            cacheKey={current.cacheKey}
             add={current.add}
             remove={current.remove}
             transport={() => current.rpc.webTransport()}
@@ -101,17 +112,20 @@ export function AppsTool() {
 }
 
 function AppsCatalog(props: {
+  cacheKey: string;
   add: boolean;
   remove: boolean;
   transport: () => Promise<WebTransport>;
   isCurrent: () => boolean;
 }) {
-  const [apps, setApps] = createSignal<AppEntry[]>();
+  const cacheKey = untrack(() => props.cacheKey);
+  const [apps, setApps] = createSignal(readCachedApps(cacheKey));
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const [showForm, setShowForm] = createSignal(false);
   const [pendingRemove, setPendingRemove] = createSignal<AppEntry>();
   const [filter, setFilter] = createSignal("");
+  let scrollBody: HTMLDivElement | undefined;
   let alive = true;
   onCleanup(() => {
     alive = false;
@@ -148,7 +162,16 @@ function AppsCatalog(props: {
 
   async function fetchApps(transport: WebTransport) {
     const result = await listApps(transport);
-    if (current()) setApps(result.apps);
+    if (current()) saveApps(result.apps);
+  }
+
+  function saveApps(next?: AppEntry[]) {
+    setApps(next);
+    writeCachedApps(cacheKey, next);
+  }
+
+  function scrollToStart() {
+    if (scrollBody) scrollBody.scrollTop = 0;
   }
 
   function refresh() {
@@ -161,9 +184,12 @@ function AppsCatalog(props: {
 
   function register(request: AddCustomAppReq) {
     void run(async (transport) => {
-      await addCustomApp(transport, request);
+      const app = await addCustomApp(transport, request);
       if (!current()) return;
       setShowForm(false);
+      const previous = apps();
+      if (previous)
+        saveApps([...previous.filter((entry) => entry.id !== app.id), app]);
       await fetchApps(transport);
     });
   }
@@ -175,6 +201,7 @@ function AppsCatalog(props: {
       await removeCustomApp(transport, { id: app.id });
       if (!current()) return;
       setPendingRemove(undefined);
+      if (apps()) saveApps(apps()!.filter((entry) => entry.id !== app.id));
       await fetchApps(transport);
     });
   }
@@ -182,174 +209,187 @@ function AppsCatalog(props: {
   return (
     <>
       <header {...styles.header()}>
-        <h2 {...styles.heading()}>Apps</h2>
-        <div {...styles.actions()}>
-          <IconButton
-            aria-label="Refresh apps"
-            title="Refresh apps"
-            disabled={busy()}
-            onClick={refresh}
-          >
-            <RefreshCw size={15} aria-hidden="true" />
-          </IconButton>
-          <Show when={props.add && !showForm()}>
-            <Button
-              size="sm"
+        <div {...styles.toolbar()}>
+          <h2 {...styles.heading()}>Apps</h2>
+          <div {...styles.actions()}>
+            <IconButton
+              aria-label="Refresh apps"
+              title="Refresh apps"
               disabled={busy()}
-              onClick={() => {
-                setPendingRemove(undefined);
-                setShowForm(true);
-              }}
+              onClick={refresh}
             >
-              <Plus size={15} aria-hidden="true" />
-              Add custom app
-            </Button>
-          </Show>
-        </div>
-      </header>
-      <Show when={error()}>
-        <p role="alert" {...styles.error()}>
-          {error()}
-        </p>
-      </Show>
-      <Show when={showForm()}>
-        <AddAppForm
-          busy={busy()}
-          onCancel={() => setShowForm(false)}
-          onAdd={register}
-        />
-      </Show>
-      <Show when={pendingRemove()} keyed>
-        {(app) => (
-          <div {...styles.panel()} role="group" aria-label="Remove custom app">
-            <span>
-              Remove <strong>{app.name}</strong> from Apps? Its files will not
-              be deleted.
-            </span>
-            <div {...styles.actions()}>
+              <RefreshCw size={15} aria-hidden="true" />
+            </IconButton>
+            <Show when={props.add && !showForm()}>
               <Button
                 size="sm"
                 disabled={busy()}
-                onClick={() => setPendingRemove(undefined)}
+                onClick={() => {
+                  setPendingRemove(undefined);
+                  setShowForm(true);
+                  scrollToStart();
+                }}
               >
-                Cancel
+                <Plus size={15} aria-hidden="true" />
+                Add custom app
               </Button>
-              <Button
-                size="sm"
-                tone="danger"
-                disabled={busy()}
-                onClick={remove}
-              >
-                Remove
-              </Button>
-            </div>
+            </Show>
           </div>
-        )}
-      </Show>
-      <Show when={apps()?.length}>
-        <TextField
-          label="Search apps"
-          type="search"
-          value={filter()}
-          onInput={(event) => setFilter(event.currentTarget.value)}
-        />
-      </Show>
-      <Show when={busy() && !apps()}>
-        <p role="status" {...styles.muted()}>
-          Loading apps…
-        </p>
-      </Show>
-      <Show when={apps() && !visible().length}>
-        <p role="status" {...styles.muted()}>
-          {apps()?.length ? "No apps match your search." : "No apps found."}
-        </p>
-      </Show>
-      <ul
-        {...styles.list()}
-        aria-label="App catalog"
-        aria-busy={busy() ? "true" : "false"}
-      >
-        <For each={visible()}>
+        </div>
+        <Show when={apps()?.length}>
+          <TextField
+            label="Search apps"
+            type="search"
+            value={filter()}
+            onInput={(event) => {
+              setFilter(event.currentTarget.value);
+              scrollToStart();
+            }}
+          />
+        </Show>
+      </header>
+      <div {...styles.body()} ref={scrollBody}>
+        <Show when={error()}>
+          <p role="alert" {...styles.error()}>
+            {error()}
+          </p>
+        </Show>
+        <Show when={showForm()}>
+          <AddAppForm
+            busy={busy()}
+            onCancel={() => setShowForm(false)}
+            onAdd={register}
+          />
+        </Show>
+        <Show when={pendingRemove()} keyed>
           {(app) => (
-            <li {...styles.row()}>
-              <AppIcon png={app.iconPng} />
-              <div {...styles.details()}>
-                <div {...styles.appHeading()}>
-                  <strong>{app.name}</strong>
-                  <span {...styles.badge()}>
-                    {app.type === "custom" ? "Custom" : "System"}
-                  </span>
-                </div>
-                <Show when={app.path} keyed>
-                  {(path) => <code {...styles.path()}>{path}</code>}
-                </Show>
-                <Show when={app.extensions.length}>
-                  <small {...styles.muted()}>
-                    Opens {app.extensions.join(", ")}
-                  </small>
-                </Show>
-                <Show when={app.type === "custom" && app.launch} keyed>
-                  {(launch) => (
-                    <details {...styles.launchDetails()}>
-                      <summary>Launch settings</summary>
-                      <p {...styles.muted()}>
-                        Running apps is not available yet.
-                      </p>
-                      <dl {...styles.launchFields()}>
-                        <dt>Executable</dt>
-                        <dd>
-                          <code>{launch.executablePath}</code>
-                        </dd>
-                        {launch.workingDirectory ? (
-                          <>
-                            <dt>Working directory</dt>
-                            <dd>
-                              <code>{launch.workingDirectory}</code>
-                            </dd>
-                          </>
-                        ) : null}
-                        <dt>Arguments</dt>
-                        <dd>
-                          {launch.args.length ? (
-                            <ol>
-                              <For each={launch.args}>
-                                {(arg) => (
-                                  <li>
-                                    {arg.type === "literal" ? (
-                                      <code>{JSON.stringify(arg.value)}</code>
-                                    ) : (
-                                      <span>Selected file</span>
-                                    )}
-                                  </li>
-                                )}
-                              </For>
-                            </ol>
-                          ) : (
-                            "None"
-                          )}
-                        </dd>
-                      </dl>
-                    </details>
-                  )}
-                </Show>
-              </div>
-              <Show when={props.remove && app.type === "custom"}>
-                <IconButton
-                  aria-label={`Remove ${app.name}`}
-                  title={`Remove ${app.name}`}
+            <div
+              {...styles.panel()}
+              role="group"
+              aria-label="Remove custom app"
+            >
+              <span>
+                Remove <strong>{app.name}</strong> from Apps? Its files will not
+                be deleted.
+              </span>
+              <div {...styles.actions()}>
+                <Button
+                  size="sm"
                   disabled={busy()}
-                  onClick={() => {
-                    setShowForm(false);
-                    setPendingRemove(app);
-                  }}
+                  onClick={() => setPendingRemove(undefined)}
                 >
-                  <Trash2 size={15} aria-hidden="true" />
-                </IconButton>
-              </Show>
-            </li>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  tone="danger"
+                  disabled={busy()}
+                  onClick={remove}
+                >
+                  Remove
+                </Button>
+              </div>
+            </div>
           )}
-        </For>
-      </ul>
+        </Show>
+        <Show when={busy() && !apps()}>
+          <p role="status" {...styles.muted()}>
+            Loading apps…
+          </p>
+        </Show>
+        <Show when={apps() && !visible().length}>
+          <p role="status" {...styles.muted()}>
+            {apps()?.length ? "No apps match your search." : "No apps found."}
+          </p>
+        </Show>
+        <ul
+          {...styles.list()}
+          aria-label="App catalog"
+          aria-busy={busy() ? "true" : "false"}
+        >
+          <For each={visible()}>
+            {(app) => (
+              <li {...styles.row()}>
+                <AppIcon png={app.iconPng} />
+                <div {...styles.details()}>
+                  <div {...styles.appHeading()}>
+                    <strong>{app.name}</strong>
+                    <span {...styles.badge()}>
+                      {app.type === "custom" ? "Custom" : "System"}
+                    </span>
+                  </div>
+                  <Show when={app.path} keyed>
+                    {(path) => <code {...styles.path()}>{path}</code>}
+                  </Show>
+                  <Show when={app.extensions.length}>
+                    <small {...styles.muted()}>
+                      Opens {app.extensions.join(", ")}
+                    </small>
+                  </Show>
+                  <Show when={app.type === "custom" && app.launch} keyed>
+                    {(launch) => (
+                      <details {...styles.launchDetails()}>
+                        <summary>Launch settings</summary>
+                        <p {...styles.muted()}>
+                          Running apps is not available yet.
+                        </p>
+                        <dl {...styles.launchFields()}>
+                          <dt>Executable</dt>
+                          <dd>
+                            <code>{launch.executablePath}</code>
+                          </dd>
+                          {launch.workingDirectory ? (
+                            <>
+                              <dt>Working directory</dt>
+                              <dd>
+                                <code>{launch.workingDirectory}</code>
+                              </dd>
+                            </>
+                          ) : null}
+                          <dt>Arguments</dt>
+                          <dd>
+                            {launch.args.length ? (
+                              <ol>
+                                <For each={launch.args}>
+                                  {(arg) => (
+                                    <li>
+                                      {arg.type === "literal" ? (
+                                        <code>{JSON.stringify(arg.value)}</code>
+                                      ) : (
+                                        <span>Selected file</span>
+                                      )}
+                                    </li>
+                                  )}
+                                </For>
+                              </ol>
+                            ) : (
+                              "None"
+                            )}
+                          </dd>
+                        </dl>
+                      </details>
+                    )}
+                  </Show>
+                </div>
+                <Show when={props.remove && app.type === "custom"}>
+                  <IconButton
+                    aria-label={`Remove ${app.name}`}
+                    title={`Remove ${app.name}`}
+                    disabled={busy()}
+                    onClick={() => {
+                      setShowForm(false);
+                      setPendingRemove(app);
+                      scrollToStart();
+                    }}
+                  >
+                    <Trash2 size={15} aria-hidden="true" />
+                  </IconButton>
+                </Show>
+              </li>
+            )}
+          </For>
+        </ul>
+      </div>
     </>
   );
 }
@@ -545,13 +585,27 @@ function AddAppForm(props: {
 namespace styles {
   export const page = style({
     boxSizing: "border-box",
+    display: "flex",
+    flexDirection: "column",
+    minHeight: "0",
+    minWidth: "0",
+    height: "100%",
+    overflow: "hidden",
+  });
+  export const body = style({
+    flexGrow: 1,
+    flexBasis: "0px",
+    minHeight: "0",
     display: "grid",
     alignContent: "start",
     gap: "12px",
-    minHeight: "0",
-    height: "100%",
     overflow: "auto",
-    padding: "12px",
+    padding: "0 12px 12px",
+  });
+  export const empty = style({
+    color: theme.textSecondary,
+    margin: "0",
+    padding: "0 12px 12px",
   });
   export const heading = style({
     margin: "0",
@@ -559,6 +613,12 @@ namespace styles {
     color: theme.textPrimary,
   });
   export const header = style({
+    flexShrink: 0,
+    display: "grid",
+    gap: "10px",
+    padding: "12px",
+  });
+  export const toolbar = style({
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
@@ -582,6 +642,14 @@ namespace styles {
   });
   export const list = style({
     display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    columnGap: "20px",
+    "@container workbench-tab-page (min-width: 680px)": {
+      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    },
+    "@container workbench-tab-page (min-width: 1080px)": {
+      gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+    },
     margin: "0",
     padding: "0",
     listStyle: "none",

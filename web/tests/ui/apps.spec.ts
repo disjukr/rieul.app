@@ -100,3 +100,62 @@ test("opens the Apps tab on an older daemon without invoking unsupported RPCs", 
     ),
   ).toEqual([]);
 });
+test("keeps the Apps toolbar fixed as its responsive catalog scrolls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 680 });
+  await page.goto("/tests/fixtures/apps.html?many");
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const catalog = page.getByRole("list", { name: "App catalog" });
+  await expect(catalog.getByRole("listitem")).toHaveCount(50);
+  const search = page.getByRole("searchbox", { name: "Search apps" });
+  const heading = page.getByRole("heading", { name: "Apps", exact: true });
+  for (const [width, columns] of [
+    [1500, 3],
+    [1000, 2],
+    [420, 1],
+  ]) {
+    await page.setViewportSize({ width, height: 680 });
+    expect(
+      await catalog.evaluate(
+        (node) => getComputedStyle(node).gridTemplateColumns.split(" ").length,
+      ),
+    ).toBe(columns);
+  }
+  await page.setViewportSize({ width: 1500, height: 680 });
+  const before = await search.boundingBox();
+  await catalog
+    .getByText("Sample app 48", { exact: true })
+    .scrollIntoViewIfNeeded();
+  expect(
+    await catalog.evaluate((node) => node.parentElement!.scrollTop),
+  ).toBeGreaterThan(0);
+  expect(await search.boundingBox()).toEqual(before);
+  await expect(heading).toBeInViewport();
+  await expect(
+    page.getByRole("button", { name: "Refresh apps" }),
+  ).toBeInViewport();
+});
+test("shows a cached catalog before revalidating and keeps it on failure", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/apps.html");
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const catalog = page.getByRole("list", { name: "App catalog" });
+  await expect(catalog.getByText("System editor")).toBeVisible();
+  await page.goto("/tests/fixtures/apps.html?catalog=changed");
+  await expect(catalog.getByText("System editor")).toBeVisible();
+  await expect(catalog).toHaveAttribute("aria-busy", "true");
+  await expect(catalog.getByText("Fresh editor")).toHaveCount(0);
+  await page.waitForFunction(
+    () => typeof (window as any).fixtureCompleteCatalog === "function",
+  );
+  await page.evaluate(() => (window as any).fixtureCompleteCatalog());
+  await expect(catalog.getByText("Fresh editor")).toBeVisible();
+  await expect(catalog.getByText("System editor")).toHaveCount(0);
+
+  await page.goto("/tests/fixtures/apps.html?catalog=failed");
+  await expect(catalog.getByText("Fresh editor")).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Catalog offline");
+  await expect(catalog.getByText("Fresh editor")).toBeVisible();
+});

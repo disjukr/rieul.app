@@ -41,6 +41,15 @@ const system: AppEntry = {
     (byte) => byte.charCodeAt(0),
   ),
 };
+const sampleApps: AppEntry[] = new URLSearchParams(location.search).has("many")
+  ? Array.from({ length: 48 }, (_, index) => ({
+      type: "system",
+      id: "system:sample-" + index,
+      name: "Sample app " + (index + 1),
+      extensions: [],
+    }))
+  : [];
+const catalogBehavior = new URLSearchParams(location.search).get("catalog");
 const methods: number[] = [];
 const packaged: AppEntry = {
   type: "system",
@@ -60,7 +69,7 @@ const transport = {
         },
       }),
       writable: new WritableStream<Uint8Array>({
-        write(bytes) {
+        async write(bytes) {
           const [request] = decodeReqResMessageSequence(bytes);
           const proc = request.procId;
           if (proc === undefined) throw new Error("Missing procedure ID");
@@ -73,8 +82,23 @@ const transport = {
           }
           let payload: Uint8Array | undefined;
           if (proc === ProcId.ListApps) {
+            if (catalogBehavior === "changed") {
+              await new Promise<void>((resolve) => {
+                Object.assign(window, { fixtureCompleteCatalog: resolve });
+              });
+            }
+            if (catalogBehavior === "failed") {
+              reader.error(new Error("Catalog offline"));
+              return;
+            }
+            const editor =
+              catalogBehavior === "changed"
+                ? { ...system, name: "Fresh editor" }
+                : system;
             payload = encodeCbor(
-              encodeAppsListValue({ apps: [system, packaged, ...custom] }),
+              encodeAppsListValue({
+                apps: [editor, packaged, ...sampleApps, ...custom],
+              }),
             );
           } else if (proc === ProcId.AddCustomApp && request.payload) {
             const app: AppEntry = {

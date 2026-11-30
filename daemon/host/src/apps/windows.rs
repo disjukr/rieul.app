@@ -9,7 +9,7 @@ use base64::prelude::*;
 use rieul_daemon_core::generated::rpc::AppEntry;
 use rieul_daemon_core::traits::ServiceError;
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_ATTRIBUTE_REPARSE_POINT};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
@@ -83,27 +83,33 @@ fn powershell() -> Result<Command, ServiceError> {
 }
 
 pub async fn list() -> Result<Vec<AppEntry>, ServiceError> {
-    let script: Vec<u8> = include_str!("windows.ps1")
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
+    // A fixed bootstrap reads the bundled script from stdin, not a file or
+    // caller-provided data. This avoids Windows' 32k command-line limit.
+    const BOOTSTRAP: &str =
+        "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))))";
     let mut command = tokio::process::Command::from(powershell()?);
-    command
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-EncodedCommand",
-        ])
-        .arg(BASE64_STANDARD.encode(script));
+    command.args([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        BOOTSTRAP,
+    ]);
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
         .map_err(io_error)?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(35);
+    let script = BASE64_STANDARD.encode(include_bytes!("windows.ps1"));
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    tokio::time::timeout_at(deadline, stdin.write_all(script.as_bytes()))
+        .await
+        .map_err(|_| ServiceError::OperationFailed("Windows app discovery timed out".into()))?
+        .map_err(io_error)?;
+    drop(stdin);
     let stdout = child.stdout.take().expect("piped stdout");
     let (apps, complete) = read_inventory(stdout, deadline).await?;
     if complete {
