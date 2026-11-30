@@ -10,7 +10,12 @@ import {
   untrack,
 } from "solid-js";
 import { bunja } from "bunja";
-import { loadMachines, Machine, saveMachines } from "./machines.ts";
+import {
+  inferMachineNameFromUrl,
+  loadMachines,
+  Machine,
+  saveMachines,
+} from "./machines.ts";
 import { MachineIdScope } from "./machine-scopes.ts";
 import { type MachineStorage, MachineStorageScope } from "./machine-storage.ts";
 const SELECTED_MACHINE_STORAGE_KEY = "rieul.selected-machine-id.v1";
@@ -152,41 +157,72 @@ export const machineStoreBunja = bunja(() => {
           ? { ...m, cluster: { id: record.id, admissionId: sourceAdmission } }
           : m,
       );
-      const next = bound.filter(
+      let next = bound.filter(
         (m) =>
           !m.cluster ||
           m.cluster.id !== record.id ||
           (authorized && verified.members.has(m.cluster.admissionId)) ||
           Boolean(m.clientSecret),
       );
-      if (!authorized) {
-        setSelectedId((id) =>
-          id && !next.some((m) => m.id === id) ? next[0]?.id : id,
-        );
-        return next.length === current.length &&
-          next.every((m, i) => m === current[i])
-          ? current
-          : next;
-      }
-      for (const member of verified.members.values()) {
-        const baseUrl = endpoint(member.endpoint),
-          admissionId = hex(member.admissionId);
-        const existing = next.find(
-          (m) =>
+      const replacements = new Map<string, string>();
+      if (authorized) {
+        const originCounts = new Map<string, number>();
+        for (const member of verified.members.values()) {
+          const origin = endpoint(member.endpoint);
+          originCounts.set(origin, (originCounts.get(origin) ?? 0) + 1);
+        }
+        for (const member of verified.members.values()) {
+          const baseUrl = endpoint(member.endpoint);
+          const admissionId = hex(member.admissionId);
+          const id = `cluster:${record.id}:${admissionId}`;
+          const isBound = (m: Machine) =>
             m.cluster?.id === record.id &&
-            m.cluster.admissionId === admissionId,
-        );
-        if (existing) continue;
-        // An address match alone never transfers an existing machine's trust.
-        next.push({
-          id: `cluster:${record.id}:${admissionId}`,
-          name: new URL(baseUrl).host,
-          baseUrl,
-          cluster: { id: record.id, admissionId },
-        });
+            m.cluster.admissionId === admissionId;
+          const generated = next.find(
+            (m) => m.id === id && !m.clientSecret && isBound(m),
+          );
+          // Prefer a directly paired entry. An exact, unambiguous address match
+          // avoids a second shortcut, but only the authenticated source above
+          // may add a cluster binding to the directly paired machine.
+          const direct =
+            next.find((m) => m.clientId && m.clientSecret && isBound(m)) ??
+            (originCounts.get(baseUrl) === 1
+              ? next.find((m) => {
+                  if (!m.clientId || !m.clientSecret || m.cluster) return false;
+                  const url = new URL(m.baseUrl);
+                  return url.pathname === "/" && url.origin === baseUrl;
+                })
+              : undefined);
+          if (direct) {
+            if (generated) {
+              next = next.filter((m) => m !== generated);
+              replacements.set(id, direct.id);
+            }
+            continue;
+          }
+          if (next.some(isBound)) {
+            if (
+              generated &&
+              generated.name === new URL(generated.baseUrl).host
+            ) {
+              const name = inferMachineNameFromUrl(generated.baseUrl);
+              if (name !== generated.name)
+                next = next.map((m) => (m === generated ? { ...m, name } : m));
+            }
+            continue;
+          }
+          next.push({
+            id,
+            name: inferMachineNameFromUrl(baseUrl),
+            baseUrl,
+            cluster: { id: record.id, admissionId },
+          });
+        }
       }
       setSelectedId((id) =>
-        id && !next.some((m) => m.id === id) ? next[0]?.id : id,
+        id && !next.some((m) => m.id === id)
+          ? (replacements.get(id) ?? next[0]?.id)
+          : id,
       );
       return next.length === current.length &&
         next.every((m, i) => m === current[i])

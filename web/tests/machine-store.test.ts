@@ -285,3 +285,96 @@ test("cluster refresh preserves identity while still applying expiry, revocation
     bunjas.dispose();
   }
 });
+
+test("cluster discovery reuses the direct shortcut without transferring trust by address", async () => {
+  const { fixture, id } = await import("./helpers/cluster-history.ts");
+  const { hex } = await import("../src/cluster/trust.ts");
+  const f = await fixture();
+  await f.admit();
+  await f.adopt();
+  const record = {
+    id: hex(f.history.head.clusterId),
+    privateKey: f.client.private,
+    publicKey: f.client.public,
+    grantId: id(5),
+    history: f.history,
+  };
+  const admissionId = hex(id(3));
+  const duplicateId = `cluster:${record.id}:${admissionId}`;
+  const { storage, values } = memoryStorage();
+  const bunjas = createBunjaStore({ wrapInstance: (init) => createRoot(init) });
+  const owner = bunjas.get(
+    machineStoreBunja,
+    readScopes([[MachineStorageScope, storage]]),
+  );
+  const stop = owner.mount();
+  const state = owner.value;
+  const direct = {
+    id: "existing",
+    name: "My Windows PC",
+    baseUrl: "https://member.test:443",
+    icon: "pc-case" as const,
+    clientId: "direct-client",
+    clientSecret: "direct-secret",
+  };
+  try {
+    state.addMachine({
+      ...direct,
+      id: "alternate-port",
+      baseUrl: "https://member.test:9012",
+    });
+    state.addMachine({
+      ...direct,
+      id: "alternate-path",
+      baseUrl: "https://member.test:443/proxy",
+    });
+    await state.applyCluster(record);
+    flushSolid();
+    assert(
+      state.findMachine(duplicateId)?.name === "member",
+      "use the short default name",
+    );
+    state.updateMachine(duplicateId, (m) => ({ ...m, name: "member.test" }));
+    await state.applyCluster(record);
+    flushSolid();
+    assert(
+      state.findMachine(duplicateId)?.name === "member",
+      "shorten old generated names",
+    );
+    state.updateMachine(duplicateId, (m) => ({
+      ...m,
+      name: "Custom cluster name",
+    }));
+    await state.applyCluster(record);
+    flushSolid();
+    assert(state.findMachine(duplicateId)?.name === "Custom cluster name");
+
+    state.addMachine(direct);
+    state.selectMachine(duplicateId);
+    await state.applyCluster(record);
+    flushSolid();
+    assert(
+      !state.findMachine(duplicateId),
+      "remove the redundant generated shortcut",
+    );
+    assert(state.selectedId() === direct.id);
+    assert(
+      state.selected() === direct,
+      "local identity, name, icon and credentials stay intact",
+    );
+    assert(
+      !state.selected()?.cluster,
+      "address match alone must not bind cluster trust",
+    );
+    assert(values.get("rieul.selected-machine-id.v1") === direct.id);
+    await state.applyCluster(record, direct.id, admissionId);
+    flushSolid();
+    assert(state.selected()?.cluster?.admissionId === admissionId);
+    assert(state.selected()?.name === direct.name);
+    assert(state.selected()?.clientSecret === direct.clientSecret);
+    assert(!state.findMachine(duplicateId));
+  } finally {
+    stop();
+    bunjas.dispose();
+  }
+});

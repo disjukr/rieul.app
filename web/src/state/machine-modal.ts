@@ -11,7 +11,11 @@ import {
 import { bunja } from "bunja";
 import { machineMenuBunja } from "./machine-menu.ts";
 import { machineBunja, machineStoreBunja } from "./machine-store.ts";
-import { Machine, normalizeMachineUrl } from "./machines.ts";
+import {
+  Machine,
+  inferMachineNameFromUrl,
+  normalizeMachineUrl,
+} from "./machines.ts";
 import { rpcSessionBunja } from "./rpc-session.ts";
 import { MachineModalMode } from "./types.ts";
 export const machineModalBunja = bunja(() => {
@@ -332,18 +336,6 @@ function machineModalTitle(mode?: MachineModalMode): string {
     case "add":
     case undefined:
       return "Add machine";
-  }
-}
-export function inferMachineNameFromUrl(raw: string): string {
-  try {
-    const hostname = new URL(normalizeMachineUrl(raw)).hostname;
-    const firstLabel = hostname.split(".")[0] ?? "";
-    if (hostname.includes(".") && /[a-z]/i.test(firstLabel)) {
-      return firstLabel;
-    }
-    return hostname;
-  } catch {
-    return "";
   }
 }
 function errorMessage(err: unknown): string {

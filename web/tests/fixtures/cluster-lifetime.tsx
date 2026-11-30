@@ -17,6 +17,7 @@ await history.admit();
 await history.adopt();
 export interface ClusterLifetimeFixture {
   poll(): Promise<void>;
+  addExistingPairing(): void;
   rename(): void;
   removeMember(): Promise<void>;
 }
@@ -29,6 +30,16 @@ function Fixture() {
   const store = useBunja(machineStoreBunja);
   Object.assign(window, {
     clusterFixture: {
+      addExistingPairing: () => {
+        store().addMachine({
+          id: "direct-member",
+          name: "My Windows PC",
+          baseUrl: "https://member.test",
+          clientId: "fixture",
+          clientSecret: "fixture",
+        });
+        store().selectMachine("A");
+      },
       poll: () =>
         store().applyCluster(
           {

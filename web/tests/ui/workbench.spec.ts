@@ -338,6 +338,39 @@ test("cluster refresh and machine metadata preserve selected workbench DOM and f
   await expect(tab).toHaveAttribute("data-identity", "retained");
 });
 
+test("mobile device list keeps the direct pairing instead of its cluster duplicate", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/tests/fixtures/cluster-lifetime.html");
+  const devices = page.getByRole("navigation", { name: "Machines" });
+  const discovered = devices.getByRole("button", {
+    name: "member",
+    exact: true,
+  });
+  const fullName = devices.getByRole("button", {
+    name: "member.test",
+    exact: true,
+  });
+  await expect(devices).toBeVisible();
+  await page.evaluate(() => window.clusterFixture.poll());
+  await expect(discovered).toBeVisible();
+  await expect(fullName).toHaveCount(0);
+  await page.evaluate(async () => {
+    window.clusterFixture.addExistingPairing();
+    await window.clusterFixture.poll();
+  });
+  const direct = devices.getByRole("button", {
+    name: "My Windows PC",
+    exact: true,
+  });
+  await expect(direct).toBeVisible();
+  await expect(discovered).toHaveCount(0);
+  await expect(fullName).toHaveCount(0);
+  await direct.click();
+  await expect(direct).toHaveAttribute("aria-current", "true");
+});
+
 test.describe("split decoration uses CSS-pixel widths without shrinking resize targets", () => {
   test.use({ deviceScaleFactor: 2 });
   for (const direction of ["horizontal", "vertical"] as const) {

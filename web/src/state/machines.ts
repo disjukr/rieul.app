@@ -70,6 +70,19 @@ export function normalizeMachineUrl(raw: string): string {
   return url.toString().replace(/\/$/, "");
 }
 
+export function inferMachineNameFromUrl(raw: string): string {
+  try {
+    const hostname = new URL(normalizeMachineUrl(raw)).hostname;
+    const firstLabel = hostname.split(".")[0] ?? "";
+    if (hostname.includes(".") && /[a-z]/i.test(firstLabel)) {
+      return firstLabel;
+    }
+    return hostname;
+  } catch {
+    return "";
+  }
+}
+
 function hasExplicitPort(rawUrl: string): boolean {
   const authority =
     rawUrl.slice(rawUrl.indexOf("://") + 3).split(/[/?#]/, 1)[0] ?? "";
