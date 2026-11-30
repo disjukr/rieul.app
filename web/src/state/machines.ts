@@ -67,7 +67,12 @@ export function normalizeMachineUrl(raw: string): string {
   url.pathname = url.pathname.replace(/\/+$/, "");
   url.search = "";
   url.hash = "";
-  return url.toString().replace(/\/$/, "");
+  const normalized = url.toString().replace(/\/$/, "");
+  // URL elides HTTPS's default port; retain an explicitly entered 443 so
+  // loading the saved address won't replace it with our convenience default.
+  return hasPort && !url.port
+    ? normalized.replace(/^(https:\/\/[^/]+)/, "$1:443")
+    : normalized;
 }
 
 export function inferMachineNameFromUrl(raw: string): string {

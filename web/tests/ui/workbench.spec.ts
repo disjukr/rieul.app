@@ -371,6 +371,59 @@ test("mobile device list keeps the direct pairing instead of its cluster duplica
   await expect(direct).toHaveAttribute("aria-current", "true");
 });
 
+for (const mode of ["valid", "bad-key"] as const) {
+  test(`mobile pairing recovery through the existing cluster: ${mode}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/tests/fixtures/cluster-lifetime.html?recovery=${mode}`);
+    await page.getByRole("tab", { name: "Daemon", exact: true }).click();
+    const rejected = page.getByText("Pairing expired or was revoked.");
+    await expect(rejected).toBeVisible();
+    await page.evaluate(() => window.clusterFixture.poll());
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.clusterFixture.recoveryMetrics()?.challenges,
+        ),
+      )
+      .toBe(1);
+    if (mode === "valid") {
+      await expect(rejected).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: /Connection: Daemon ready/ }),
+      ).toBeVisible();
+    } else {
+      await expect(rejected).toBeVisible();
+    }
+    expect(
+      await page.evaluate(
+        () => window.clusterFixture.recoveryMetrics()?.proofRequests,
+      ),
+    ).toBe(mode === "valid" ? 1 : 0);
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem("rieul.selected-machine-id.v1"),
+      ),
+    ).toBe("A");
+    if (mode === "bad-key") {
+      await page
+        .getByRole("button", { name: "Pair again", exact: true })
+        .click();
+      await expect(
+        page.getByRole("dialog", { name: "Pair machine" }),
+      ).toBeVisible();
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => window.clusterFixture.recoveryMetrics()?.localPairings,
+          ),
+        )
+        .toBe(1);
+    }
+  });
+}
+
 test.describe("split decoration uses CSS-pixel widths without shrinking resize targets", () => {
   test.use({ deviceScaleFactor: 2 });
   for (const direction of ["horizontal", "vertical"] as const) {

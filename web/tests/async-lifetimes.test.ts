@@ -10,6 +10,7 @@ import { bunja, createBunjaStore, createReadScopeFn, override } from "bunja";
 import { nowBunja } from "../src/state/now.ts";
 import * as protocol from "../src/protocol/client.ts";
 import * as client from "../src/protocol/generated/client.ts";
+import * as cluster from "../src/cluster/connection.ts";
 import { machineBunja, machineStoreBunja } from "../src/state/machine-store.ts";
 import {
   MachineIdScope,
@@ -28,6 +29,14 @@ let getInfo: typeof client.getDaemonInfo;
 let renew: typeof client.renewClientCredential;
 let openUdp: typeof client.associateUdpSocket;
 let authenticate: typeof protocol.authenticateWebTransport = async () => {};
+let clusterAuthenticate = cluster.authenticateCluster;
+mock.module("../src/cluster/connection.ts", {
+  namedExports: {
+    ...cluster,
+    authenticateCluster: (...args: Parameters<typeof clusterAuthenticate>) =>
+      clusterAuthenticate(...args),
+  },
+});
 mock.module("../src/protocol/client.ts", {
   namedExports: {
     ...protocol,
@@ -781,6 +790,84 @@ test("invalid credentials do not create an automatic authentication loop", async
   });
 });
 
+test("a newly discovered cluster route recovers rejected direct pairing on the original shortcut", async (t) => {
+  const { fixture: signedHistory, id } = await import(
+    "./helpers/cluster-history.ts"
+  );
+  const { hex } = await import("../src/cluster/trust.ts");
+  const history = await signedHistory();
+  await history.admit();
+  await history.adopt();
+  const record = {
+    id: hex(history.history.head.clusterId),
+    privateKey: history.client.private,
+    publicKey: history.client.public,
+    history: history.history,
+    grantId: id(5),
+  };
+  let directAttempts = 0;
+  let clusterAttempts = 0;
+  let renewals = 0;
+  authenticate = async () => {
+    directAttempts++;
+    throw new protocol.RpcError(
+      "invalidCredentials",
+      "revoked direct credential",
+    );
+  };
+  clusterAuthenticate = async (_, machine) => {
+    clusterAttempts++;
+    assert.equal(machine.id, "a");
+    assert.deepEqual(machine.cluster, {
+      id: record.id,
+      admissionId: hex(id(3)),
+    });
+    return record;
+  };
+  renew = async () => {
+    renewals++;
+    return { clientCredentialExpiresAtUnix: 100 };
+  };
+  open = async () => observableTransport().remote;
+  getInfo = async () => info("joined-windows");
+  const f = fixture();
+  const machines = f.store.get(machineStoreBunja, f.read).value;
+  machines.updateMachine("a", (m) => ({
+    ...m,
+    baseUrl: "https://member.test",
+    clientId: "local",
+    clientSecret: "old",
+  }));
+  await flush();
+  const entry = f.store.get(rpcSessionBunja, f.read),
+    stop = entry.mount();
+  t.after(() => {
+    authenticate = async () => {};
+    clusterAuthenticate = cluster.authenticateCluster;
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  assert.equal(entry.value.daemonInfo().phase, "error");
+  assert.equal(directAttempts, 1);
+  assert.equal(clusterAttempts, 0);
+  await machines.applyCluster(record);
+  // The fallback re-verifies the signed history before publishing ready.
+  for (let i = 0; i < 30 && entry.value.daemonInfo().phase !== "ready"; i++) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await flush();
+  }
+  assert.equal(entry.value.daemonInstanceId(), "joined-windows");
+  assert.equal(entry.value.connection().phase, "reachable");
+  assert.equal(machines.selected()?.id, "a");
+  assert.equal(machines.selected()?.clientSecret, "old");
+  await entry.value.webTransport();
+  await entry.value.webTransport();
+  assert.equal(directAttempts, 2);
+  assert.equal(clusterAttempts, 1);
+  assert.equal(renewals, 0);
+});
+
 test("online/pageshow/visible resume coalesce, probe live sessions and respect explicit disconnect/disposal", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   const win = new EventTarget(),
@@ -849,13 +936,11 @@ test("disconnect aborts an opening attempt and late authentication cannot renew 
   };
   getInfo = async () => info("must not publish");
   const f = fixture();
-  f.store
-    .get(machineStoreBunja, f.read)
-    .value.setMachineCredentials("a", {
-      clientId: "id",
-      clientSecret: "fixture",
-      clientCredentialExpiresAtUnix: 0,
-    });
+  f.store.get(machineStoreBunja, f.read).value.setMachineCredentials("a", {
+    clientId: "id",
+    clientSecret: "fixture",
+    clientCredentialExpiresAtUnix: 0,
+  });
   await flush();
   const entry = f.store.get(rpcSessionBunja, f.read),
     stop = entry.mount();

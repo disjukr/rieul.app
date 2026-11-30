@@ -126,6 +126,7 @@ export const machineStoreBunja = bunja(() => {
   ) {
     if (!record.history || !record.grantId) return;
     const verified = await verifyHistory(record.history);
+    if (hex(verified.head.clusterId) !== record.id) return;
     setMachines((current) => {
       const prior = appliedClusterHeads.get(record.id),
         nextHash = hex(verified.head.entryHash);
@@ -146,6 +147,7 @@ export const machineStoreBunja = bunja(() => {
         valid.expires * 1000 > Date.now() &&
         hex(valid.client) === hex(record.publicKey);
       const bound = current.map((m) =>
+        authorized &&
         m.id === sourceId &&
         sourceAdmission &&
         verified.members.has(sourceAdmission) &&
@@ -157,13 +159,29 @@ export const machineStoreBunja = bunja(() => {
           ? { ...m, cluster: { id: record.id, admissionId: sourceAdmission } }
           : m,
       );
-      let next = bound.filter(
-        (m) =>
-          !m.cluster ||
-          m.cluster.id !== record.id ||
-          (authorized && verified.members.has(m.cluster.admissionId)) ||
-          Boolean(m.clientSecret),
-      );
+      let next = bound.flatMap((m) => {
+        const binding = m.cluster;
+        if (
+          !binding ||
+          binding.id !== record.id ||
+          (authorized && verified.members.has(binding.admissionId))
+        )
+          return [m];
+        if (
+          !m.clientSecret &&
+          m.id === `cluster:${record.id}:${binding.admissionId}`
+        )
+          return [];
+        // Remove access from an invalid grant, not the user's saved machine.
+        const url = new URL(m.baseUrl);
+        return [
+          {
+            ...m,
+            cluster: undefined,
+            baseUrl: url.port ? m.baseUrl : `${url.origin}:443`,
+          },
+        ];
+      });
       const replacements = new Map<string, string>();
       if (authorized) {
         const originCounts = new Map<string, number>();
@@ -181,19 +199,30 @@ export const machineStoreBunja = bunja(() => {
           const generated = next.find(
             (m) => m.id === id && !m.clientSecret && isBound(m),
           );
-          // Prefer a directly paired entry. An exact, unambiguous address match
-          // avoids a second shortcut, but only the authenticated source above
-          // may add a cluster binding to the directly paired machine.
+          // Keep the saved shortcut even if its direct credentials were cleared.
+          // This binds only a signed cluster route, not the direct credential:
+          // cluster authentication must still prove the member key at this origin.
           const direct =
-            next.find((m) => m.clientId && m.clientSecret && isBound(m)) ??
+            next.find((m) => m !== generated && isBound(m)) ??
             (originCounts.get(baseUrl) === 1
               ? next.find((m) => {
-                  if (!m.clientId || !m.clientSecret || m.cluster) return false;
+                  if (m.cluster) return false;
                   const url = new URL(m.baseUrl);
-                  return url.pathname === "/" && url.origin === baseUrl;
+                  return (
+                    !url.username &&
+                    !url.password &&
+                    url.pathname === "/" &&
+                    url.origin === baseUrl
+                  );
                 })
               : undefined);
           if (direct) {
+            if (!isBound(direct))
+              next = next.map((m) =>
+                m === direct
+                  ? { ...m, cluster: { id: record.id, admissionId } }
+                  : m,
+              );
             if (generated) {
               next = next.filter((m) => m !== generated);
               replacements.set(id, direct.id);

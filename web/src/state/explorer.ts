@@ -23,7 +23,7 @@ import {
 import { MachineIdScope } from "./machine-scopes.ts";
 import { machineBunja, machineStoreBunja } from "./machine-store.ts";
 import { Machine } from "./machines.ts";
-import { rpcSessionBunja } from "./rpc-session.ts";
+import { rpcSessionBunja, type DaemonInfoState } from "./rpc-session.ts";
 import { StreamState } from "./types.ts";
 import { WorkbenchTabIdScope } from "./workbench-scopes.ts";
 
@@ -332,7 +332,7 @@ export const explorerRootsBunja = bunja(() => {
                   activeMachine,
                   error,
                   machines.clearMachineCredentials,
-                  rpcSession.closeRpcSession,
+                  rpcSession,
                 )
               ) {
                 setRootsState({
@@ -461,7 +461,7 @@ export const explorerDirectoryBunja = bunja(() => {
                   activeMachine,
                   error,
                   machines.clearMachineCredentials,
-                  rpcSession.closeRpcSession,
+                  rpcSession,
                 )
               ) {
                 setDirectoryState({
@@ -573,11 +573,16 @@ function handleInvalidCredentials(
   machine: Machine,
   err: unknown,
   clearMachineCredentials: (machineId: string) => void,
-  closeSession: () => void,
+  session: { daemonInfo: () => DaemonInfoState; closeRpcSession: () => void },
 ): boolean {
   if (!isInvalidCredentialsError(err)) return false;
-  closeSession();
-  clearMachineCredentials(machine.id);
+  const info = session.daemonInfo();
+  // The shared controller already handled an opening-time rejection. Keep
+  // that state so a newly discovered cluster route can retry the connection.
+  if (info.phase !== "error" || !info.needsPairing) {
+    session.closeRpcSession();
+    clearMachineCredentials(machine.id);
+  }
   return true;
 }
 

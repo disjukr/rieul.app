@@ -286,8 +286,8 @@ test("cluster refresh preserves identity while still applying expiry, revocation
   }
 });
 
-test("cluster discovery reuses the direct shortcut without transferring trust by address", async () => {
-  const { fixture, id } = await import("./helpers/cluster-history.ts");
+test("cluster discovery adds a signed route to the original shortcut and preserves the direct credentials", async () => {
+  const { fixture, id, concat } = await import("./helpers/cluster-history.ts");
   const { hex } = await import("../src/cluster/trust.ts");
   const f = await fixture();
   await f.admit();
@@ -358,14 +358,10 @@ test("cluster discovery reuses the direct shortcut without transferring trust by
       "remove the redundant generated shortcut",
     );
     assert(state.selectedId() === direct.id);
-    assert(
-      state.selected() === direct,
-      "local identity, name, icon and credentials stay intact",
-    );
-    assert(
-      !state.selected()?.cluster,
-      "address match alone must not bind cluster trust",
-    );
+    assert(state.selected()?.baseUrl === direct.baseUrl);
+    assert(state.selected()?.icon === direct.icon);
+    assert(state.selected()?.clientId === direct.clientId);
+    assert(state.selected()?.cluster?.admissionId === admissionId);
     assert(values.get("rieul.selected-machine-id.v1") === direct.id);
     await state.applyCluster(record, direct.id, admissionId);
     flushSolid();
@@ -373,6 +369,28 @@ test("cluster discovery reuses the direct shortcut without transferring trust by
     assert(state.selected()?.name === direct.name);
     assert(state.selected()?.clientSecret === direct.clientSecret);
     assert(!state.findMachine(duplicateId));
+    state.clearMachineCredentials(direct.id);
+    flushSolid();
+    assert(
+      state.selectedIsPaired(),
+      "the granted route does not require a direct credential",
+    );
+    await f.append([4, id(5)], concat(new Uint8Array([4]), id(5)));
+    await state.applyCluster({ ...record, history: f.history });
+    flushSolid();
+    assert(
+      state.selected()?.id === direct.id &&
+        state.selected()?.name === direct.name,
+    );
+    assert(
+      !state.selectedIsPaired(),
+      "revoked cluster access cannot authorize the shortcut",
+    );
+    assert(
+      JSON.parse(values.get("rieul.machines.v1")!).find(
+        (m: { id: string }) => m.id === direct.id,
+      )?.baseUrl === "https://member.test:443",
+    );
   } finally {
     stop();
     bunjas.dispose();
