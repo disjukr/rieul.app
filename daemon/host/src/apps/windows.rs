@@ -9,7 +9,7 @@ use base64::prelude::*;
 use rieul_daemon_core::generated::rpc::AppEntry;
 use rieul_daemon_core::traits::ServiceError;
 use serde_json::Value;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_ATTRIBUTE_REPARSE_POINT};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
@@ -103,29 +103,79 @@ pub async fn list() -> Result<Vec<AppEntry>, ServiceError> {
         .kill_on_drop(true)
         .spawn()
         .map_err(io_error)?;
-    const LIMIT: usize = 9 * 1024 * 1024;
-    let output = tokio::time::timeout(Duration::from_secs(35), async {
-        let mut output = Vec::new();
-        child
-            .stdout
-            .take()
-            .expect("piped stdout")
-            .take(LIMIT as u64 + 1)
-            .read_to_end(&mut output)
-            .await
-            .map_err(io_error)?;
-        if output.len() > LIMIT || !child.wait().await.map_err(io_error)?.success() {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(35);
+    let stdout = child.stdout.take().expect("piped stdout");
+    let (apps, complete) = read_inventory(stdout, deadline).await?;
+    if complete {
+        if !matches!(tokio::time::timeout_at(deadline, child.wait()).await, Ok(Ok(status)) if status.success())
+        {
             return Err(ServiceError::OperationFailed(
                 "Windows app discovery failed".into(),
             ));
         }
-        Ok(output)
-    })
-    .await
-    .map_err(|_| ServiceError::OperationFailed("Windows app discovery timed out".into()))??;
-    let rows: Vec<Value> = serde_json::from_slice(&output)
-        .map_err(|error| ServiceError::OperationFailed(error.to_string()))?;
-    Ok(decode_rows(rows))
+    }
+    // A stalled shell metadata lookup must not discard apps already found.
+    // Dropping the child kills it when the optional scan exceeds its deadline.
+    Ok(apps)
+}
+
+async fn read_inventory(
+    input: impl AsyncRead + Unpin,
+    deadline: tokio::time::Instant,
+) -> Result<(Vec<AppEntry>, bool), ServiceError> {
+    const LIMIT: usize = 9 * 1024 * 1024;
+    const LINE_LIMIT: u64 = 64 * 1024;
+    let mut reader = BufReader::new(input);
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let mut bounded = (&mut reader).take(LINE_LIMIT + 1);
+        let count =
+            match tokio::time::timeout_at(deadline, bounded.read_until(b'\n', &mut line)).await {
+                Ok(Ok(0)) => break,
+                Ok(Ok(count)) => count,
+                Ok(Err(error)) => return Err(io_error(error)),
+                Err(_) => {
+                    let apps = decode_rows(rows);
+                    return if apps.is_empty() {
+                        Err(ServiceError::OperationFailed(
+                            "Windows app discovery timed out".into(),
+                        ))
+                    } else {
+                        Ok((apps, false))
+                    };
+                }
+            };
+        bytes += count;
+        if bytes > LIMIT || count as u64 > LINE_LIMIT || !line.ends_with(b"\n") {
+            break;
+        }
+        let value: Value = serde_json::from_slice(&line)
+            .map_err(|error| ServiceError::OperationFailed(error.to_string()))?;
+        if value["done"] == true {
+            return Ok((decode_rows(rows), true));
+        }
+        match value["index"]
+            .as_u64()
+            .and_then(|i| usize::try_from(i).ok())
+        {
+            Some(index) if index == rows.len() && index < MAX_SYSTEM_APPS => rows.push(value),
+            Some(index) if index < rows.len() => {
+                // Enrichment can update just these optional fields, not identity.
+                for key in ["icon", "extensions"] {
+                    if let Some(field) = value.get(key) {
+                        rows[index][key] = field.clone();
+                    }
+                }
+            }
+            _ => break,
+        }
+    }
+    Err(ServiceError::OperationFailed(
+        "Invalid Windows app discovery output".into(),
+    ))
 }
 
 fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
@@ -175,6 +225,45 @@ mod tests {
         assert!(rows
             .iter()
             .all(|row| matches!(row, AppEntry::System { .. })));
+    }
+
+    #[tokio::test]
+    async fn stalled_optional_metadata_preserves_discovered_apps() {
+        use tokio::io::AsyncWriteExt;
+
+        let (input, mut output) = tokio::io::duplex(1024);
+        output
+            .write_all(
+                br#"{"index":0,"name":"App","path":"C:\\Apps\\App.exe"}
+{"index":0,"name":"wrong","path":"C:\\wrong.exe","extensions":[".TXT"]}
+{"index":1,"name":"not yet received""#,
+            )
+            .await
+            .unwrap();
+        // Keep the writer alive to simulate a stuck shell call.
+        let (apps, complete) = read_inventory(
+            input,
+            tokio::time::Instant::now() + Duration::from_millis(50),
+        )
+        .await
+        .unwrap();
+        assert!(!complete);
+        assert!(matches!(
+            &apps[..],
+            [AppEntry::System { name, path, extensions, .. }]
+                if name == "App" && path == r"C:\Apps\App.exe" && extensions == &[".txt"]
+        ));
+        drop(output);
+    }
+
+    #[tokio::test]
+    async fn a_clean_empty_catalog_differs_from_missing_inventory() {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let (apps, complete) = read_inventory(&b"{\"done\":true}\r\n"[..], deadline)
+            .await
+            .unwrap();
+        assert!(apps.is_empty() && complete);
+        assert!(read_inventory(&b""[..], deadline).await.is_err());
     }
 
     #[test]

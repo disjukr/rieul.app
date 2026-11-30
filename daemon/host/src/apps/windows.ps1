@@ -60,9 +60,13 @@ function IconOf([string] $exe) {
     }
     return $icons[$exe]
 }
-function AddApp([string] $name,[string] $path,[string] $exe,[string] $id,[string[]] $extensions) {
+function AddApp([string] $name,[string] $path,[string] $exe,[string] $id) {
     if ($catalog.Count -ge 384 -or -not $path -or -not $name -or $name.Length -gt 256) { return }
-    $catalog.Add(@{ name = $name; path = $path; osAppId = $id; iconSource = $exe; extensions = @($extensions | Select-Object -First 32) })
+    WriteRow @{ index = $catalog.Count; name = $name; path = $path; osAppId = $id }
+    $catalog.Add(@{ path = $path; iconSource = $exe })
+}
+function WriteRow($row) {
+    [Console]::WriteLine((ConvertTo-Json -InputObject $row -Depth 4 -Compress))
 }
 function AlreadyRepresented([string] $exe) {
     foreach ($item in $catalog) {
@@ -83,31 +87,34 @@ function ExeTypes([string] $exe) {
     }
 }
 
-foreach ($registryRoot in @('HKCU:\Software','HKLM:\Software','HKLM:\Software\WOW6432Node')) {
-    $applications = Get-Item -LiteralPath "$registryRoot\RegisteredApplications"
-    if ($null -eq $applications) { continue }
-    foreach ($appName in ($applications.GetValueNames() | Select-Object -First 384)) {
-        if ($elapsed.Elapsed.TotalSeconds -ge 8) { break }
-        $capSubKey = [string] $applications.GetValue($appName)
-        if ($capSubKey -notmatch '(?i)^Software\\[^:/*?]+$' -or $capSubKey -match '(?:^|\\)\.\.(?:\\|$)') { continue }
-        $hive = $registryRoot.Substring(0,5)
-        $capPath = "$hive\$capSubKey"
-        $cap = Get-Item -LiteralPath $capPath
-        $assoc = Get-Item -LiteralPath "$capPath\FileAssociations"
-        if ($null -eq $cap -or $null -eq $assoc) { continue }
-        $exe = ExeFrom ([string]$cap.GetValue('ApplicationIcon'))
-        foreach ($extension in ($assoc.GetValueNames() | Select-Object -First 64)) {
-            $progId = [string] $assoc.GetValue($extension)
-            $handler = $exe
-            if (-not $handler -and $progId -match '^[a-zA-Z0-9_.-]{1,256}$') {
-                foreach ($class in @('HKCU:\Software\Classes','HKLM:\Software\Classes')) {
-                    $handler = ExeFrom ([string](DefaultValue "$class\$progId\shell\open\command"))
-                    if ($handler) { break }
+function ReadRegisteredTypes {
+    foreach ($registryRoot in @('HKCU:\Software','HKLM:\Software','HKLM:\Software\WOW6432Node')) {
+        $applications = Get-Item -LiteralPath "$registryRoot\RegisteredApplications"
+        if ($null -eq $applications) { continue }
+        foreach ($appName in ($applications.GetValueNames() | Select-Object -First 384)) {
+            if ($elapsed.Elapsed.TotalSeconds -ge 18) { break }
+            $capSubKey = [string] $applications.GetValue($appName)
+            if ($capSubKey -notmatch '(?i)^Software\\[^:/*?]+$' -or $capSubKey -match '(?:^|\\)\.\.(?:\\|$)') { continue }
+            $hive = $registryRoot.Substring(0,5)
+            $capPath = "$hive\$capSubKey"
+            $cap = Get-Item -LiteralPath $capPath
+            $assoc = Get-Item -LiteralPath "$capPath\FileAssociations"
+            if ($null -eq $cap -or $null -eq $assoc) { continue }
+            $exe = ExeFrom ([string]$cap.GetValue('ApplicationIcon'))
+            foreach ($extension in ($assoc.GetValueNames() | Select-Object -First 64)) {
+                if ($elapsed.Elapsed.TotalSeconds -ge 18) { break }
+                $progId = [string] $assoc.GetValue($extension)
+                $handler = $exe
+                if (-not $handler -and $progId -match '^[a-zA-Z0-9_.-]{1,256}$') {
+                    foreach ($class in @('HKCU:\Software\Classes','HKLM:\Software\Classes')) {
+                        $handler = ExeFrom ([string](DefaultValue "$class\$progId\shell\open\command"))
+                        if ($handler) { break }
+                    }
                 }
-            }
-            if ($handler) {
-                if (-not $registered.ContainsKey($handler)) { $registered[$handler] = @() }
-                $registered[$handler] += $extension
+                if ($handler) {
+                    if (-not $registered.ContainsKey($handler)) { $registered[$handler] = @() }
+                    $registered[$handler] += $extension
+                }
             }
         }
     }
@@ -122,15 +129,13 @@ $uninstallRoots = @(
 )
 foreach ($root in $uninstallRoots) {
     foreach ($entry in (Get-ChildItem -LiteralPath $root | Select-Object -First 750)) {
-        if ($elapsed.Elapsed.TotalSeconds -ge 16) { break }
+        if ($elapsed.Elapsed.TotalSeconds -ge 9) { break }
         $name = [string] $entry.GetValue('DisplayName')
         if (-not $name -or $entry.GetValue('SystemComponent') -eq 1 -or $entry.GetValue('ParentKeyName')) { continue }
         $exe = ExeFrom ([string]$entry.GetValue('DisplayIcon'))
         $location = LocalPath ([string]$entry.GetValue('InstallLocation'))
         if (-not $location) { $location = $exe }
-        $types = @(ExeTypes $exe)
-        if ($exe -and $registered.ContainsKey($exe)) { $types += @($registered[$exe]) }
-        AddApp $name $location $exe $entry.PSChildName $types
+        AddApp $name $location $exe $entry.PSChildName
     }
 }
 
@@ -138,23 +143,39 @@ foreach ($root in $uninstallRoots) {
 # uninstall entry (including programs registered only by the current user).
 foreach ($root in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths','HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths')) {
     foreach ($entry in (Get-ChildItem -LiteralPath $root | Select-Object -First 384)) {
-        if ($elapsed.Elapsed.TotalSeconds -ge 19) { break }
+        if ($elapsed.Elapsed.TotalSeconds -ge 12) { break }
         $candidate = ExeFrom ([string] $entry.GetValue(''))
         if (-not $candidate) { continue }
         # Do not duplicate an app already represented by its discovered install directory.
         if (AlreadyRepresented $candidate) { continue }
         $name = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate).FileDescription
         if (-not $name) { $name = [IO.Path]::GetFileNameWithoutExtension($candidate) }
-        $types = @(ExeTypes $candidate)
-        if ($registered.ContainsKey($candidate)) { $types += @($registered[$candidate]) }
-        AddApp $name $candidate $candidate $entry.PSChildName $types
+        AddApp $name $candidate $candidate $entry.PSChildName
     }
+}
+
+ReadRegisteredTypes
+$associated = 0
+function WriteAssociations([int] $index) {
+    $exe = $catalog[$index].iconSource
+    if (-not $exe) { return }
+    $types = @(ExeTypes $exe)
+    if ($registered.ContainsKey($exe)) { $types += @($registered[$exe]) }
+    if ($types.Count -gt 0) {
+        WriteRow @{ index = $index; extensions = @($types | Select-Object -First 32) }
+    }
+}
+while ($associated -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 21) {
+    WriteAssociations $associated
+    $associated++
 }
 
 # Some installed Win32 apps publish only a Start Menu shortcut. Read the
 # stored target string without resolving or invoking the shortcut. Ignore URL,
 # virtual and network targets before opening any app metadata.
-$shortcutReader = New-Object -ComObject WScript.Shell
+if ($catalog.Count -lt 384 -and $elapsed.Elapsed.TotalSeconds -lt 26) {
+    $shortcutReader = New-Object -ComObject WScript.Shell
+}
 if ($shortcutReader) {
     $directories = New-Object 'System.Collections.Generic.Queue[object]'
     foreach ($folder in @('Programs', 'CommonPrograms')) {
@@ -162,10 +183,10 @@ if ($shortcutReader) {
         if ($root) { $directories.Enqueue(@($root, 0)) }
     }
     $checked = 0
-    while ($directories.Count -gt 0 -and $checked -lt 1024 -and $catalog.Count -lt 384 -and $elapsed.Elapsed.TotalSeconds -lt 23) {
+    while ($directories.Count -gt 0 -and $checked -lt 1024 -and $catalog.Count -lt 384 -and $elapsed.Elapsed.TotalSeconds -lt 26) {
         $directory, $depth = $directories.Dequeue()
         foreach ($item in (Get-ChildItem -LiteralPath $directory | Select-Object -First 256)) {
-            if ((++$checked) -gt 1024 -or $elapsed.Elapsed.TotalSeconds -ge 23) { break }
+            if ((++$checked) -gt 1024 -or $elapsed.Elapsed.TotalSeconds -ge 26) { break }
             if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
             if ($item.PSIsContainer) {
                 if ($depth -lt 3 -and $directories.Count -lt 256) {
@@ -179,17 +200,18 @@ if ($shortcutReader) {
                 $candidate = ExeFrom $link.TargetPath
             } catch { continue }
             if (-not $candidate -or (AlreadyRepresented $candidate)) { continue }
-            $types = @(ExeTypes $candidate)
-            if ($registered.ContainsKey($candidate)) { $types += @($registered[$candidate]) }
-            AddApp $item.BaseName $candidate $candidate '' $types
+            AddApp $item.BaseName $candidate $candidate ''
         }
     }
 }
-foreach ($item in $catalog) {
-    # Icons are opportunistic and never delay delivering the application list.
-    if ($elapsed.Elapsed.TotalSeconds -lt 29 -and $item.iconSource) {
-        $item.icon = IconOf (LocalPath $item.iconSource)
-    }
-    $item.Remove('iconSource')
+while ($associated -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 27) {
+    WriteAssociations $associated
+    $associated++
 }
-ConvertTo-Json -InputObject @($catalog.ToArray()) -Depth 4 -Compress
+for ($index = 0; $index -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 29; $index++) {
+    $exe = $catalog[$index].iconSource
+    if (-not $exe) { continue }
+    $icon = IconOf (LocalPath $exe)
+    if ($icon) { WriteRow @{ index = $index; icon = $icon } }
+}
+WriteRow @{ done = $true }
