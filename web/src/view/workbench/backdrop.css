@@ -22,13 +22,9 @@
   z-index: 0;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    #506d85,
-    #cbb1a3 53%,
-    #536d78 54%,
-    #263e47
-  );
+  background:
+    radial-gradient(ellipse at 58% 39%, #644643 0, transparent 52%),
+    linear-gradient(145deg, #172b35, #3b303e 51%, #1b2536 77%, #191823);
 }
 
 .app-wallpaper canvas {

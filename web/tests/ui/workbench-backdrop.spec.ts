@@ -345,3 +345,23 @@ test("machine setup does not put wallpaper behind the form", async ({
     page.locator(".app-wallpaper, .app-glass, .workbench-opening"),
   ).toHaveCount(0);
 });
+
+test.describe("high-density wallpaper", () => {
+  test.use({ deviceScaleFactor: 2, viewport: { width: 1120, height: 700 } });
+
+  test("uses physical pixels and resizes even with reduced motion", async ({
+    page,
+  }) => {
+    await addMachineFixture(page);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+
+    const canvas = page.locator(".app-wallpaper canvas");
+    await expect(canvas).toHaveAttribute("data-rendered", "true");
+    await expect(canvas).toHaveAttribute("width", "2240");
+    await expect(canvas).toHaveAttribute("height", "1400");
+    await page.setViewportSize({ width: 980, height: 640 });
+    await expect(canvas).toHaveAttribute("width", "1960");
+    await expect(canvas).toHaveAttribute("height", "1280");
+  });
+});
