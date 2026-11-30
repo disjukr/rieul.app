@@ -112,9 +112,10 @@ pub(crate) fn authenticate(
 // Live authorization must not take a writer lock just to initialize an already
 // enrolled store. Read identity, node and signed log in one consistent snapshot.
 fn authorization_snapshot(path: &Path) -> Result<(Node, State), RuntimeError> {
-    safe_file(path, false)?;
+    let _storage = safe_file(path, false)?;
     let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::from_secs(5))?;
+    db.pragma_update(None, "temp_store", "MEMORY")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Deferred)?;
     let node = load_node(&tx)?.ok_or(RuntimeError::InvalidState)?;
     let identity: (Vec<u8>, Vec<u8>) =
@@ -163,7 +164,7 @@ mod tests {
         Ed25519KeyPair,
     ) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("cluster.sqlite");
+        let path = database_path(&dir.path().join("rieul.yaml")).unwrap();
         initialize(&path, [1; 32], None, "https://fixture/rieul/rpc").unwrap();
         let (n, mut store) = opened(&path).unwrap();
         let client = Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap();
@@ -315,7 +316,7 @@ mod tests {
     #[test]
     fn revoked_grant_cannot_be_laundered_through_stale_member_envelope() {
         let (dir, path, r, pair) = fixture();
-        let bpath = dir.path().join("replica.sqlite");
+        let bpath = database_path(&dir.path().join("replica.yaml")).unwrap();
         let (n, mut a) = opened(&path).unwrap();
         initialize(
             &bpath,

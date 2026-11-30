@@ -68,7 +68,9 @@ pub(super) async fn expire(
     .await;
 }
 async fn cluster_subjects(config_path: &Path) -> Vec<String> {
-    let path = config_path.with_extension("cluster.sqlite");
+    let Some(path) = crate::cluster::runtime::database_path(config_path) else {
+        return Vec::new();
+    };
     tokio::task::spawn_blocking(move || {
         crate::cluster::runtime::client::subjects(&path).unwrap_or_default()
     })

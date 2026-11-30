@@ -6,7 +6,7 @@ use ring::{
     digest,
     signature::{self, Ed25519KeyPair, KeyPair},
 };
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -494,6 +494,8 @@ impl State {
 }
 struct Store {
     db: Connection,
+    #[cfg(windows)]
+    _storage: Option<runtime::windows_storage::Guard>,
     genesis: Genesis,
     local: Id,
 }
@@ -501,7 +503,7 @@ impl Store {
     fn open(path: &Path, g: Genesis, local: Id) -> Result<Self, Error> {
         let db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(5))?;
-        db.execute_batch("PRAGMA synchronous=FULL;
+        db.execute_batch("PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;
             CREATE TABLE IF NOT EXISTS identity(id INTEGER PRIMARY KEY CHECK(id=1),cluster BLOB NOT NULL,local BLOB NOT NULL,sealed INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS log(sequence INTEGER PRIMARY KEY,epoch INTEGER NOT NULL,previous BLOB NOT NULL,operation BLOB UNIQUE NOT NULL,request BLOB NOT NULL,payload BLOB NOT NULL,signature BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS prepared(operation BLOB PRIMARY KEY,epoch INTEGER NOT NULL,target BLOB NOT NULL,acceptance BLOB NOT NULL,prefix_sequence INTEGER NOT NULL,prefix_hash BLOB NOT NULL);")?;
@@ -518,6 +520,8 @@ impl Store {
         }
         let store = Self {
             db,
+            #[cfg(windows)]
+            _storage: None,
             genesis: g,
             local,
         };
@@ -1069,9 +1073,10 @@ mod tests {
         drop(a);
         let mut a = open(&dir.path().join("a"), 1);
         assert!(a.commit(&pair(1), 1, [31; 32], admit(3)).is_err());
-        assert!(a
-            .commit(&pair(1), 1, [32; 32], Mutation::Remove { id: [1; 32] })
-            .is_err());
+        assert!(
+            a.commit(&pair(1), 1, [32; 32], Mutation::Remove { id: [1; 32] })
+                .is_err()
+        );
         a.commit(&pair(1), 1, [33; 32], Mutation::Remove { id: [2; 32] })
             .unwrap();
         let old_receipt = a.commit(&pair(1), 1, [11; 32], admit(2)).unwrap();

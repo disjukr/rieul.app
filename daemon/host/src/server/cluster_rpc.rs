@@ -124,7 +124,8 @@ impl HostRpcHandler {
             grant: principal.clone().map(|(_, grant)| grant),
             peer: None,
         };
-        let path = self.config_path.with_extension("cluster.sqlite");
+        let path = runtime::database_path(&self.config_path)
+            .ok_or_else(|| anyhow::anyhow!("cluster storage location unavailable"))?;
         let config = load_runtime_config(&self.config_path, &self.config_state).await?;
         let endpoint = format!("{}/rieul/rpc", pairing_daemon_url(&config));
         let forward_path = path.clone();
@@ -290,7 +291,7 @@ handler!(
     ApplyClusterHistoryReq
 );
 
-#[cfg(all(test, not(windows)))]
+#[cfg(test)]
 mod tests {
     use super::super::desktop_rpc::tests::Fixture;
     use super::*;
@@ -538,9 +539,11 @@ mod tests {
             .unwrap();
         loop {
             for node in [&a, &b] {
-                let _ =
-                    runtime::worker::tick(&node._dir.path().join("rieul.cluster.sqlite"), &trust)
-                        .await;
+                let _ = runtime::worker::tick(
+                    &runtime::database_path(&node._dir.path().join("rieul.yaml")).unwrap(),
+                    &trust,
+                )
+                .await;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -631,7 +634,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let path = f._dir.path().join("rieul.cluster.sqlite");
+        let path = runtime::database_path(&f._dir.path().join("rieul.yaml")).unwrap();
         let mut writer = rusqlite::Connection::open(path).unwrap();
         let held = writer
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -770,16 +773,13 @@ mod tests {
                     ),
                 )
                 .await;
-                let path = b._dir.path().join("rieul.cluster.sqlite");
+                let path = runtime::database_path(&b._dir.path().join("rieul.yaml")).unwrap();
                 let public: [u8; 32] = g.root_public_key.clone().try_into().unwrap();
-                assert!(runtime::worker::join_exchange(
-                    &a._client,
-                    &path,
-                    public,
-                    &g.root_endpoint
-                )
-                .await
-                .is_err());
+                assert!(
+                    runtime::worker::join_exchange(&a._client, &path, public, &g.root_endpoint)
+                        .await
+                        .is_err()
+                );
                 assert!(matches!(get(&b).await, ClusterState::Joining { .. }));
                 ok(
                     &a,
@@ -871,14 +871,11 @@ mod tests {
                         .await,
                         ReqResMessage::ResponseUnaryError { .. }
                     ));
-                    assert!(runtime::worker::join_exchange(
-                        &a._client,
-                        &path,
-                        public,
-                        &g.root_endpoint
-                    )
-                    .await
-                    .is_err());
+                    assert!(
+                        runtime::worker::join_exchange(&a._client, &path, public, &g.root_endpoint)
+                            .await
+                            .is_err()
+                    );
                     assert!(matches!(get(&b).await, ClusterState::RemovalPending { .. }));
                 } else {
                     runtime::worker::tick(&path, &a._client).await.unwrap();
@@ -971,7 +968,7 @@ mod tests {
                     ok(&b, ProcId::LeaveCluster, Some(leave.encode())).await,
                     pending
                 );
-                let path = b._dir.path().join("rieul.cluster.sqlite");
+                let path = runtime::database_path(&b._dir.path().join("rieul.yaml")).unwrap();
                 assert!(runtime::worker::tick(&path, &b._client).await.is_err());
                 assert!(matches!(get(&b).await, ClusterState::Leaving { .. }));
                 if lose_response {
@@ -1152,7 +1149,7 @@ mod tests {
             // already authenticated cached members, not an external hint.
             assert_eq!(member(get(&c).await).1.management_epoch, 1);
             drop(a);
-            let path = c._dir.path().join("rieul.cluster.sqlite");
+            let path = runtime::database_path(&c._dir.path().join("rieul.yaml")).unwrap();
             runtime::worker::tick(&path, &b._client).await.unwrap();
             assert_eq!(member(get(&c).await).1, transferred.head);
             // Repeat remains idempotent and cannot elect or manufacture a log.
@@ -1167,7 +1164,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(20), async {
             let a = Fixture::new().await;
             let b = Fixture::new().await;
-            let path = a._dir.path().join("rieul.cluster.sqlite");
+            let path = runtime::database_path(&a._dir.path().join("rieul.yaml")).unwrap();
             assert!(!path.exists());
             assert!(matches!(
                 a.unary(ProcId::GetClusterState, None).await,
@@ -1179,12 +1176,14 @@ mod tests {
             ));
             a.authenticate().await;
             b.authenticate().await;
-            assert!(ClusterRevocationIssues::decode(
-                &ok(&a, ProcId::GetClusterRevocationIssues, None).await
-            )
-            .unwrap()
-            .issues
-            .is_empty());
+            assert!(
+                ClusterRevocationIssues::decode(
+                    &ok(&a, ProcId::GetClusterRevocationIssues, None).await
+                )
+                .unwrap()
+                .issues
+                .is_empty()
+            );
             assert_eq!(get(&a).await, ClusterState::Unaffiliated);
             assert!(!path.exists());
             let create = CreateClusterReq {
@@ -1497,7 +1496,7 @@ mod tests {
                 ),
             )
             .await;
-            let path = b._dir.path().join("rieul.cluster.sqlite");
+            let path = runtime::database_path(&b._dir.path().join("rieul.yaml")).unwrap();
             let challenge =
                 ClusterPeerChallenge::decode(&ok(&a, ProcId::GetClusterPeerChallenge, None).await)
                     .unwrap();
@@ -1777,20 +1776,22 @@ mod tests {
             )
             .await;
             let endpoint = member(get(&a).await).0.root_endpoint;
-            assert!(runtime::worker::call(
-                &a._client,
-                &path,
-                root_public,
-                &endpoint,
-                ProcId::ReadClusterHistory,
-                ReadClusterHistoryReq {
-                    cluster_id: head.cluster_id.clone()
-                }
-                .encode(),
-                ClusterOriginalPrincipal::Node
-            )
-            .await
-            .is_err());
+            assert!(
+                runtime::worker::call(
+                    &a._client,
+                    &path,
+                    root_public,
+                    &endpoint,
+                    ProcId::ReadClusterHistory,
+                    ReadClusterHistoryReq {
+                        cluster_id: head.cluster_id.clone()
+                    }
+                    .encode(),
+                    ClusterOriginalPrincipal::Node
+                )
+                .await
+                .is_err()
+            );
             let proof = runtime::worker::call(
                 &a._client,
                 &path,
@@ -1958,7 +1959,8 @@ impl HostRpcHandler {
                     "Cluster challenge rate or capacity limit",
                 )));
             };
-            let path = self.config_path.with_extension("cluster.sqlite");
+            let path = runtime::database_path(&self.config_path)
+                .ok_or_else(|| anyhow::anyhow!("cluster storage location unavailable"))?;
             match tokio::task::spawn_blocking(move || {
                 runtime::peer::challenge(&path, connection, nonce)
             })
@@ -1991,7 +1993,8 @@ impl HostRpcHandler {
             if !runtime::peer::permitted(inner) || !bounded_payload(&r.payload) {
                 return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
             }
-            let path = self.config_path.with_extension("cluster.sqlite");
+            let path = runtime::database_path(&self.config_path)
+                .ok_or_else(|| anyhow::anyhow!("cluster storage location unavailable"))?;
             let config = load_runtime_config(&self.config_path, &self.config_state).await?;
             let endpoint = format!("{}/rieul/rpc", pairing_daemon_url(&config));
             load_runtime_client_credentials(&self.credentials_path, &self.client_credentials)
@@ -2047,7 +2050,8 @@ impl HostRpcHandler {
             {
                 return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
             }
-            let path = self.config_path.with_extension("cluster.sqlite");
+            let path = runtime::database_path(&self.config_path)
+                .ok_or_else(|| anyhow::anyhow!("cluster storage location unavailable"))?;
             let result = tokio::task::spawn_blocking(move || runtime::join::read(&path, r)).await?;
             Ok(match result {
                 Ok(history) => RpcResponse::ReadClusterJoinHistory(history).into(),
@@ -2070,7 +2074,8 @@ impl HostRpcHandler {
             {
                 return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
             }
-            let path = self.config_path.with_extension("cluster.sqlite");
+            let path = runtime::database_path(&self.config_path)
+                .ok_or_else(|| anyhow::anyhow!("cluster storage location unavailable"))?;
             let auth_path = path.clone();
             let result = tokio::task::spawn_blocking(move || {
                 runtime::client::authenticate(&auth_path, &request)

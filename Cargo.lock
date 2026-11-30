@@ -2151,6 +2151,7 @@ dependencies = [
  "url",
  "vt100",
  "web-transport-quinn",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -127,6 +127,7 @@ jobs:
             . -> target
             daemon/gui -> target
       - run: cargo test --manifest-path daemon/gui/Cargo.toml --lib --locked
+      - run: cargo test -p rieul-daemon-host --lib --locked
       - run: cargo test -p rieul-windows-daemon --lib --locked
       - name: Verify development process ownership predicates without starting services
         shell: pwsh

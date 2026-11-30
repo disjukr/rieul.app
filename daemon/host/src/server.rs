@@ -367,12 +367,14 @@ async fn run_system_server_once(
     let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut maintenance_tick = tokio::time::interval(std::time::Duration::from_millis(250));
     let admission = Arc::new(crate::maintenance::WorkGate::default());
-    let _cluster_worker = AbortTaskOnDrop(tokio::spawn(crate::cluster::runtime::worker::run(
-        config_path.with_extension("cluster.sqlite"),
-        admission.clone(),
-        credentials_path.clone(),
-        client_credentials.clone(),
-    )));
+    let _cluster_worker = crate::cluster::runtime::database_path(&config_path).map(|path| {
+        AbortTaskOnDrop(tokio::spawn(crate::cluster::runtime::worker::run(
+            path,
+            admission.clone(),
+            credentials_path.clone(),
+            client_credentials.clone(),
+        )))
+    });
     let desktop = crate::desktop::Runtime::new(admission.clone(), desktop_backend);
     let (disconnect_tx, _) = watch::channel(0u64);
     let mut drain: Option<(

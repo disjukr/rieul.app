@@ -7,12 +7,50 @@ pub(crate) mod worker;
 use super::*;
 use rieul_daemon_core::generated::rpc::*;
 use ring::rand::{SecureRandom, SystemRandom};
+#[cfg(any(not(windows), test))]
+use std::fs;
+#[cfg(not(windows))]
+use std::fs::OpenOptions;
 use std::{
-    fs::{self, OpenOptions},
+    path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub const ENROLLMENT_SUPPORTED: bool = !cfg!(windows);
+#[cfg(windows)]
+pub(super) mod windows_storage;
+pub const ENROLLMENT_SUPPORTED: bool = cfg!(any(unix, windows));
+
+pub(crate) fn database_path(config: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        windows_storage::database_path(config).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        Some(config.with_extension("cluster.sqlite"))
+    }
+}
+
+#[cfg(windows)]
+type StorageGuard = windows_storage::Guard;
+#[cfg(not(windows))]
+type StorageGuard = ();
+
+struct ClusterDb {
+    connection: Connection,
+    _storage: StorageGuard,
+}
+impl std::ops::Deref for ClusterDb {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.connection
+    }
+}
+impl std::ops::DerefMut for ClusterDb {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.connection
+    }
+}
 pub const MAX_RPC_BYTES: usize = 512 * 1024;
 const MAX_MUTATION_BYTES: usize = 2145;
 /// Constructed only after server credential refresh/revocation validation.
@@ -191,7 +229,13 @@ fn consent(n: &Node) -> ClusterJoinConsent {
             .to_vec(),
     }
 }
-fn safe_file(path: &Path, create: bool) -> Result<(), RuntimeError> {
+#[cfg(windows)]
+fn safe_file(path: &Path, create: bool) -> Result<StorageGuard, RuntimeError> {
+    StorageGuard::open(path, create)
+}
+
+#[cfg(not(windows))]
+fn safe_file(path: &Path, create: bool) -> Result<StorageGuard, RuntimeError> {
     if !path.exists() {
         if !create {
             return Err(RuntimeError::InvalidState);
@@ -227,17 +271,20 @@ fn safe_file(path: &Path, create: bool) -> Result<(), RuntimeError> {
     }
     Ok(())
 }
-fn database(path: &Path, create: bool) -> Result<Connection, RuntimeError> {
-    safe_file(path, create)?;
+fn database(path: &Path, create: bool) -> Result<ClusterDb, RuntimeError> {
+    let storage = safe_file(path, create)?;
     let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(5))?;
-    db.execute_batch("PRAGMA synchronous=FULL;
+    db.execute_batch("PRAGMA synchronous=FULL; PRAGMA temp_store=MEMORY;
     CREATE TABLE IF NOT EXISTS node(id INTEGER PRIMARY KEY CHECK(id=1),pkcs8 BLOB NOT NULL,nonce BLOB NOT NULL,root BLOB NOT NULL,root_key BLOB NOT NULL,admission BLOB NOT NULL,operation BLOB NOT NULL,phase INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS node_join_scope(id INTEGER PRIMARY KEY CHECK(id=1),expires INTEGER NOT NULL,sync_enabled INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS node_endpoint(id INTEGER PRIMARY KEY CHECK(id=1),local TEXT NOT NULL,root TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS leaving(operation BLOB PRIMARY KEY,cluster BLOB NOT NULL,admission BLOB NOT NULL,UNIQUE(cluster,admission));
     CREATE TABLE IF NOT EXISTS retired_local(operation BLOB PRIMARY KEY,cluster BLOB NOT NULL,admission BLOB NOT NULL);")?;
-    Ok(db)
+    Ok(ClusterDb {
+        connection: db,
+        _storage: storage,
+    })
 }
 fn load_node(db: &Connection) -> Result<Option<Node>, RuntimeError> {
     let raw: Option<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, i64)> = db
@@ -400,8 +447,15 @@ fn initialize(
 fn opened(path: &Path) -> Result<(Node, Store), RuntimeError> {
     let db = database(path, false)?;
     let node = load_node(&db)?.ok_or(RuntimeError::InvalidState)?;
+    #[cfg(windows)]
+    let storage = safe_file(path, false)?;
     drop(db);
-    let store = Store::open(path, node.g.clone(), key(&node.pair))?;
+    #[allow(unused_mut)]
+    let mut store = Store::open(path, node.g.clone(), key(&node.pair))?;
+    #[cfg(windows)]
+    {
+        store._storage = Some(storage);
+    }
     Ok((node, store))
 }
 fn leaving(db: &Connection, n: &Node) -> Result<bool, RuntimeError> {
@@ -1365,15 +1419,67 @@ mod auth_regression_tests {
 #[cfg(all(test, windows))]
 mod windows_enrollment_tests {
     use super::*;
+    fn path(dir: &tempfile::TempDir) -> PathBuf {
+        database_path(&dir.path().join("rieul.yaml")).unwrap()
+    }
+
     #[test]
-    fn enrollment_is_disabled_before_creating_key_database() {
-        assert!(!ENROLLMENT_SUPPORTED);
+    fn joined_identity_survives_reopen() {
         let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("cluster.sqlite");
+        let path = path(&d);
+        assert!(matches!(state(&path).unwrap(), ClusterState::Unaffiliated));
+        assert!(!path.parent().unwrap().exists());
+        let addr = "https://fixture/rieul/rpc";
+        let root = Genesis {
+            nonce: [7; 32],
+            root: [8; 32],
+            root_key: [9; 32],
+            root_endpoint: "https://primary/rieul/rpc".into(),
+        };
+        initialize(&path, [1; 32], Some(root), addr).unwrap();
+        let first = consent(&opened(&path).unwrap().0);
+        initialize(&path, [1; 32], Some(genesis(&first.genesis).unwrap()), addr).unwrap();
+        let next = consent(&opened(&path).unwrap().0);
+        assert_eq!(first.node_public_key, next.node_public_key);
+        assert_eq!(first.signature, next.signature);
+    }
+
+    #[test]
+    fn refuses_existing_storage_with_inherited_acl() {
+        let d = tempfile::tempdir().unwrap();
+        let path = path(&d);
+        fs::create_dir(path.parent().unwrap()).unwrap();
         assert!(matches!(
             initialize(&path, [1; 32], None, "https://fixture/rieul/rpc"),
-            Err(RuntimeError::InvalidState)
+            Err(RuntimeError::Storage)
         ));
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn rollback_journal_inherits_private_acl() {
+        let d = tempfile::tempdir().unwrap();
+        let path = path(&d);
+        initialize(&path, [1; 32], None, "https://fixture/rieul/rpc").unwrap();
+        let mut db = database(&path, false).unwrap();
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        tx.execute("UPDATE node SET phase = 3", []).unwrap();
+        assert!(path.with_file_name("cluster.sqlite-journal").is_file());
+        let _storage = safe_file(&path, false).unwrap();
+        tx.rollback().unwrap();
+        assert_eq!(opened(&path).unwrap().0.phase, 2);
+    }
+
+    #[test]
+    fn refuses_hard_linked_sqlite_sidecar() {
+        let d = tempfile::tempdir().unwrap();
+        let path = path(&d);
+        initialize(&path, [1; 32], None, "https://fixture/rieul/rpc").unwrap();
+        let source = d.path().join("other");
+        fs::write(&source, b"not a journal").unwrap();
+        fs::hard_link(&source, path.with_file_name("cluster.sqlite-journal")).unwrap();
+        assert!(matches!(opened(&path), Err(RuntimeError::Storage)));
     }
 }
