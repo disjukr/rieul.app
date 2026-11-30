@@ -377,7 +377,9 @@ export function TerminalTool() {
       currentTabState.setTerminalSessionId(session.terminalSessionId);
       setSessionInfo(session);
       await runtimePromise;
-      await attachTerminal(session.terminalSessionId, generation);
+      // A new PTY can emit a query before the browser attaches. Ask for its
+      // raw startup bytes, not a screen snapshot that drops VT queries.
+      await attachTerminal(session.terminalSessionId, generation, 0);
     } catch (err) {
       if (generationRef.current !== generation) return;
       if (options.existingSessionId && isTerminalSessionNotFoundError(err)) {
@@ -391,7 +393,12 @@ export function TerminalTool() {
       setStatus({ phase: "error", message: errorMessage(err) });
     }
   }
-  async function attachTerminal(terminalSessionId: string, generation: number) {
+  async function attachTerminal(
+    terminalSessionId: string,
+    generation: number,
+    initialAfterSeq?: number,
+  ) {
+    if (generationRef.current !== generation) return;
     const session = rpcSession();
     const controller = new AbortController();
     stopAttachRef.current = () => controller.abort();
@@ -406,6 +413,7 @@ export function TerminalTool() {
     }
     if (!runtime || !current()) return;
     let retries = 0;
+    let initialCursor = initialAfterSeq;
     while (current() && !terminalSessionFinishedRef.current) {
       const attempt = new AbortController();
       try {
@@ -420,7 +428,7 @@ export function TerminalTool() {
           attachTerminalSessionProc,
           {
             terminalSessionId,
-            afterSeq: latestSeqRef.current,
+            afterSeq: latestSeqRef.current ?? initialCursor,
             viewportCols: size.cols,
             viewportRows: size.rows,
             screenSnapshots: true,
@@ -431,6 +439,7 @@ export function TerminalTool() {
           if (!current()) return;
           if (event.type === "attached") retries = 0;
           if (event.type === "historyGap" && event.reconnect) {
+            initialCursor = undefined;
             latestSeqRef.current = undefined;
             resetTerminalIfReady();
             break;
@@ -460,7 +469,8 @@ export function TerminalTool() {
         }
       }
       if (!current() || terminalSessionFinishedRef.current) return;
-      suppressReplayGeneratedInputRef.current = true;
+      suppressReplayGeneratedInputRef.current =
+        initialCursor === undefined || latestSeqRef.current !== undefined;
       setStatus({ phase: "waiting", message: "Reconnecting to terminal…" });
       await new Promise((resolve) =>
         setTimeout(resolve, Math.min(250 * 2 ** Math.min(retries++, 4), 4000)),

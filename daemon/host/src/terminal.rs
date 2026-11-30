@@ -198,7 +198,10 @@ impl LocalTerminalBackend {
 
 struct LocalHostedTerminalControl {
     master: Box<dyn MasterPty + Send>,
+    #[cfg(not(windows))]
     writer: Box<dyn Write + Send>,
+    #[cfg(windows)]
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child_killer: Option<Box<dyn ChildKiller + Send + Sync>>,
 }
 
@@ -1031,9 +1034,38 @@ impl TerminalBackend for LocalTerminalBackend {
 
         let mut reader = pair.master.try_clone_reader().map_err(operation_failed)?;
         let writer = pair.master.take_writer().map_err(operation_failed)?;
+        #[cfg(windows)]
+        let writer = Arc::new(Mutex::new(writer));
+        #[cfg(windows)]
+        let cursor_writer = writer.clone();
         let (event_tx, events) = mpsc::channel();
         let output_tx = event_tx.clone();
         thread::spawn(move || {
+            #[cfg(windows)]
+            {
+                let result = initialize_conpty_cursor(&mut reader, || {
+                    let mut writer = cursor_writer
+                        .lock()
+                        .map_err(|_| std::io::Error::other("terminal writer lock poisoned"))?;
+                    writer.write_all(b"\x1b[1;1R")?;
+                    writer.flush()
+                });
+                drop(cursor_writer);
+                match result {
+                    Ok(prefix) if !prefix.is_empty() => {
+                        if output_tx.send(HostedTerminalEvent::Output(prefix)).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        let _ = output_tx.send(HostedTerminalEvent::Closed {
+                            message: format!("terminal cursor initialization failed: {err}"),
+                        });
+                        return;
+                    }
+                }
+            }
             let mut buffer = [0_u8; 8192];
             loop {
                 match reader.read(&mut buffer) {
@@ -1081,10 +1113,49 @@ impl TerminalBackend for LocalTerminalBackend {
     }
 }
 
+/// portable-pty creates ConPTY with INHERIT_CURSOR. Its first output is a
+/// cursor-position request, which must be answered before the console can
+/// start or resize. A new PTY has no parent viewport, so start at row 1,
+/// column 1 without depending on a remote viewer (or its replay mode).
+#[cfg(windows)]
+fn initialize_conpty_cursor(
+    reader: &mut impl Read,
+    reply: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<Vec<u8>> {
+    const QUERY: &[u8] = b"\x1b[6n";
+    let mut prefix = Vec::with_capacity(QUERY.len());
+    for expected in QUERY {
+        let mut byte = [0];
+        loop {
+            match reader.read(&mut byte) {
+                Ok(0) => return Ok(prefix),
+                Ok(_) => break,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        prefix.push(byte[0]);
+        if byte[0] != *expected {
+            // Preserve the entire prefix on hosts that do not issue a query.
+            // Do not intercept any later query sent by the shell/application.
+            return Ok(prefix);
+        }
+    }
+    reply()?;
+    Ok(Vec::new())
+}
+
 impl HostedTerminalControl for LocalHostedTerminalControl {
     fn write_input(&mut self, bytes: &[u8]) -> Result<(), ServiceError> {
-        self.writer.write_all(bytes).map_err(operation_failed)?;
-        self.writer.flush().map_err(operation_failed)
+        #[cfg(windows)]
+        let mut writer = self
+            .writer
+            .lock()
+            .map_err(|_| operation_failed("terminal writer lock poisoned"))?;
+        #[cfg(not(windows))]
+        let writer = &mut self.writer;
+        writer.write_all(bytes).map_err(operation_failed)?;
+        writer.flush().map_err(operation_failed)
     }
 
     fn resize(&mut self, cols: u64, rows: u64) -> Result<(), ServiceError> {
@@ -1871,6 +1942,28 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn conpty_startup_consumes_only_a_complete_leading_cursor_query() {
+        for (output, remaining, answered) in [
+            (&b"\x1b[6nPS> "[..], &b"PS> "[..], true),
+            (&b"\x1b[5n\x1b[6n"[..], &b"\x1b[5n\x1b[6n"[..], false),
+            (&b"\x1b[6"[..], &b"\x1b[6"[..], false),
+            (&b"PS> \x1b[6n"[..], &b"PS> \x1b[6n"[..], false),
+        ] {
+            let mut reader = output;
+            let mut called = false;
+            let mut bytes = super::initialize_conpty_cursor(&mut reader, || {
+                called = true;
+                Ok(())
+            })
+            .unwrap();
+            bytes.extend_from_slice(reader);
+            assert_eq!(called, answered);
+            assert_eq!(bytes, remaining);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn local_terminal_backend_reports_output_and_exit() {
         let backend = LocalTerminalBackend::new(std::env::temp_dir().join("rieul-terminal-test"));
         let mut hosted = backend
@@ -1885,25 +1978,27 @@ mod tests {
                 title: None,
             })
             .unwrap();
-        let mut saw_output = false;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut output = Vec::new();
         let mut sent_command = false;
         loop {
-            match hosted.events.recv_timeout(Duration::from_secs(10)).unwrap() {
+            match hosted
+                .events
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .expect("ConPTY starts without a viewer answering its initial cursor request")
+            {
                 HostedTerminalEvent::Output(bytes) => {
-                    saw_output |= !bytes.is_empty();
-                    if bytes.windows(4).any(|window| window == b"\x1b[6n") {
-                        hosted.control.write_input(b"\x1b[1;1R").unwrap();
-                        if !sent_command {
-                            hosted.control.write_input(b"whoami\r\nexit\r\n").unwrap();
-                            sent_command = true;
-                        }
+                    output.extend(bytes);
+                    if !sent_command && output.windows(3).any(|window| window == b"PS ") {
+                        hosted.control.write_input(b"whoami\r\nexit\r\n").unwrap();
+                        sent_command = true;
                     }
                 }
                 HostedTerminalEvent::Exited { .. } => break,
                 HostedTerminalEvent::Closed { message } => panic!("terminal closed: {message}"),
             }
         }
-        assert!(saw_output);
+        assert!(sent_command, "PowerShell must reach its interactive prompt");
     }
 
     #[cfg(windows)]

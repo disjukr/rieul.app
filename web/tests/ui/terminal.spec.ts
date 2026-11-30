@@ -261,6 +261,23 @@ test("terminal session persistence and title updates do not restart the current 
   expect(errors).toEqual([]);
 });
 
+test("new terminal answers a buffered Windows startup query before showing its prompt", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/terminal.html?startup-query");
+  await page.getByRole("button", { name: "Select paired machine" }).click();
+  await expect.poll(async () =>
+    page.evaluate(() => Reflect.get(window, "terminalRpcFixture").creates),
+  ).toBe(1);
+  await page.getByRole("button", { name: "Resolve pending creation" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText(
+    "PS C:\\Users\\user>",
+  );
+  expect(
+    await page.evaluate(() => Reflect.get(window, "terminalStartupFixture")),
+  ).toEqual({ cursor: 0, replies: 1 });
+});
+
 test("reattach uses the applied sequence and live lag requests a fresh screen", async ({
   page,
 }) => {

@@ -46,7 +46,8 @@ function unused(): never {
   throw new Error("Unexpected terminal action");
 }
 const controlFixture = new URLSearchParams(location.search).has("control");
-const [focused, setFocused] = createSignal(controlFixture);
+const startupQuery = new URLSearchParams(location.search).has("startup-query");
+const [focused, setFocused] = createSignal(controlFixture || startupQuery);
 const [width, setWidth] = createSignal(640);
 let completeAttach = (_event: "granted" | "notAttempted" | "rejected") => {};
 let heldTransport: Promise<void> | undefined;
@@ -107,6 +108,8 @@ const session = {
   latestOutputSeq: 0,
   launch: { command: "/bin/sh", args: [] },
 };
+const startup = { cursor: undefined as number | undefined, replies: 0 };
+Object.assign(window, { terminalStartupFixture: startup });
 let completeCreate = () => {};
 Object.assign(window, { terminalRpcFixture: rpcMetrics });
 const transport = {
@@ -123,15 +126,26 @@ const transport = {
         write(bytes) {
           const request = decodeReqResMessageSequence(bytes)[0];
           if (
-            controlFixture &&
+            (controlFixture || startupQuery) &&
             (request.kind === ReqResMessageKind.RequestStreamStart ||
               request.kind === ReqResMessageKind.RequestStreamChunk) &&
             request.payload
           ) {
             inputStream = true;
-            inputRequests.push(
-              decodeWriteTerminalInputReqValue(decodeCbor(request.payload)),
+            const input = decodeWriteTerminalInputReqValue(
+              decodeCbor(request.payload),
             );
+            inputRequests.push(input);
+            if (startupQuery && input.type === "writeTerminalInputChunk") {
+              if (new TextDecoder().decode(input.bytes) !== "\x1b[1;1R")
+                throw new Error("Expected a cursor position response");
+              startup.replies++;
+              sendResumeEvent({
+                type: "outputChunk",
+                seq: 2,
+                bytes: new TextEncoder().encode("PS C:\\Users\\user> "),
+              });
+            }
             return;
           }
           if (request.kind !== ReqResMessageKind.RequestUnary)
@@ -210,6 +224,41 @@ const transport = {
                         : { type: "notAttempted" },
                 });
               };
+            } else if (startupQuery && request.payload) {
+              const attach = decodeAttachTerminalSessionReqValue(
+                decodeCbor(request.payload),
+              );
+              startup.cursor = attach.afterSeq;
+              sendResumeEvent({
+                type: "attached",
+                attachId: "attach",
+                primaryAttachId: "attach",
+                controlResult: { type: "granted", primaryAttachId: "attach" },
+                session: {
+                  ...session,
+                  cols: attach.viewportCols,
+                  rows: attach.viewportRows,
+                  latestOutputSeq: 1,
+                  primaryAttachId: "attach",
+                },
+              });
+              // The daemon snapshots the current viewport for an unspecified
+              // cursor; only raw replay carries ConPTY's unanswered query.
+              if (attach.afterSeq === 0) {
+                sendResumeEvent({
+                  type: "outputChunk",
+                  seq: 1,
+                  bytes: new TextEncoder().encode("\x1b[6n"),
+                });
+              } else {
+                sendResumeEvent({
+                  type: "screenSnapshot",
+                  baseSeq: 1,
+                  cols: 80,
+                  rows: 24,
+                  bytes: new Uint8Array(),
+                });
+              }
             } else {
               sendResumeEvent({
                 type: "attached",
@@ -282,7 +331,7 @@ const transport = {
 const overrides = [
   override(rpcSessionBunja, () =>
     rpcSessionStub(
-      lateCreate || resume || controlFixture
+      lateCreate || resume || controlFixture || startupQuery
         ? {
             daemonInstanceId: createSignal<string | undefined>("daemon")[0],
             webTransport: async () => {
@@ -319,6 +368,7 @@ const overrides = [
       selectTab: unused,
       setDaemonClientDetailId: unused,
       setDaemonClientsPageOpen: unused,
+      setDaemonManagementPage: unused,
       setProcessDetailPid: unused,
       setProcessPage: unused,
       setWindowDetailId: unused,

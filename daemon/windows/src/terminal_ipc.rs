@@ -1420,22 +1420,16 @@ mod tests {
                 .expect("receive user process terminal event");
             match event {
                 HostedTerminalEvent::Output(bytes) => {
-                    if bytes.windows(4).any(|window| window == b"\x1b[6n") {
+                    output.extend(bytes);
+                    if !sent_command && output.windows(3).any(|window| window == b"PS ") {
                         hosted
                             .control
-                            .write_input(b"\x1b[1;1R")
-                            .expect("answer terminal cursor query");
-                        if !sent_command {
-                            hosted
-                                .control
-                                .write_input(
-                                    b"whoami\r\n[Console]::WriteLine('RIEUL_CWD_'+($PWD.Path -ieq [Environment]::GetFolderPath('UserProfile')))\r\nexit\r\n",
-                                )
-                                .expect("write user process terminal input");
-                            sent_command = true;
-                        }
+                            .write_input(
+                                b"whoami\r\n[Console]::WriteLine('RIEUL_CWD_'+($PWD.Path -ieq [Environment]::GetFolderPath('UserProfile')))\r\nexit\r\n",
+                            )
+                            .expect("write user process terminal input");
+                        sent_command = true;
                     }
-                    output.extend(bytes)
                 }
                 HostedTerminalEvent::Exited { .. } => break,
                 HostedTerminalEvent::Closed { message } => {
