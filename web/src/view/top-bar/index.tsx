@@ -89,6 +89,9 @@ export function TopBarRegion() {
       onDeleteMachine={deleteMachine}
       onReconnectMachine={reconnectMachine}
       onSelectMachine={(event) => machineStore().selectMachine(event)}
+      onMoveMachine={(source, target) =>
+        machineStore().moveMachine(source, target)
+      }
       onToggleMachinePanel={() => layout().toggleMachinePanel()}
       onUnpairMachine={unpairMachine}
       onUpdateMachineIcon={(machineId, icon) =>

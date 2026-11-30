@@ -42,6 +42,18 @@ export const machineStoreBunja = bunja(() => {
     setMachines((current) => [...current, machine]);
     setSelectedId(machine.id);
   }
+  function moveMachine(sourceId: string, targetId: string) {
+    if (sourceId === targetId) return;
+    setMachines((current) => {
+      const sourceIndex = current.findIndex((item) => item.id === sourceId);
+      const targetIndex = current.findIndex((item) => item.id === targetId);
+      if (sourceIndex < 0 || targetIndex < 0) return current;
+      const next = current.slice();
+      next.splice(sourceIndex, 1);
+      next.splice(targetIndex, 0, current[sourceIndex]);
+      return next;
+    });
+  }
   function updateMachine(
     machineId: string,
     update: (machine: Machine) => Machine,
@@ -269,6 +281,7 @@ export const machineStoreBunja = bunja(() => {
     selectMachine,
     findMachine,
     addMachine,
+    moveMachine,
     updateMachine,
     setMachineCredentials,
     clearMachineCredentials,

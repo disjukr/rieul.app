@@ -1,6 +1,6 @@
 import { style, theme } from "../../zyzz.config.ts";
 import { Dynamic } from "@solidjs/web";
-import { createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, untrack } from "solid-js";
 import type {
   AvailableShellInfo,
   DesktopDisplay,
@@ -47,6 +47,7 @@ import {
   type FloatingMenuPosition,
   useFloatingMenuDismiss,
 } from "../ui/floating-menu.tsx";
+import { useMachineReorder } from "./machine-reorder.ts";
 
 const projectLogoUrl = new URL("../../assets/rieul.svg", import.meta.url).href;
 
@@ -103,6 +104,7 @@ interface AppTopbarProps {
   onDeleteMachine: (machineId: string) => void;
   onReconnectMachine: (machineId: string) => void;
   onSelectMachine: (machineId: string) => void;
+  onMoveMachine?: (source: string, target: string) => void;
   onToggleMachinePanel: () => void;
   onUnpairMachine: (machineId: string) => void;
   onUpdateMachineIcon: (machineId: string, icon: MachineIconName) => void;
@@ -121,6 +123,11 @@ interface MachineMenuState {
 }
 
 export function AppTopbar(componentProps: AppTopbarProps) {
+  let machineList: HTMLElement | undefined;
+  const reorder = useMachineReorder(
+    () => machineList,
+    (source, target) => componentProps.onMoveMachine?.(source, target),
+  );
   const toolMenuRef = { current: null as HTMLDivElement | null | null };
   const machineMenuRef = { current: null as HTMLDivElement | null | null };
   const [toolMenu, setToolMenu] = createSignal<ToolMenuState | undefined>();
@@ -390,6 +397,27 @@ export function AppTopbar(componentProps: AppTopbarProps) {
     event: KeyboardEvent & { currentTarget: HTMLButtonElement },
     machineId: string,
   ) {
+    if (
+      componentProps.onMoveMachine &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"].includes(event.key)
+    ) {
+      event.preventDefault();
+      const items = componentProps.machines;
+      const index = items.findIndex((m) => m.id === machineId);
+      const target =
+        items[
+          index +
+            (event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1)
+        ];
+      if (index < 0 || !target) return;
+      const button = event.currentTarget;
+      componentProps.onMoveMachine(machineId, target.id);
+      queueMicrotask(() => button.focus({ preventScroll: true }));
+      return;
+    }
     if (
       event.key !== "ContextMenu" &&
       !(event.shiftKey && event.key === "F10")
@@ -687,30 +715,65 @@ export function AppTopbar(componentProps: AppTopbarProps) {
       <nav
         {...styles.railMachineList({ className: "app-rail-section" })}
         aria-label="Machines"
+        ref={(element) => {
+          machineList = element;
+        }}
       >
-        {componentProps.machines.map((item) => (
-          <button
-            type="button"
-            class={className(
-              styles.railMachineButton({ className: "group" }).class,
-              item.id === componentProps.selectedMachineId && "active",
-            )}
-            onClick={() => componentProps.onSelectMachine(item.id)}
-            onContextMenu={(event) =>
-              openMachineLauncherContextMenu(event, item.id)
-            }
-            onKeyDown={(event) => onMachineLauncherKeyDown(event, item.id)}
-            title={item.name}
-            aria-label={item.name}
-            aria-haspopup="menu"
-            aria-current={
-              item.id === componentProps.selectedMachineId ? "true" : undefined
-            }
-          >
-            <MachineIcon name={item.icon} size={18} />
-            <span {...styles.railMachineIconDot()} />
-          </button>
-        ))}
+        <For each={componentProps.machines.map((m) => m.id)}>
+          {(id) => {
+            const item = () => componentProps.machines.find((m) => m.id === id);
+            return (
+              <button
+                type="button"
+                class={className(
+                  styles.railMachineButton({ className: "group" }).class,
+                  id === componentProps.selectedMachineId && "active",
+                )}
+                data-machine-id={id}
+                data-machine-dragging={
+                  reorder.preview()?.source === id ? "" : undefined
+                }
+                data-machine-drop-target={
+                  reorder.preview()?.target === id &&
+                  reorder.preview()?.source !== id
+                    ? ""
+                    : undefined
+                }
+                onPointerDown={(event) => {
+                  if (componentProps.onMoveMachine)
+                    reorder.pointerDown(event, id);
+                }}
+                onTouchStart={(event) => {
+                  if (componentProps.onMoveMachine)
+                    reorder.touchStart(event, id);
+                }}
+                onClick={(event) => {
+                  if (!reorder.consumeClick(event, id))
+                    componentProps.onSelectMachine(id);
+                }}
+                onContextMenu={(event) => {
+                  if (!reorder.consumeContextMenu(event, id))
+                    openMachineLauncherContextMenu(event, id);
+                }}
+                onKeyDown={(event) => onMachineLauncherKeyDown(event, id)}
+                title={item()?.name}
+                aria-label={item()?.name}
+                aria-keyshortcuts={
+                  componentProps.onMoveMachine
+                    ? "Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
+                    : undefined
+                }
+                aria-haspopup="menu"
+                aria-current={
+                  id === componentProps.selectedMachineId ? "true" : undefined
+                }
+              >
+                <MachineIcon name={item()?.icon} size={18} />
+                <span {...styles.railMachineIconDot()} />
+              </button>
+            );
+          }}
+        </For>
         <button
           type="button"
           {...styles.railAddMachineButton()}
@@ -1443,6 +1506,15 @@ namespace styles {
     transition:
       "background var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),border-color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),box-shadow var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1))",
     selectors: {
+      "&[data-machine-dragging]": {
+        cursor: "grabbing",
+        opacity: 0.55,
+      },
+      "&[data-machine-drop-target]": {
+        outline: "2px solid",
+        outlineColor: theme.accent,
+        outlineOffset: "2px",
+      },
       "& svg": {
         strokeWidth: 2,
       },
@@ -1466,6 +1538,8 @@ namespace styles {
     width: "38px",
     display: "inline-flex",
     cursor: "pointer",
+    userSelect: "none",
+    WebkitTouchCallout: "none",
     WebkitAppearance: "none",
     appearance: "none",
     alignItems: "center",
