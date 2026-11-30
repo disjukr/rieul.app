@@ -794,9 +794,6 @@ namespace styles {
       "&:not(.active) .workbench-pane-actions": {
         opacity: 0.54,
       },
-      "&:not(.active) .workbench-pane-head": {
-        opacity: 0.8,
-      },
       "&:not(.active) .workbench-tab.active": {
         opacity: 0.72,
       },

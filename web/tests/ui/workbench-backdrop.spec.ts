@@ -71,7 +71,10 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   await expect(art.locator("canvas")).toHaveAttribute("data-rendered", "true");
   await expect(glass).toHaveCount(1);
   await expect(glass).toHaveCSS("pointer-events", "none");
-  await expect(glass).toHaveCSS("backdrop-filter", /blur\(8px\) brightness\(1\.7\)/);
+  await expect(glass).toHaveCSS(
+    "backdrop-filter",
+    /blur\(8px\) brightness\(1\.7\)/,
+  );
   await expect(glass).toHaveCSS("clip-path", "none");
   await expect(rail).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(rail).toHaveCSS("backdrop-filter", "none");
@@ -89,7 +92,10 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   await expect(opening).toBeVisible();
   await expect(opening).toHaveCSS("border-radius", "14px");
   await expect(glass).toHaveCSS("clip-path", /shape\(evenodd/);
-  await expect(glass).toHaveCSS("backdrop-filter", /blur\(8px\) brightness\(1\.7\)/);
+  await expect(glass).toHaveCSS(
+    "backdrop-filter",
+    /blur\(8px\) brightness\(1\.7\)/,
+  );
   await expect(art).toHaveCount(1);
 
   // Compare the actual composited pixels to the scene-only pixels. Both
@@ -140,11 +146,16 @@ test("light tool windows are raised above the same rail glass without changing s
   await page.goto("/");
   const rail = page.locator(".app-rail");
   const light = "rgb(248, 250, 252)";
+  const transparent = "rgba(0, 0, 0, 0)";
   const pane = page.locator('[data-pane-id="p1"] .workbench-pane-surface');
   await expect(rail).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await expect(pane).toHaveCSS("background-color", light);
+  await expect(pane).toHaveCSS("background-color", transparent);
+  await expect(pane.locator(".workbench-pane-body")).toHaveCSS(
+    "background-color",
+    light,
+  );
   await expect(
-    page.locator('[data-pane-id="p2"] .workbench-pane-surface'),
+    page.locator('[data-pane-id="p2"] .workbench-pane-body'),
   ).toHaveCSS("background-color", light);
   await expect(page.locator('.workbench-pane[data-pane-id="p2"]')).toHaveCSS(
     "opacity",
@@ -153,7 +164,11 @@ test("light tool windows are raised above the same rail glass without changing s
   await page.locator('[data-tab-id="t1"] [role="tab"]').click();
   await rail.getByRole("button", { name: "Apps", exact: true }).click();
   await expect(pane.locator('[data-workbench-tool="apps"]')).toBeVisible();
-  await expect(pane).toHaveCSS("background-color", light);
+  await expect(pane).toHaveCSS("background-color", transparent);
+  await expect(pane.locator(".workbench-pane-body")).toHaveCSS(
+    "background-color",
+    light,
+  );
   await expect(pane).toHaveCSS("backdrop-filter", "none");
   const sample = async (x: number, y: number) => {
     const pixels = await sharp(
@@ -173,10 +188,22 @@ test("light tool windows are raised above the same rail glass without changing s
     body: await page.screenshot(),
     contentType: "image/png",
   });
+  const tabBar = pane.locator(".workbench-pane-head");
+  await expect(tabBar).toHaveCSS(
+    "background-color",
+    "rgba(249, 251, 254, 0.42)",
+  );
   for (const tool of ["Screen", "Terminal"]) {
     await rail.getByRole("button", { name: tool, exact: true }).click();
     await expect(pane).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(pane).toHaveCSS("box-shadow", "none");
+    await expect(pane.locator(".workbench-pane-body")).toHaveCSS(
+      "background-color",
+      transparent,
+    );
+    await expect(tabBar).toHaveCSS(
+      "background-color",
+      "rgba(249, 251, 254, 0.42)",
+    );
   }
 });
 

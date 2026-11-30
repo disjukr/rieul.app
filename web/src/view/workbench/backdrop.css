@@ -73,10 +73,13 @@
   background-color: rgb(24 41 58 / 0.025);
 }
 
-/* Document-like tools use an opaque reading surface above the shared glass.
-   Screen and Terminal keep their separate media treatment. */
+.app-shell[data-workspace-wallpaper] .workbench-pane-surface {
+  background-color: transparent;
+}
+
+/* Keep document backgrounds below the tab bar, not behind its glass. */
 .app-shell[data-workspace-wallpaper]
-  .workbench-pane-surface:has(
+  .workbench-pane-body:has(
     :is(
       [data-workbench-tool="daemon"],
       [data-workbench-tool="files"],
@@ -96,25 +99,9 @@
   visibility: hidden;
 }
 
-/* Leave these panes transparent underneath their dark content, but keep
-   the pane chrome and controls on the same light material as other tools. */
-.app-shell[data-workspace-wallpaper]
-  .workbench-pane-surface:has(
-    [data-workbench-tool]:not([hidden]) [data-workbench-clear-scene]
-  ) {
-  background-color: transparent;
-}
-
-/* Dim only the controls of an inactive pane, not the selected material. */
-.app-shell[data-workspace-wallpaper]
-  .workbench-pane:has(
-    [data-workbench-tool]:not([hidden]) [data-workbench-clear-scene],
-    :is(
-      [data-workbench-tool="daemon"],
-      [data-workbench-tool="files"],
-      [data-workbench-tool="apps"]
-    ):not([hidden])
-  ) {
+/* Keep the tab bar on one material regardless of the tool below it. Inactive
+   panes still dim their controls individually. */
+.app-shell[data-workspace-wallpaper] .workbench-pane {
   opacity: 1;
 }
 
