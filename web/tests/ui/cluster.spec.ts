@@ -136,10 +136,10 @@ test("Cluster overview omits approvals while Clients retains cluster-scoped revo
   await page.goto("/tests/fixtures/cluster.html");
   const region = page.getByRole("region", { name: "Cluster", exact: true });
   for (const [phase, message] of [
-    ["active", "This daemon is the primary"],
-    ["sealed", "Management is sealed"],
-    ["awaitingActivation", "Management is not ready"],
-    ["replica", "cached access can continue while it is offline"],
+    ["active", "Primary · This daemon"],
+    ["sealed", "Management sealed"],
+    ["awaitingActivation", "Awaiting activation"],
+    ["replica", "Replica · This daemon"],
   ] as const) {
     await page.evaluate(async (phase) => {
       await (

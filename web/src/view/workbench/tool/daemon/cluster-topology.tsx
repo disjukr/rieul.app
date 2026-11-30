@@ -9,14 +9,26 @@ import {
   inferMachineNameFromUrl,
   type Machine,
 } from "../../../../state/machines.ts";
-import { Server } from "../../../../solid/icons.tsx";
+import {
+  ArrowUp,
+  RefreshCw,
+  Server,
+  Unlink,
+} from "../../../../solid/icons.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
+import { IconButton } from "../../../ui/icon-button.tsx";
 
 interface ClusterTopologyProps {
   history: VerifiedCluster;
   localAdmissionId: string;
   transition: ClusterPrimaryTransition["type"] | undefined;
   machines: Machine[];
+  busy: boolean;
+  canLeave: boolean;
+  transferLabel: (admissionId: string) => string | undefined;
+  onTransfer: (admissionId: string) => void;
+  onRefresh: () => void;
+  onLeave: () => void;
 }
 
 interface Node {
@@ -50,6 +62,8 @@ export function ClusterTopology(props: ClusterTopologyProps) {
 
   function renderNode(node: Node, role: "Primary" | "Replica") {
     const local = () => node.admissionId === props.localAdmissionId;
+    const leaveBlocked = () => !props.canLeave || props.busy;
+    const transfer = () => props.transferLabel(node.admissionId);
     const transition = () =>
       local() && props.transition === "sealed"
         ? "Management sealed"
@@ -75,10 +89,47 @@ export function ClusterTopology(props: ClusterTopologyProps) {
       <div
         {...styles.node()}
         data-role={role}
-        data-local={local() || undefined}
+        data-local={local() ? "true" : undefined}
         title={node.origin}
       >
         {content()}
+        {local() || transfer() ? (
+          <div {...styles.nodeActions()}>
+            {local() ? (
+              <span
+                title={
+                  props.canLeave
+                    ? "Leave cluster"
+                    : "Transfer primary before leaving"
+                }
+              >
+                <IconButton
+                  tone="danger"
+                  variant="soft"
+                  className={styles.iconButton().class}
+                  aria-label="Leave cluster"
+                  disabled={leaveBlocked()}
+                  onClick={props.onLeave}
+                >
+                  <Unlink size={16} aria-hidden="true" />
+                </IconButton>
+              </span>
+            ) : null}
+            {transfer() ? (
+              <IconButton
+                tone="danger"
+                variant="soft"
+                className={styles.iconButton().class}
+                aria-label={transfer()!}
+                title={transfer()}
+                disabled={props.busy}
+                onClick={() => props.onTransfer(node.admissionId)}
+              >
+                <ArrowUp size={16} aria-hidden="true" />
+              </IconButton>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -86,10 +137,22 @@ export function ClusterTopology(props: ClusterTopologyProps) {
   return (
     <figure {...styles.graph()} aria-label="Cluster topology">
       <figcaption {...styles.heading()}>
-        <strong>Cluster topology</strong>
-        <span>
-          {nodes().length} {nodes().length === 1 ? "daemon" : "daemons"}
-        </span>
+        <h3 {...styles.title()}>Cluster topology</h3>
+        <div {...styles.headerActions()}>
+          <span>
+            {nodes().length} {nodes().length === 1 ? "daemon" : "daemons"}
+          </span>
+          <IconButton
+            variant="ghost"
+            className={styles.iconButton().class}
+            aria-label="Refresh cluster status"
+            title="Refresh cluster status"
+            disabled={props.busy}
+            onClick={props.onRefresh}
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+          </IconButton>
+        </div>
       </figcaption>
       {primary() ? renderNode(primary()!, "Primary") : null}
       {replicas().length ? (
@@ -106,9 +169,6 @@ export function ClusterTopology(props: ClusterTopologyProps) {
       ) : (
         <p {...styles.note()}>No replicas yet.</p>
       )}
-      <p {...styles.note()}>
-        Arrows show signed membership relationships, not live network links.
-      </p>
     </figure>
   );
 }
@@ -118,20 +178,35 @@ namespace styles {
     display: "grid",
     gap: "10px",
     minWidth: 0,
-    maxWidth: "540px",
     margin: 0,
-    padding: "12px",
-    border: `1px solid ${theme.borderSubtle}`,
-    borderRadius: theme.radiusLg,
-    background: theme.bgSubtle,
+  });
+  export const title = style({
+    margin: 0,
+    fontSize: "1rem",
+    fontWeight: 800,
   });
   export const heading = style({
     display: "flex",
     flexWrap: "wrap",
     justifyContent: "space-between",
+    alignItems: "center",
     gap: "2px 12px",
     color: theme.textSecondary,
     fontSize: "12px",
+  });
+  export const headerActions = style({
+    marginLeft: "auto",
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+  });
+  export const iconButton = style({ borderRadius: theme.radiusSm });
+  export const nodeActions = style({
+    alignSelf: "flex-start",
+    marginLeft: "auto",
+    flexShrink: 0,
+    display: "flex",
+    gap: "4px",
   });
   export const node = style({
     display: "flex",
@@ -147,8 +222,10 @@ namespace styles {
     border: `1px solid ${theme.borderSubtle}`,
     borderRadius: theme.radiusMd,
     selectors: {
-      '&[data-role="Primary"]': { background: theme.accentSoft },
-      '&[data-local="true"]': { borderColor: theme.accent },
+      '&[data-local="true"]': {
+        background: theme.accentSoft,
+        borderColor: theme.accent,
+      },
     },
   });
   export const icon = style({
@@ -159,7 +236,7 @@ namespace styles {
     height: "28px",
     borderRadius: theme.radiusSm,
     background: theme.bgHoverWeak,
-    color: theme.accent,
+    color: theme.textSecondary,
   });
   export const labels = style({
     minWidth: 0,

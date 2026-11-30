@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 interface TopologyWindow {
   clusterFixture: {
+    counters: { refreshCount: number; mutationAttempts: number };
     management(transition: string): Promise<void>;
     repeatMembership(): void;
     corruptMembership(): void;
@@ -15,7 +16,7 @@ test("daemon cluster topology draws signed primary-to-replica relationships on m
 }) => {
   await page.setViewportSize({ width: 350, height: 800 });
   await page.goto("/tests/fixtures/cluster.html");
-  const graph = page.getByRole("figure", { name: "Cluster topology" });
+  const graph = page.locator('figure[aria-label="Cluster topology"]');
   await expect(graph).toHaveCount(0);
   await page.evaluate(async () => {
     const fixture = window as unknown as TopologyWindow;
@@ -26,7 +27,10 @@ test("daemon cluster topology draws signed primary-to-replica relationships on m
   await expect(graph.getByText("root", { exact: true })).toBeVisible();
   await expect(graph.getByText("Primary · This daemon")).toBeVisible();
   await expect(graph.getByText("2 daemons")).toBeVisible();
-  await expect(graph).toContainText("not live network links");
+  await expect(graph).not.toContainText("Arrows show");
+  await expect(
+    page.getByText("Cluster access is ready.", { exact: true }),
+  ).toHaveCount(0);
   const replica = graph.getByText("Windows lab", { exact: true });
   await expect(replica).toBeVisible();
   await replica.evaluate((node) =>
@@ -39,13 +43,59 @@ test("daemon cluster topology draws signed primary-to-replica relationships on m
   expect(
     await graph.evaluate((node) => node.scrollWidth <= node.clientWidth),
   ).toBe(true);
-  const transfer = page.getByRole("button", { name: /Transfer primary/ });
+  const local = graph.locator('[data-local="true"]');
+  const primary = graph.locator('[data-role="Primary"]');
+  const replicaCard = graph.locator('[data-role="Replica"]');
+  const transfer = replicaCard.getByRole("button", {
+    name: "Transfer primary to Windows lab",
+  });
   await expect(transfer).toBeEnabled();
+  await expect(
+    local.getByRole("button", { name: "Leave cluster" }),
+  ).toBeDisabled();
+  const refresh = graph
+    .locator("figcaption")
+    .getByRole("button", { name: "Refresh cluster status" });
+  await refresh.click();
+  const getCounts = () =>
+    page.evaluate(
+      () => (window as unknown as TopologyWindow).clusterFixture.counters,
+    );
+  expect(await getCounts()).toEqual({ refreshCount: 1, mutationAttempts: 0 });
+  await transfer.click();
+  const confirm = page.getByRole("dialog", { name: "Transfer primary" });
+  await expect(confirm).toContainText("Windows lab");
+  await expect(confirm.getByRole("combobox")).toHaveCount(0);
+  expect((await getCounts()).mutationAttempts).toBe(0);
   await page.evaluate(() =>
     (window as unknown as TopologyWindow).clusterFixture.corruptMembership(),
   );
   await expect(graph).toHaveCount(0);
-  await expect(transfer).toBeDisabled();
+  await expect(transfer).toHaveCount(0);
+  await expect(confirm.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await page.evaluate(() =>
+    (window as unknown as TopologyWindow).clusterFixture.management("replica"),
+  );
+  await expect(replicaCard).toHaveAttribute("data-local", "true");
+  expect(
+    await replicaCard.evaluate(
+      (card) => getComputedStyle(card).backgroundColor,
+    ),
+  ).not.toBe(
+    await primary.evaluate((card) => getComputedStyle(card).backgroundColor),
+  );
+  await expect(
+    graph.getByRole("button", { name: /Transfer primary/ }),
+  ).toHaveCount(0);
+  const leave = replicaCard.getByRole("button", { name: "Leave cluster" });
+  await leave.click();
+  const leaveDialog = page.getByRole("dialog", { name: "Leave cluster" });
+  await expect(leaveDialog).toContainText(
+    "Removal must be confirmed by the primary",
+  );
+  expect((await getCounts()).mutationAttempts).toBe(0);
+  await leaveDialog.getByRole("button", { name: "Cancel" }).click();
   await page.evaluate(() =>
     (window as unknown as TopologyWindow).clusterFixture.unresolved(),
   );

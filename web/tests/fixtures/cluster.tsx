@@ -18,8 +18,10 @@ const [status, setStatus] = createSignal<ClusterStatus>({
   state: { type: "unaffiliated" },
   message: "Not in a cluster.",
 });
+const counters = { refreshCount: 0, mutationAttempts: 0 };
 Object.assign(window, {
   clusterFixture: {
+    counters,
     async management(
       transition: "active" | "sealed" | "awaitingActivation" | "replica",
     ) {
@@ -34,7 +36,7 @@ Object.assign(window, {
           type: "member",
           genesis: history.genesis,
           head: history.head,
-          localAdmissionId: id(2),
+          localAdmissionId: id(transition === "replica" ? 3 : 2),
           members: [],
           primaryTransition: { type: transition },
         },
@@ -101,7 +103,18 @@ render(
   () => (
     <TestBunjaStoreProvider
       overrides={[
-        override(rpcSessionBunja, () => rpcSessionStub({ cluster: status })),
+        override(rpcSessionBunja, () =>
+          rpcSessionStub({
+            cluster: status,
+            refreshCluster: async () => {
+              counters.refreshCount++;
+            },
+            webTransport: async () => {
+              counters.mutationAttempts++;
+              throw new Error("unexpected transport from presentation fixture");
+            },
+          }),
+        ),
       ]}
     >
       <TopologyFixture />

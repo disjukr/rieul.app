@@ -584,36 +584,38 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
         }
         return (
           <>
-            <PropertyList>
-              <PropertyListItem label="Endpoint">
-                <PropertyValue>{props.endpoint ?? "Unknown"}</PropertyValue>
-              </PropertyListItem>
-              <DaemonVersionRow version={props.version} />
-              <PropertyListItem label="Machine OS">
-                <PropertyValue>{props.os}</PropertyValue>
-              </PropertyListItem>
-              <PropertyListItem label="Daemon instance ID">
-                <PropertyValue>{props.instanceId}</PropertyValue>
-                <span {...styles.summaryNote()}>
-                  Changes every time the daemon starts.
-                </span>
-              </PropertyListItem>
-              <PropertyListItem label="Daemon time">
-                <PropertyValue>
-                  {formatDaemonTimestamp(props.serverTimeMs)}
-                </PropertyValue>
-              </PropertyListItem>
-              <PropertyListItem label="Daemon started">
-                <PropertyValue>
-                  {formatDaemonTimestamp(props.startedAtMs)}
-                </PropertyValue>
-                <span {...styles.summaryNote()}>
-                  Uptime {formatDaemonUptime(props.uptimeSeconds)}
-                </span>
-              </PropertyListItem>
-            </PropertyList>
+            <div {...styles.overviewColumns()}>
+              <PropertyList>
+                <PropertyListItem label="Endpoint">
+                  <PropertyValue>{props.endpoint ?? "Unknown"}</PropertyValue>
+                </PropertyListItem>
+                <DaemonVersionRow version={props.version} />
+                <PropertyListItem label="Machine OS">
+                  <PropertyValue>{props.os}</PropertyValue>
+                </PropertyListItem>
+                <PropertyListItem label="Daemon instance ID">
+                  <PropertyValue>{props.instanceId}</PropertyValue>
+                  <span {...styles.summaryNote()}>
+                    Changes every time the daemon starts.
+                  </span>
+                </PropertyListItem>
+                <PropertyListItem label="Daemon time">
+                  <PropertyValue>
+                    {formatDaemonTimestamp(props.serverTimeMs)}
+                  </PropertyValue>
+                </PropertyListItem>
+                <PropertyListItem label="Daemon started">
+                  <PropertyValue>
+                    {formatDaemonTimestamp(props.startedAtMs)}
+                  </PropertyValue>
+                  <span {...styles.summaryNote()}>
+                    Uptime {formatDaemonUptime(props.uptimeSeconds)}
+                  </span>
+                </PropertyListItem>
+              </PropertyList>
 
-            <ClusterSection />
+              <ClusterSection />
+            </div>
 
             <ClientsOverviewSection
               clientsState={props.clientsState}
@@ -1369,6 +1371,16 @@ namespace styles {
     minHeight: "0",
     overflow: "auto",
     padding: "1rem",
+  });
+  export const overviewColumns = style({
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    alignItems: "start",
+    gap: "18px",
+    "@container workbench-tab-page (min-width:1000px)": {
+      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+      columnGap: "24px",
+    },
   });
   export const statusPill = style({
     minWidth: "0",

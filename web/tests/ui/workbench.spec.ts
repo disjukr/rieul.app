@@ -424,6 +424,35 @@ for (const mode of ["valid", "bad-key"] as const) {
   });
 }
 
+test("daemon overview puts cluster beside basic info only when the pane is wide", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2520, height: 900 });
+  await page.goto("/tests/fixtures/cluster-lifetime.html?recovery=valid");
+  await page.getByRole("tab", { name: "Daemon", exact: true }).click();
+  await expect(page.getByText("Pairing expired or was revoked.")).toBeVisible();
+  await page.evaluate(() => window.clusterFixture.poll());
+  const cluster = page.getByRole("region", { name: "Cluster", exact: true });
+  const info = page.locator("dl").filter({ hasText: "Daemon instance ID" });
+  await expect(cluster).toBeVisible();
+  await expect(info).toBeVisible();
+  await expect
+    .poll(async () => {
+      const a = (await info.boundingBox())!,
+        b = (await cluster.boundingBox())!;
+      return b.x >= a.x + a.width && Math.abs(b.y - a.y) < 2;
+    })
+    .toBe(true);
+  await page.setViewportSize({ width: 1180, height: 900 });
+  await expect
+    .poll(async () => {
+      const a = (await info.boundingBox())!,
+        b = (await cluster.boundingBox())!;
+      return Math.abs(a.x - b.x) < 2 && b.y >= a.y + a.height;
+    })
+    .toBe(true);
+});
+
 test.describe("split decoration uses CSS-pixel widths without shrinking resize targets", () => {
   test.use({ deviceScaleFactor: 2 });
   for (const direction of ["horizontal", "vertical"] as const) {

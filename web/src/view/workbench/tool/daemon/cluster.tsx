@@ -5,7 +5,13 @@ import {
   verifyHistory,
   type VerifiedCluster,
 } from "../../../../cluster/trust.ts";
-import { createSignal, createEffect, createMemo } from "solid-js";
+import {
+  createSignal,
+  createEffect,
+  createMemo,
+  createUniqueId,
+} from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { useBunja } from "bunja/solid";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { machineStoreBunja } from "../../../../state/machine-store.ts";
@@ -17,6 +23,7 @@ import {
   transferPrimary,
 } from "../../../../cluster/manage.ts";
 import { Button } from "../../../ui/button.tsx";
+import { ModalDialog } from "../../../ui/dialog.tsx";
 import { ClusterTopology } from "./cluster-topology.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
 export function ClusterSection() {
@@ -28,6 +35,11 @@ export function ClusterSection() {
       "create" | "join" | "leave" | "cancelJoin" | "transfer"
     >(),
     [source, setSource] = createSignal(""),
+    [transferSelection, setTransferSelection] = createSignal<{
+      mode: "active" | "sealed" | "awaitingActivation";
+      admissionId: string;
+      machineId: string;
+    }>(),
     [verified, setVerified] = createSignal<VerifiedCluster>();
   createEffect(
     () => machines().selectedId(),
@@ -81,7 +93,7 @@ export function ClusterSection() {
       return undefined;
     return history;
   });
-  const transferTargets = () =>
+  const transferTargets = createMemo(() =>
     machines()
       .machines()
       .filter((machine) => {
@@ -100,15 +112,46 @@ export function ClusterSection() {
           ? machine.cluster.admissionId !== hex(current.localAdmissionId)
           : machine.cluster.admissionId ===
               hex(current.head.primaryAdmissionId);
-      });
-  const managementMessage = () =>
-    transition() === "active"
-      ? "This daemon is the primary. Membership changes require it to be online."
-      : transition() === "sealed"
-        ? "Management is sealed on this daemon. Authority belongs to the selected new primary; resume to confirm its activation."
-        : transition() === "awaitingActivation"
-          ? "This daemon is awaiting durable primary activation. Management is not ready."
-          : "This daemon is a replica. Management requests require the primary; cached access can continue while it is offline.";
+      }),
+  );
+  const canLeave = () => {
+    const current = memberState(),
+      snapshot = topology();
+    return (
+      current?.primaryTransition.type === "replica" &&
+      Boolean(
+        snapshot &&
+          equalHead(current.head, snapshot.head) &&
+          snapshot.members.has(hex(current.localAdmissionId)),
+      )
+    );
+  };
+  const transferTarget = (admissionId: string) =>
+    transferTargets().find(
+      (machine) => machine.cluster?.admissionId === admissionId,
+    );
+  const transferMode = () => transferSelection()?.mode;
+  const confirmedTransferTarget = () => {
+    const selection = transferSelection();
+    if (!selection || selection.mode !== transition()) return undefined;
+    const target = transferTarget(selection.admissionId);
+    return target?.id === selection.machineId ? target : undefined;
+  };
+  function transferLabel(admissionId: string) {
+    const mode = transition(),
+      target = transferTarget(admissionId);
+    if (!target || !mode || mode === "replica") return undefined;
+    return mode === "active"
+      ? `Transfer primary to ${target.name}`
+      : `Resume primary activation on ${target.name}`;
+  }
+  function confirmTransfer(admissionId: string) {
+    const mode = transition(),
+      target = transferTarget(admissionId);
+    if (!target || !mode || mode === "replica") return;
+    setTransferSelection({ mode, admissionId, machineId: target.id });
+    setConfirmation("transfer");
+  }
   const candidates = () =>
     machines()
       .machines()
@@ -124,6 +167,8 @@ export function ClusterSection() {
     setError(undefined);
     try {
       const transport = await session().webTransport();
+      if (targetId !== machines().selectedId() || action !== confirmation())
+        return;
       let membership: ClusterState | undefined;
       if (action === "create") membership = await createCluster(transport);
       if (action === "join") {
@@ -139,11 +184,13 @@ export function ClusterSection() {
           );
         await cancelJoin(transport, selected);
       }
-      if (action === "leave") await leaveCluster(transport);
+      if (action === "leave") {
+        if (!canLeave())
+          throw new Error("This daemon can no longer leave the cluster");
+        await leaveCluster(transport);
+      }
       if (action === "transfer") {
-        const selected = transferTargets().find(
-          (machine) => machine.id === source(),
-        );
+        const selected = confirmedTransferTarget();
         if (!selected) throw new Error("Choose the verified transfer target");
         await transferPrimary(transport, selected);
       }
@@ -169,8 +216,10 @@ export function ClusterSection() {
   }
   return (
     <section {...styles.section()} aria-label="Cluster">
-      <h3>Cluster</h3>
-      <p role="status">{status().message}</p>
+      {!topology() ? <h3 {...styles.heading()}>Cluster</h3> : null}
+      {!topology() || status().message !== "Cluster access is ready." ? (
+        <p role="status">{status().message}</p>
+      ) : null}
       {error() ? <p role="alert">{error()}</p> : null}
       {supported() ? (
         <>
@@ -182,7 +231,6 @@ export function ClusterSection() {
                 : "Primary cancellation is pending."}
             </p>
           ))}
-          {memberState() ? <p>{managementMessage()}</p> : null}
           {topology() ? (
             <ClusterTopology
               history={topology()!}
@@ -193,24 +241,15 @@ export function ClusterSection() {
                   : undefined
               }
               machines={machines().machines()}
+              busy={busy()}
+              canLeave={canLeave()}
+              transferLabel={transferLabel}
+              onTransfer={confirmTransfer}
+              onLeave={() => setConfirmation("leave")}
+              onRefresh={() => void session().refreshCluster()}
             />
           ) : null}
           <div {...styles.actions()}>
-            {transition() === "active" ||
-            transition() === "sealed" ||
-            transition() === "awaitingActivation" ? (
-              <Button
-                disabled={busy() || !transferTargets().length}
-                onClick={() => {
-                  setSource("");
-                  setConfirmation("transfer");
-                }}
-              >
-                {transition() === "active"
-                  ? "Transfer primary…"
-                  : "Resume primary activation…"}
-              </Button>
-            ) : null}
             {state()?.type === "unaffiliated" || state()?.type === "removed" ? (
               <Button
                 disabled={busy()}
@@ -242,32 +281,37 @@ export function ClusterSection() {
                   : "Finish join cleanup…"}
               </Button>
             ) : null}
-            {state()?.type === "member" ? (
+            {!topology() ? (
               <Button
                 disabled={busy()}
-                onClick={() => setConfirmation("leave")}
+                onClick={() => void session().refreshCluster()}
               >
-                Leave cluster…
+                Refresh cluster status
               </Button>
             ) : null}
-            <Button
-              disabled={busy()}
-              onClick={() => void session().refreshCluster()}
-            >
-              Refresh cluster status
-            </Button>
           </div>
           {confirmation() ? (
-            <div {...styles.confirm()}>
+            <ConfirmationFrame
+              title={
+                confirmation() === "leave"
+                  ? "Leave cluster"
+                  : confirmation() === "transfer"
+                    ? transferMode() === "active"
+                      ? "Transfer primary"
+                      : "Resume primary activation"
+                    : undefined
+              }
+              busy={busy()}
+              onClose={() => setConfirmation(undefined)}
+            >
               {confirmation() === "transfer" ? (
                 <p {...styles.identifier()}>
-                  {transition() === "active"
+                  {transferMode() === "active"
                     ? "Transfer membership management authority to"
                     : "Confirm durable activation of"}{" "}
-                  {transferTargets().find((m) => m.id === source())?.name ??
-                    "the selected daemon"}
-                  {source()
-                    ? ` (${transferTargets().find((m) => m.id === source())?.baseUrl})`
+                  {confirmedTransferTarget()?.name ?? "the selected daemon"}
+                  {confirmedTransferTarget()
+                    ? ` (${confirmedTransferTarget()!.baseUrl})`
                     : ""}
                   . Once sealed, the previous primary cannot resume writes. If
                   the target is offline, activation remains pending; there is no
@@ -294,9 +338,7 @@ export function ClusterSection() {
                   automatically.
                 </p>
               )}
-              {confirmation() === "join" ||
-              confirmation() === "cancelJoin" ||
-              confirmation() === "transfer" ? (
+              {confirmation() === "join" || confirmation() === "cancelJoin" ? (
                 <label>
                   Cluster member{" "}
                   <select
@@ -305,10 +347,7 @@ export function ClusterSection() {
                     onChange={(e) => setSource(e.currentTarget.value)}
                   >
                     <option value="">Choose a member</option>
-                    {(confirmation() === "transfer"
-                      ? transferTargets()
-                      : candidates()
-                    ).map((m) => (
+                    {candidates().map((m) => (
                       <option value={m.id}>{m.name}</option>
                     ))}
                   </select>
@@ -316,29 +355,62 @@ export function ClusterSection() {
               ) : null}
               <div {...styles.actions()}>
                 <Button
+                  disabled={busy()}
+                  onClick={() => setConfirmation(undefined)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  tone={
+                    confirmation() === "leave" || confirmation() === "transfer"
+                      ? "danger"
+                      : "neutral"
+                  }
                   disabled={
                     busy() ||
+                    (confirmation() === "transfer" &&
+                      !confirmedTransferTarget()) ||
+                    (confirmation() === "leave" && !canLeave()) ||
                     ((confirmation() === "join" ||
-                      confirmation() === "cancelJoin" ||
-                      confirmation() === "transfer") &&
+                      confirmation() === "cancelJoin") &&
                       !source())
                   }
                   onClick={() => void perform()}
                 >
                   {busy() ? "Working…" : "Confirm"}
                 </Button>
-                <Button
-                  disabled={busy()}
-                  onClick={() => setConfirmation(undefined)}
-                >
-                  Cancel
-                </Button>
               </div>
-            </div>
+            </ConfirmationFrame>
           ) : null}
         </>
       ) : null}
     </section>
+  );
+}
+function ConfirmationFrame(props: {
+  title?: string;
+  busy: boolean;
+  onClose: () => void;
+  children: JSX.Element;
+}) {
+  const titleId = createUniqueId();
+  return (
+    <>
+      {props.title ? (
+        <ModalDialog
+          titleId={titleId}
+          title={props.title}
+          closeDisabled={props.busy}
+          showClose={false}
+          bodyClassName={styles.dialogBody().class}
+          onClose={props.onClose}
+        >
+          {props.children}
+        </ModalDialog>
+      ) : (
+        <div {...styles.confirm()}>{props.children}</div>
+      )}
+    </>
   );
 }
 namespace styles {
@@ -346,18 +418,31 @@ namespace styles {
   export const section = style({
     display: "grid",
     gap: "8px",
-    padding: "16px",
-    borderTop: `1px solid ${theme.borderSubtle}`,
+    minWidth: "0",
+  });
+  export const heading = style({
+    margin: 0,
+    fontSize: "1rem",
+    fontWeight: 800,
+    color: theme.textSecondary,
   });
   export const actions = style({
     display: "flex",
     flexWrap: "wrap",
     gap: "8px",
+    selectors: { "&:empty": { display: "none" } },
   });
   export const confirm = style({
     display: "grid",
     gap: "12px",
     padding: "12px",
     border: `1px solid ${theme.borderSubtle}`,
+  });
+  export const dialogBody = style({
+    display: "grid",
+    gap: "12px",
+    padding: "16px",
+    overflowY: "auto",
+    maxHeight: "calc(100dvh - 120px)",
   });
 }
