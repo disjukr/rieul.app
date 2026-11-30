@@ -367,6 +367,17 @@ test("catalog hides transient connection bars and stale errors but retains actio
       page.getByText("Old connection failure", { exact: true }),
     ).toHaveCount(0);
   }
+  await page.goto("/tests/fixtures/desktop.html?preview-warning");
+  await expect(
+    page.getByRole("button", { name: "Display fixture", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByLabel("Connection status", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("Screen previews temporarily unavailable", { exact: false }),
+  ).toHaveCount(0);
+
   for (const [query, text] of [
     [
       "unavailable",
@@ -377,7 +388,9 @@ test("catalog hides transient connection bars and stale errors but retains actio
     ["failure", "Screen connection failed."],
   ]) {
     await page.goto(`/tests/fixtures/desktop.html?${query}`);
-    await page.getByLabel("Connection status", { exact: true }).click();
+    await expect(
+      page.getByLabel("Connection status", { exact: true }),
+    ).toHaveCount(0);
     await expect(
       page.getByRole("status").filter({ hasText: text }),
     ).toBeVisible();

@@ -241,14 +241,16 @@ function Fixture() {
       inputReady,
       busy: createSignal(false)[0],
       message: createMemo(() =>
-        params.has("failure")
-          ? "Screen connection failed."
-          : params.has("stale-error")
-            ? "Old connection failure"
-            : new URLSearchParams(location.search).has("input-error") &&
-                phase() === "viewing"
-              ? "Input connection failed. View remains connected; reconnect to control."
-              : undefined,
+        params.has("preview-warning")
+          ? "Screen previews temporarily unavailable. Retrying…"
+          : params.has("failure")
+            ? "Screen connection failed."
+            : params.has("stale-error")
+              ? "Old connection failure"
+              : new URLSearchParams(location.search).has("input-error") &&
+                  phase() === "viewing"
+                ? "Input connection failed. View remains connected; reconnect to control."
+                : undefined,
       ),
       stats: createSignal<
         import("../../src/protocol/desktop-video.ts").DesktopVideoStats

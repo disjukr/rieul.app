@@ -425,6 +425,25 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
       };
     },
   );
+  const emptyState = createMemo(() => {
+    const screen = desktop();
+    if (screen.catalogStatusPending()) return;
+    const phase = screen.phase();
+    if (phase === "error" || phase === "unsupported") {
+      return (
+        screen.message() ??
+        screen.availabilityMessage() ??
+        "Screen is unavailable."
+      );
+    }
+    return (
+      screen.availabilityMessage() ??
+      (phase === "viewing" && !screen.displays().length
+        ? "No displays are available."
+        : undefined)
+    );
+  });
+
   return (
     <section
       {...styles.root({ className: "rieul-desktop" })}
@@ -434,35 +453,6 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
       data-controlling={desktop().controlling()}
       aria-label="Screen"
     >
-      {!desktop().catalogStatusPending() &&
-        (desktop().message() ||
-          desktop().availabilityMessage() ||
-          desktop().phase() === "error" ||
-          desktop().phase() === "unsupported" ||
-          (desktop().phase() === "viewing" &&
-            !desktop().displays().length)) && (
-          <header {...styles.toolbar()}>
-            <details
-              name="screen-toolbar-panel"
-              {...styles.toolbarDisclosure()}
-            >
-              <summary aria-label="Connection status">
-                {desktop().phase() === "viewing" && !desktop().displays().length
-                  ? "No displays"
-                  : "Status !"}
-              </summary>
-              <div {...styles.toolbarPanel()}>
-                <p role="status">
-                  {desktop().message() ??
-                    desktop().availabilityMessage() ??
-                    (desktop().phase() === "viewing"
-                      ? "No displays are available."
-                      : "Screen is unavailable.")}
-                </p>
-              </div>
-            </details>
-          </header>
-        )}
       <nav
         {...styles.catalog()}
         data-workbench-clear-scene=""
@@ -491,6 +481,11 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
               : undefined
           }
         >
+          {emptyState() && (
+            <p role="status" {...styles.catalogStatus()}>
+              {emptyState()}
+            </p>
+          )}
           <For each={arrangement().tiles}>
             {(tile) => (
               <button
@@ -799,25 +794,6 @@ namespace styles {
     border: "0",
   });
 
-  export const toolbarDisclosure = style({
-    fontSize: "12px",
-    selectors: { "& > summary": { cursor: "pointer", padding: "6px" } },
-  });
-  export const toolbarPanel = style({
-    position: "absolute",
-    top: "100%",
-    right: "6px",
-    zIndex: 10,
-    width: "min(360px, calc(100% - 12px))",
-    boxSizing: "border-box",
-    maxHeight: "min(320px, calc(100cqh - 100%))",
-    overflow: "auto",
-    padding: "8px",
-    border: "1px solid",
-    borderColor: theme.borderLight,
-    backgroundColor: theme.bgPrimary,
-    boxShadow: "0 6px 20px #0004",
-  });
   export const previewTile = style({
     position: "absolute",
     display: "block",
@@ -962,9 +938,18 @@ namespace styles {
     fontSize: "14px",
     fontWeight: 700,
   });
-  export const status = style({
-    margin: "12px 12px 0",
-    fontSize: "12px",
+  export const catalogStatus = style({
+    position: "absolute",
+    inset: "0",
+    display: "grid",
+    placeItems: "center",
+    textAlign: "center",
+    pointerEvents: "none",
+    zIndex: 1,
+    margin: "0",
+    color: "#eef2fa",
+    textShadow: "0 1px 3px #000",
+    fontSize: "13px",
     lineHeight: 1.5,
   });
   export const help = style({
