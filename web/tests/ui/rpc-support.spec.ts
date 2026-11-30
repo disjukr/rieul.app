@@ -9,7 +9,7 @@ const screenSupported = new Set([66, 66, 67, 68]).size;
 const screenUnsupported = screenTotal - screenSupported;
 const screenPercent = Math.round((screenSupported / screenTotal) * 100);
 
-test("category donuts expose denominator and every supported/unsupported RPC with keyboard details", async ({
+test("category pages expose counts, support status, and typed RPC signatures", async ({
   page,
 }, testInfo) => {
   const errors: string[] = [];
@@ -20,27 +20,37 @@ test("category donuts expose denominator and every supported/unsupported RPC wit
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.goto("/tests/fixtures/rpc-support.html");
-    const section = page.getByRole("region", {
+    const index = page.getByRole("region", {
       name: "RPC support",
       exact: true,
     });
-    await expect(section.getByRole("article")).toHaveCount(11);
-    const sockets = section.getByRole("article", {
-      name: "Sockets RPC support",
+    const back = page.getByRole("button", { name: "Back to RPC support" });
+    await expect(index.getByRole("article")).toHaveCount(11);
+    await expect(index.locator("code")).toHaveCount(0);
+    const unknown = page.getByText("Other advertised RPCs (2)", {
       exact: true,
     });
-    await sockets.locator("summary").click();
+    await unknown.click();
+    await expect(page.getByText("RPC 999", { exact: true })).toBeVisible();
+
+    await index.getByRole("button", { name: "View Sockets RPCs" }).click();
+    const sockets = page.getByRole("region", { name: "Sockets RPC support" });
+    await expect(index).toHaveCount(0);
     await expect(sockets.getByRole("listitem")).toHaveCount(2);
-    await expect(
-      sockets.getByText("SocketProxy", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      sockets.getByText("AssociateUdpSocket", { exact: true }),
-    ).toBeVisible();
-    const screen = page.getByRole("article", {
-      name: "Screen RPC support",
-      exact: true,
+    const socket = sockets.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: "SocketProxy", exact: true }),
     });
+    await expect(socket).toContainText("Bidirectional stream");
+    await expect(socket).toContainText(
+      "SocketProxy(stream<SocketProxyRequest>) → stream<SocketProxyResponse>",
+    );
+    await expect(socket).toContainText("SocketProxyError");
+    await expect(
+      sockets.getByRole("heading", { name: "AssociateUdpSocket" }),
+    ).toBeVisible();
+    await back.click();
+
+    const screen = index.getByRole("article", { name: "Screen RPC support" });
     await expect(screen.getByText(`${screenPercent}% supported`)).toBeVisible();
     await expect(
       screen.getByText(`${screenSupported} of ${screenTotal} RPCs`),
@@ -48,132 +58,95 @@ test("category donuts expose denominator and every supported/unsupported RPC wit
     await expect(
       screen.getByText(`${screenUnsupported} not supported`),
     ).toBeVisible();
-    const files = page.getByRole("article", {
+    const files = index.getByRole("article", {
       name: "Files RPC support",
       exact: true,
     });
     await expect(files.getByText("80% supported")).toBeVisible();
     await expect(files.getByText("8 of 10 RPCs")).toBeVisible();
-    const summary = screen.locator("summary");
-    await summary.focus();
-    await expect(summary).toBeFocused();
-    await summary.hover();
-    await page.keyboard.press("Enter");
-    await expect(screen.getByRole("listitem")).toHaveCount(screenTotal);
-    await expect(screen.getByText("Supported", { exact: true })).toHaveCount(
+    await files.getByRole("button", { name: "View Files RPCs" }).click();
+    const fileDetail = page.getByRole("region", { name: "Files RPC support" });
+    await expect(
+      fileDetail.getByText("ReadFile(ReadFileReq) → stream<ReadFileChunk>", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      fileDetail.getByText(
+        "WriteFile(stream<WriteFileReq>) → WriteFileResult",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await back.click();
+
+    const openScreen = screen.getByRole("button", { name: "View Screen RPCs" });
+    await openScreen.focus();
+    await expect(openScreen).toBeFocused();
+    await openScreen.press("Enter");
+    const detail = page.getByRole("region", { name: "Screen RPC support" });
+    await expect(detail.getByRole("listitem")).toHaveCount(screenTotal);
+    await expect(detail.getByText("Supported", { exact: true })).toHaveCount(
       screenSupported,
     );
     await expect(
-      screen.getByText("Not supported", { exact: true }),
+      detail.getByText("Not supported", { exact: true }),
     ).toHaveCount(screenUnsupported);
-    await expect(
-      screen.getByText("WriteDesktopInput", { exact: true }),
-    ).toBeVisible();
-    const unknown = page.getByText("Other advertised RPCs (2)", {
-      exact: true,
+    const viewports = detail.getByRole("listitem").filter({
+      has: page.getByRole("heading", {
+        name: "ConfigureDesktopViewports",
+        exact: true,
+      }),
     });
-    await unknown.click();
-    await expect(page.getByText("RPC 999", { exact: true })).toBeVisible();
+    await expect(viewports).toContainText("RPC 68");
+    await expect(viewports).toContainText("Unary");
+    await expect(viewports).toContainText(
+      "ConfigureDesktopViewports(ConfigureDesktopViewportsReq) → DesktopConfiguration",
+    );
+    await expect(viewports).toContainText("DesktopError");
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true);
-    await expect(screen).toMatchAriaSnapshot(`
-      - article "Screen RPC support":
-        - heading "Screen" [level=3]
-        - strong: ${screenPercent}% supported
-        - text: ${screenSupported} of ${screenTotal} RPCs ${screenUnsupported} not supported
-        - group:
-          - text: View Screen RPCs
-          - list:
-            - listitem:
-              - code: GetDesktopCapabilities
-              - text: RPC 66 Supported
-            - listitem:
-              - code: AttachDesktop
-              - text: RPC 67 Supported
-            - listitem:
-              - code: ConfigureDesktopViewports
-              - text: RPC 68 Supported
-            - listitem:
-              - code: SetDesktopControl
-              - text: RPC 69 Not supported
-            - listitem:
-              - code: RenewDesktopLease
-              - text: RPC 70 Not supported
-            - listitem:
-              - code: DetachDesktop
-              - text: RPC 71 Not supported
-            - listitem:
-              - code: WriteDesktopInput
-              - text: RPC 72 Not supported
-            - listitem:
-              - code: GetDesktopLayoutCapabilities
-              - text: RPC 101 Not supported
-            - listitem:
-              - code: AttachDesktopWithLayout
-              - text: RPC 102 Not supported
-            - listitem:
-              - code: ConfigureDesktopLayout
-              - text: RPC 103 Not supported
-            - listitem:
-              - code: AttachExistingDesktop
-              - text: RPC 104 Not supported
-            - listitem:
-              - code: QueryDesktopQualitySupport
-              - text: RPC 105 Not supported
-            - listitem:
-              - code: SetDesktopQuality
-              - text: RPC 106 Not supported
-            - listitem:
-              - code: SelectExistingDesktop
-              - text: RPC 107 Not supported
-    `);
-    await screen.scrollIntoViewIfNeeded();
-    await screen.screenshot({
-      path: testInfo.outputPath(`screen-rpcs-${width}.png`),
-    });
     await page.screenshot({
-      path: testInfo.outputPath(`rpc-support-${width}.png`),
+      path: testInfo.outputPath(`rpc-support-category-${width}.png`),
       fullPage: true,
     });
   }
   expect(errors).toEqual([]);
 });
 
-test("unknown, zero and full support stay distinct across reactive changes", async ({
+test("unknown, zero and full support stay distinct in an open category", async ({
   page,
 }) => {
   await page.goto("/tests/fixtures/rpc-support.html");
-  const screen = page.getByRole("article", {
+  await page.getByRole("button", { name: "View Screen RPCs" }).click();
+  const screen = page.getByRole("region", {
     name: "Screen RPC support",
     exact: true,
   });
   await page.getByRole("button", { name: "Information unavailable" }).click();
-  await expect(page.getByRole("status")).toContainText("not available yet");
-  await expect(
-    screen.getByText("Unknown", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(screen.getByRole("status")).toContainText("not available yet");
+  await expect(screen.getByText("Unknown", { exact: true })).toHaveCount(
+    screenTotal,
+  );
   await expect(screen.getByText("0% supported", { exact: true })).toHaveCount(
     0,
   );
   await page.getByRole("button", { name: "None supported" }).click();
-  await expect(screen.getByText(`0 of ${screenTotal} RPCs`)).toBeVisible();
-  await screen.locator("summary").click();
+  await expect(
+    screen.getByText(`0 of ${screenTotal} RPCs supported`),
+  ).toBeVisible();
   await expect(screen.getByText("Not supported", { exact: true })).toHaveCount(
     screenTotal,
   );
   await page.getByRole("button", { name: "All supported" }).click();
-  await expect(screen.getByText("100% supported")).toBeVisible();
   await expect(
-    screen.getByText(`${screenTotal} of ${screenTotal} RPCs`),
+    screen.getByText(`${screenTotal} of ${screenTotal} RPCs supported`),
   ).toBeVisible();
-  await screen.locator("summary").click();
   await expect(screen.getByText("Supported", { exact: true })).toHaveCount(
     screenTotal,
   );
-  await expect(page.getByText(/Other advertised RPCs/)).toHaveCount(0);
 });
 
 test("Daemon overview shows one aggregate donut and links to per-RPC details", async ({
@@ -205,7 +178,33 @@ test("Daemon overview shows one aggregate donut and links to per-RPC details", a
   });
   await expect(details.getByRole("article")).toHaveCount(11);
   await expect(details.getByText("Other advertised RPCs (1)")).toBeVisible();
-
+  const tabCount = await page.getByRole("tab").count();
+  const openProcesses = details.getByRole("button", {
+    name: "View Processes & windows RPCs",
+    exact: true,
+  });
+  await openProcesses.click();
+  const category = page.getByRole("region", {
+    name: "Processes & windows RPC support",
+    exact: true,
+  });
+  await expect(details).toHaveCount(0);
+  await expect(location).toContainText("Processes & windows");
+  await expect(
+    location.getByRole("button", { name: "RPC support", exact: true }),
+  ).toBeVisible();
+  await expect(
+    category.getByText("SubscribeWindows(void) → stream<WindowsTableEvent>", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(category).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(tabCount);
+  await location
+    .getByRole("button", { name: "RPC support", exact: true })
+    .click();
+  await expect(openProcesses).toBeVisible();
   await location.getByRole("button", { name: "Daemon" }).click();
   await expect(donut).toHaveCount(1);
   await page.goto(fixture + "empty");

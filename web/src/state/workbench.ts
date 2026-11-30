@@ -2,6 +2,7 @@ import { bunja } from "bunja";
 import { createMemo, createSignal } from "solid-js";
 import { createLayout, layoutReducer, type LayoutState } from "./layout.ts";
 import type { TerminalLaunchSpec } from "../protocol/generated/rpc.ts";
+import type { RpcCategoryId } from "../protocol/rpc-support.ts";
 import { copyExplorerNavigationState } from "./explorer.ts";
 import { copyFileViewerState } from "./file-viewer.ts";
 import { MachineIdScope } from "./machine-scopes.ts";
@@ -28,7 +29,11 @@ export type WorkbenchProcessPage =
   | "heldSockets"
   | "modules";
 
-export type DaemonManagementPage = "windows" | "processes" | "rpcSupport";
+export type DaemonManagementPage =
+  | "windows"
+  | "processes"
+  | "rpcSupport"
+  | `rpcSupport:${RpcCategoryId}`;
 
 export interface WorkbenchTab {
   // Retain saved metadata for unavailable legacy tabs; never start a session.

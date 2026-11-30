@@ -13,11 +13,11 @@ export const rpcCategories = [
   { id: "updates", label: "Updates" },
   { id: "daemon", label: "Daemon & clients" },
 ] as const;
-type CategoryId = (typeof rpcCategories)[number]["id"];
+export type RpcCategoryId = (typeof rpcCategories)[number]["id"];
 
 // Explicit, exhaustive mapping: adding a schema procedure requires choosing
 // its category. Retired/unknown IDs never inflate a current category's total.
-export const rpcCategoryById: Record<ProcId, CategoryId> = {
+export const rpcCategoryById: Record<ProcId, RpcCategoryId> = {
   [ProcId.ListApps]: "apps",
   [ProcId.AddCustomApp]: "apps",
   [ProcId.RemoveCustomApp]: "apps",

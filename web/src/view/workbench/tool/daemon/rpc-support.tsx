@@ -1,6 +1,10 @@
 import { createMemo } from "solid-js";
 import { style, theme } from "../../../../zyzz.config.ts";
-import { summarizeRpcSupport } from "../../../../protocol/rpc-support.ts";
+import { procs } from "../../../../protocol/generated/rpc.ts";
+import {
+  summarizeRpcSupport,
+  type RpcCategoryId,
+} from "../../../../protocol/rpc-support.ts";
 import { ChevronRight } from "../../../../solid/icons.tsx";
 import { Button } from "../../../ui/button.tsx";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
@@ -94,95 +98,173 @@ function RpcSupportDonut(props: { total: number; supported?: number }) {
   );
 }
 
+type RpcSupportCategory = ReturnType<
+  typeof summarizeRpcSupport
+>["categories"][number];
+
 export function RpcSupportSection(props: {
   supportedProcIds?: readonly number[];
+  categoryId?: RpcCategoryId;
+  onOpenCategory: (id: RpcCategoryId) => void;
 }) {
   const support = createMemo(() => summarizeRpcSupport(props.supportedProcIds));
+  const category = createMemo(() =>
+    support().categories.find(({ id }) => id === props.categoryId),
+  );
   return (
-    <section {...styles.section()} aria-label="RPC support">
-      <h2 {...daemonOverviewHeading()}>RPC support</h2>
-      <p {...styles.description()}>
-        Supported RPCs out of those known to this client. This is protocol
-        support, not feature quality or completeness.
-      </p>
-      {!support().known ? (
-        <p role="status">RPC support information is not available yet.</p>
-      ) : null}
-      <div {...styles.grid()}>
-        {support().categories.map((category) => (
-          <article
-            {...styles.card()}
-            aria-label={`${category.label} RPC support`}
-          >
-            <h3 {...styles.category()}>{category.label}</h3>
-            <div {...styles.overview()}>
-              <RpcSupportDonut
-                total={category.total}
-                supported={category.supported}
-              />
-              <div {...styles.counts()}>
-                <strong>
-                  {category.percent === undefined
-                    ? "Unknown"
-                    : `${category.percent}% supported`}
-                </strong>
-                <span>
-                  {category.supported === undefined
-                    ? `${category.total} known RPCs`
-                    : `${category.supported} of ${category.total} RPCs`}
-                </span>
-                {category.unsupported !== undefined ? (
-                  <span>{category.unsupported} not supported</span>
-                ) : null}
-              </div>
-            </div>
-            <details {...styles.details()}>
-              <summary {...styles.summary()}>
-                View {category.label} RPCs
-              </summary>
-              <ul {...styles.list()}>
-                {category.entries.map((entry) => (
-                  <li {...styles.row()}>
-                    <span {...styles.proc()}>
-                      <code>{entry.name}</code>
-                      <span {...styles.id()}>RPC {entry.id}</span>
-                    </span>
-                    <span {...styles.state()}>
-                      {entry.supported === undefined
+    <>
+      {category() ? (
+        <RpcSupportCategoryPage
+          category={category()!}
+          known={support().known}
+        />
+      ) : (
+        <section {...styles.section()} aria-label="RPC support">
+          <h2 {...daemonOverviewHeading()}>RPC support</h2>
+          <p {...styles.description()}>
+            Supported RPCs out of those known to this client. This is protocol
+            support, not feature quality or completeness.
+          </p>
+          {!support().known ? (
+            <p role="status">RPC support information is not available yet.</p>
+          ) : null}
+          <div {...styles.grid()}>
+            {support().categories.map((category) => (
+              <article
+                {...styles.card()}
+                aria-label={`${category.label} RPC support`}
+              >
+                <h3 {...styles.category()}>{category.label}</h3>
+                <div {...styles.overview()}>
+                  <RpcSupportDonut
+                    total={category.total}
+                    supported={category.supported}
+                  />
+                  <div {...styles.counts()}>
+                    <strong>
+                      {category.percent === undefined
                         ? "Unknown"
-                        : entry.supported
-                          ? "Supported"
-                          : "Not supported"}
+                        : `${category.percent}% supported`}
+                    </strong>
+                    <span>
+                      {category.supported === undefined
+                        ? `${category.total} known RPCs`
+                        : `${category.supported} of ${category.total} RPCs`}
                     </span>
+                    {category.unsupported !== undefined ? (
+                      <span>{category.unsupported} not supported</span>
+                    ) : null}
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className={styles.categoryLink().class}
+                  onClick={() => props.onOpenCategory(category.id)}
+                >
+                  View {category.label} RPCs
+                  <ChevronRight size={13} />
+                </Button>
+              </article>
+            ))}
+          </div>
+          {support().unknownIds.length > 0 ? (
+            <details {...styles.unknown()}>
+              <summary {...styles.summary()}>
+                Other advertised RPCs ({support().unknownIds.length})
+              </summary>
+              <p {...styles.description()}>
+                These IDs are not in this client's current schema and are
+                excluded from the percentages.
+              </p>
+              <ul {...styles.list()}>
+                {support().unknownIds.map((id) => (
+                  <li {...styles.row()}>
+                    <span>RPC {id}</span>
+                    <span>Supported · unknown to this client</span>
                   </li>
                 ))}
               </ul>
             </details>
-          </article>
-        ))}
-      </div>
-      {support().unknownIds.length > 0 ? (
-        <details {...styles.unknown()}>
-          <summary {...styles.summary()}>
-            Other advertised RPCs ({support().unknownIds.length})
-          </summary>
-          <p {...styles.description()}>
-            These IDs are not in this client's current schema and are excluded
-            from the percentages.
-          </p>
-          <ul {...styles.list()}>
-            {support().unknownIds.map((id) => (
-              <li {...styles.row()}>
-                <span>RPC {id}</span>
-                <span>Supported · unknown to this client</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
+          ) : null}
+        </section>
+      )}
+    </>
+  );
+}
+
+const streamLabel: Record<string, string> = {
+  unary: "Unary",
+  client: "Client stream",
+  server: "Server stream",
+  bidi: "Bidirectional stream",
+};
+
+function RpcSupportCategoryPage(props: {
+  category: RpcSupportCategory;
+  known: boolean;
+}) {
+  return (
+    <section
+      {...styles.section()}
+      aria-label={props.category.label + " RPC support"}
+    >
+      <h2 {...daemonOverviewHeading()}>{props.category.label}</h2>
+      {props.known ? (
+        <p {...styles.description()}>
+          {props.category.supported} of {props.category.total} RPCs supported
+        </p>
+      ) : (
+        <p {...styles.description()} role="status">
+          RPC support information is not available yet.
+        </p>
+      )}
+      <ul {...styles.procedureList()}>
+        {props.category.entries.map((entry) => {
+          const proc = procs[entry.id];
+          const input =
+            proc.stream === "client" || proc.stream === "bidi"
+              ? "stream<" + proc.requestType + ">"
+              : proc.requestType;
+          const output =
+            proc.stream === "server" || proc.stream === "bidi"
+              ? "stream<" + proc.responseType + ">"
+              : proc.responseType;
+          return (
+            <li {...styles.procedureRow()}>
+              <div {...styles.procedureHeader()}>
+                <h3>
+                  <code>{entry.name}</code>
+                </h3>
+                <span {...styles.state()}>
+                  {entry.supported === undefined
+                    ? "Unknown"
+                    : entry.supported
+                      ? "Supported"
+                      : "Not supported"}
+                </span>
+              </div>
+              <div {...styles.procedureMeta()}>
+                <span>RPC {entry.id}</span>
+                <span>{streamLabel[proc.stream] ?? proc.stream}</span>
+              </div>
+              <code {...styles.signature()}>
+                {entry.name}({input}) → {output}
+              </code>
+              {proc.errorType !== "void" ? (
+                <div {...styles.procedureMeta()}>
+                  <span>Errors</span>
+                  <code>{proc.errorType}</code>
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
+
 namespace styles {
   export const section = style({
     display: "grid",
@@ -247,7 +329,51 @@ namespace styles {
     justifySelf: "start",
     marginTop: "4px",
   });
-  export const details = style({ borderTop: `1px solid ${theme.borderLight}` });
+  export const categoryLink = style({
+    margin: "0 0.75rem 0.75rem",
+  });
+  export const procedureList = style({
+    display: "grid",
+    gap: "8px",
+    minWidth: "0",
+    listStyle: "none",
+    margin: 0,
+    padding: 0,
+  });
+  export const procedureRow = style({
+    display: "grid",
+    gap: "5px",
+    minWidth: "0",
+    padding: "0.75rem",
+    border: `1px solid ${theme.borderLight}`,
+    borderRadius: "8px",
+    overflowWrap: "anywhere",
+  });
+  export const procedureHeader = style({
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: "0.65rem",
+    minWidth: "0",
+    selectors: {
+      "& h3": { fontSize: "1rem", fontWeight: 700, margin: "0", minWidth: "0" },
+    },
+  });
+  export const procedureMeta = style({
+    display: "flex",
+    flexWrap: "wrap",
+    columnGap: "0.5rem",
+    color: theme.textSecondary,
+    fontSize: "0.8125rem",
+  });
+  export const signature = style({
+    display: "block",
+    minWidth: "0",
+    padding: "0.35rem 0.5rem",
+    borderRadius: "4px",
+    backgroundColor: theme.bgSubtle,
+    overflowWrap: "anywhere",
+  });
   export const summary = style({
     cursor: "pointer",
     padding: "12px 16px",
@@ -274,8 +400,7 @@ namespace styles {
     overflowWrap: "anywhere",
     minWidth: "0",
   });
-  export const proc = style({ display: "grid", gap: "4px", minWidth: "0" });
-  export const id = style({ color: theme.textSecondary, fontSize: "11px" });
+
   export const state = style({ flexShrink: 0, fontWeight: 650 });
   export const unknown = style({
     marginTop: "16px",

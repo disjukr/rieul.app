@@ -40,6 +40,10 @@ import {
 } from "../../../../protocol/generated/client.ts";
 import { RpcSupportOverview, RpcSupportSection } from "./rpc-support.tsx";
 import {
+  rpcCategories,
+  type RpcCategoryId,
+} from "../../../../protocol/rpc-support.ts";
+import {
   DaemonOverviewEntry,
   daemonOverview,
   daemonOverviewHeading,
@@ -108,8 +112,23 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
   const clientsRef = {
     current: [] as ClientInfo[],
   };
+  const rpcSupportCategory = createMemo(() => {
+    const page = tab()?.daemonManagementPage;
+    return rpcCategories.find(({ id }) => page === `rpcSupport:${id}`);
+  });
   const rpcSupportPageOpen = createMemo(
-    () => tab()?.daemonManagementPage === "rpcSupport",
+    () =>
+      tab()?.daemonManagementPage === "rpcSupport" ||
+      rpcSupportCategory() !== undefined,
+  );
+  let content: HTMLDivElement | undefined;
+  createEffect(
+    () =>
+      rpcSupportCategory()?.id ??
+      (rpcSupportPageOpen() ? "rpcSupport" : undefined),
+    () => {
+      if (content) content.scrollTop = 0;
+    },
   );
   const requestedClientId = () => tab()?.daemonClientDetailId;
   const clientsPageOpen = createMemo(
@@ -332,6 +351,9 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
   function openRpcSupportPage() {
     tabState().setDaemonManagementPage("rpcSupport");
   }
+  function openRpcSupportCategory(categoryId: RpcCategoryId) {
+    tabState().setDaemonManagementPage(`rpcSupport:${categoryId}`);
+  }
   function openClientsPage() {
     tabState().setDaemonClientDetailId(undefined);
     tabState().setDaemonClientsPageOpen(true);
@@ -385,6 +407,8 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
               <DaemonBreadcrumb
                 clientsPageOpen={clientsPageOpen()}
                 rpcSupportPageOpen={rpcSupportPageOpen()}
+                rpcSupportCategoryLabel={rpcSupportCategory()?.label}
+                onOpenRpcSupport={openRpcSupportPage}
                 clientDetailOpen={clientDetailId() !== undefined}
                 clientDetailLabel={clientDetail()?.label}
                 onOpenClients={openClientsPage}
@@ -405,10 +429,17 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
                 </span>
               )}
             </div>
-            <div {...styles.daemonContent()}>
+            <div
+              {...styles.daemonContent()}
+              ref={(node) => {
+                content = node;
+              }}
+            >
               {rpcSupportPageOpen() ? (
                 <RpcSupportSection
                   supportedProcIds={readyDaemonInfo()?.supportedProcIds}
+                  categoryId={rpcSupportCategory()?.id}
+                  onOpenCategory={openRpcSupportCategory}
                 />
               ) : daemonInfo().phase === "ready" ? (
                 <DaemonInfoView
@@ -481,6 +512,8 @@ function formatDaemonConnectionLabel(connection: ConnectionState): string {
 interface DaemonBreadcrumbProps {
   clientsPageOpen: boolean;
   rpcSupportPageOpen: boolean;
+  rpcSupportCategoryLabel?: string;
+  onOpenRpcSupport: () => void;
   clientDetailOpen: boolean;
   clientDetailLabel?: string;
   onOpenClients: () => void;
@@ -501,7 +534,14 @@ function DaemonBreadcrumb(props: DaemonBreadcrumbProps) {
           },
         ];
         if (props.rpcSupportPageOpen) {
-          items.push({ label: "RPC support" });
+          items.push({
+            label: "RPC support",
+            onClick: props.rpcSupportCategoryLabel
+              ? props.onOpenRpcSupport
+              : undefined,
+          });
+          if (props.rpcSupportCategoryLabel)
+            items.push({ label: props.rpcSupportCategoryLabel });
         } else if (props.clientDetailOpen) {
           items.push(
             {
