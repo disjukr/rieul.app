@@ -34,7 +34,7 @@ test("category pages expose counts, support status, and typed RPC signatures", a
           getComputedStyle(card.parentElement!).gridTemplateColumns.split(" ")
             .length,
       );
-    expect(categoryColumns).toBe(width > 640 ? 2 : 1);
+    expect(categoryColumns).toBe(width === 1440 ? 4 : 1);
     await expect(index.locator("code")).toHaveCount(0);
     const unknown = page.getByText("Other advertised RPCs (2)", {
       exact: true,

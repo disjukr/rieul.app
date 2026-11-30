@@ -288,10 +288,7 @@ namespace styles {
   });
   export const grid = style({
     display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr)",
-    "@container rpc-support (min-width: 640px)": {
-      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-    },
+    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
     gap: "12px",
     alignItems: "start",
   });
