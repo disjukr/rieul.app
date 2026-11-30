@@ -156,7 +156,7 @@ const overrides = [
   }),
   override(rpcSessionBunja, () =>
     rpcSessionStub({
-      connection: () => ({ phase: "reachable" }),
+      connection: createSignal({ phase: "reachable" as const })[0],
       webTransport: async () => transport,
     }),
   ),
