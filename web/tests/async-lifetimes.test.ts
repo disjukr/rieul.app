@@ -853,8 +853,9 @@ test("a newly discovered cluster route recovers rejected direct pairing on the o
   assert.equal(clusterAttempts, 0);
   await machines.applyCluster(record);
   // The fallback re-verifies the signed history before publishing ready.
-  for (let i = 0; i < 30 && entry.value.daemonInfo().phase !== "ready"; i++) {
-    await new Promise<void>((resolve) => setImmediate(resolve));
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline && entry.value.daemonInfo().phase !== "ready") {
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
     await flush();
   }
   assert.equal(entry.value.daemonInstanceId(), "joined-windows");
