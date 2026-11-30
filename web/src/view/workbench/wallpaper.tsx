@@ -91,7 +91,7 @@ varying mediump vec2 uv;
 #endif
 varying mediump vec2 lensPoint;
 void main() {
-  float lens = 1. - .93 * smoothstep(.27, .86, length(lensPoint));
+  float lens = 1. - .80 * smoothstep(.29, .93, length(lensPoint));
   gl_FragColor = vec4(texture2D(scene, uv).rgb * sqrt(lens), 1.);
 }
 `;

@@ -183,9 +183,9 @@
 
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   .app-shell[data-workspace-wallpaper] > .app-glass {
-    -webkit-backdrop-filter: blur(28px) saturate(0.8);
-    backdrop-filter: blur(28px) saturate(0.8);
-    background-color: rgb(248 249 251 / 0.74);
+    -webkit-backdrop-filter: blur(8px) brightness(1.7) saturate(0.92);
+    backdrop-filter: blur(8px) brightness(1.7) saturate(0.92);
+    background-color: rgb(248 249 251 / 0.62);
   }
 }
 

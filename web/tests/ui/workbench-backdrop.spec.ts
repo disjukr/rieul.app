@@ -71,7 +71,7 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   await expect(art.locator("canvas")).toHaveAttribute("data-rendered", "true");
   await expect(glass).toHaveCount(1);
   await expect(glass).toHaveCSS("pointer-events", "none");
-  await expect(glass).toHaveCSS("backdrop-filter", /blur\(28px\)/);
+  await expect(glass).toHaveCSS("backdrop-filter", /blur\(8px\) brightness\(1\.7\)/);
   await expect(glass).toHaveCSS("clip-path", "none");
   await expect(rail).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(rail).toHaveCSS("backdrop-filter", "none");
@@ -89,7 +89,7 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   await expect(opening).toBeVisible();
   await expect(opening).toHaveCSS("border-radius", "14px");
   await expect(glass).toHaveCSS("clip-path", /shape\(evenodd/);
-  await expect(glass).toHaveCSS("backdrop-filter", /blur\(28px\)/);
+  await expect(glass).toHaveCSS("backdrop-filter", /blur\(8px\) brightness\(1\.7\)/);
   await expect(art).toHaveCount(1);
 
   // Compare the actual composited pixels to the scene-only pixels. Both

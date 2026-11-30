@@ -23,11 +23,11 @@ vec3 hash(vec2 cell) {
 }
 
 vec3 stoneColor(float dye) {
-  if (dye < .18) return vec3(.018, .56, .68);
-  if (dye < .34) return vec3(.057, .142, .66);
-  if (dye < .49) return vec3(.60, .064, .30);
-  if (dye < .69) return vec3(.82, .12, .023);
-  if (dye < .87) return vec3(.90, .49, .059);
+  if (dye < .18) return vec3(.08, .72, .76);
+  if (dye < .34) return vec3(.17, .34, .82);
+  if (dye < .49) return vec3(.83, .24, .49);
+  if (dye < .69) return vec3(.83, .20, .14);
+  if (dye < .87) return vec3(.94, .64, .25);
   return vec3(.65, .79, .71);
 }
 
@@ -72,7 +72,7 @@ vec3 studio(vec3 ray, float phase, float dispersion, float clearStone) {
   vec3 fire = 1. - smoothstep(vec3(.013), vec3(.040),
     abs(vec3(pin) + dispersion * vec3(-1., 0., 1.)));
   float sweep = .25 + .75 * smoothstep(-.82, .62, a.y + a.x * .31);
-  return vec3(.021, .027, .04) + vec3(.32, .43, .53) * key
+  return vec3(.027, .041, .066) + vec3(.39, .51, .61) * key
        + mix(vec3(.83, .93, 1.), vec3(.91, .96, 1.), clearStone) * cold * (2.4 + 1.8 * sweep)
        + mix(vec3(1., .77, .49), vec3(1., .95, .86), clearStone) * warm * (2.3 + 1.3 * sweep)
        + fire * vec3(6.0, 5.6, 6.6);
@@ -145,7 +145,7 @@ vec3 backingShards(vec2 p, float t) {
   float aperture = smoothstep(.012, .07, edge);
   float seam = smoothstep(.05, .12, edge) * (1. - smoothstep(.12, .21, edge));
   vec3 color = mix(vec3(.030, .060, .110), stoneColor(seed.z), .68);
-  return vec3(.015, .020, .031)
+  return vec3(.024, .034, .056)
        + color * aperture * (.058 + .25 * optical * optical * seed.y)
        + vec3(.20, .30, .44) * seam * optical * optical * optical * .14;
 }
@@ -221,5 +221,5 @@ void main() {
   vec2 source = turn(u - vec2(.5, .29), .17 + t * .19) * 6.4;
   source += vec2(2.6 + .52 * sin(t * .87), 3.2 + .48 * cos(t * .74));
   vec3 color = glassChamber(source, t, 6.4 / rate);
-  gl_FragColor = vec4(sqrt(1. - exp(-color * 1.8)), 1.);
+  gl_FragColor = vec4(sqrt(1. - exp(-color * 2.05)), 1.);
 }
