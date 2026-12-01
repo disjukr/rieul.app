@@ -1001,6 +1001,8 @@ namespace styles {
     "@media (max-width: 680px)": {
       gridColumn: "1",
       gridRow: "1",
+      scrollSnapAlign: "start",
+      scrollSnapStop: "always",
       height: "100%",
       width: "100%",
       alignItems: "stretch",

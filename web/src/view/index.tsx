@@ -85,7 +85,6 @@ function Layout(componentProps: LayoutProps) {
           <WorkbenchGlass />
         </>
       ) : null}
-      <div {...styles.mobileRailSnapAnchor()} aria-hidden="true" />
       {machinePanelCollapsed() ? null : (
         <div
           {...styles.appRailResizer({ className: "app-rail-resizer" })}
@@ -174,10 +173,6 @@ namespace styles {
           userSelect: "none",
           overflowX: "hidden !important",
         },
-        "& .app-rail": {
-          position: "sticky",
-          left: "0",
-        },
         "&.machine-panel-collapsed .app-rail-label": {
           display: "inline !important",
         },
@@ -202,19 +197,6 @@ namespace styles {
     },
     "@media (max-width: 980px)": {
       gridTemplateColumns: "var(--rail-width,184px) minmax(0,1fr)",
-    },
-  });
-  export const mobileRailSnapAnchor = style({
-    pointerEvents: "none",
-    display: "none",
-    "@media (max-width: 680px)": {
-      gridColumn: "1",
-      gridRow: "1",
-      scrollSnapAlign: "start",
-      scrollSnapStop: "always",
-      display: "block",
-      height: "100%",
-      width: "100%",
     },
   });
   export const appRailResizer = style({

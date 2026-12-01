@@ -380,14 +380,35 @@ test("mobile workspace keeps the wallpaper fixed across the rail and workbench p
   await page.goto("/");
   const art = page.locator(".app-wallpaper");
   const rail = page.locator(".app-rail");
+  const shell = page.locator(".app-shell");
+  const workbench = page.locator(".workbench");
   const before = await art.boundingBox();
   expect(before).toMatchObject({ x: 0, width: 390, height: 844 });
+  await expect(rail).toBeInViewport({ ratio: 0.99 });
+  await expect(workbench).not.toBeInViewport();
+  // Freeze a mid-swipe position: the two pages should share a single edge,
+  // even when the active tool shows the wallpaper through its background.
+  await shell.evaluate((node) => {
+    node.style.setProperty("scroll-snap-type", "none", "important");
+    node.scrollLeft = node.clientWidth / 2;
+  });
+  const midRail = (await rail.boundingBox())!;
+  const midWorkbench = (await workbench.boundingBox())!;
+  expect(midRail.x).toBe(-195);
+  expect(midRail.x + midRail.width).toBe(midWorkbench.x);
+  expect(midWorkbench.x).toBe(195);
+  expect(await art.boundingBox()).toEqual(before);
+  await shell.evaluate((node) => {
+    node.scrollLeft = 0;
+    node.style.removeProperty("scroll-snap-type");
+  });
+
   await rail.getByRole("button", { name: "Daemon", exact: true }).click();
   await expect
-    .poll(() =>
-      page.locator(".app-shell").evaluate((shell) => shell.scrollLeft),
-    )
-    .toBeGreaterThan(350);
+    .poll(() => shell.evaluate((node) => node.scrollLeft))
+    .toBe(390);
+  await expect(rail).not.toBeInViewport();
+  await expect(workbench).toBeInViewport({ ratio: 0.99 });
   expect(await art.boundingBox()).toEqual(before);
   await expect(page.locator(".workbench")).toHaveCSS(
     "background-color",
@@ -408,6 +429,10 @@ test("mobile workspace keeps the wallpaper fixed across the rail and workbench p
     width: 370,
   });
   expect((await page.locator(".app-glass").boundingBox())?.width).toBe(780);
+  await page.getByRole("button", { name: "Back to app rail" }).click();
+  await expect.poll(() => shell.evaluate((node) => node.scrollLeft)).toBe(0);
+  await expect(rail).toBeInViewport({ ratio: 0.99 });
+  await expect(workbench).not.toBeInViewport();
 });
 
 test("machine setup does not put wallpaper behind the form", async ({
