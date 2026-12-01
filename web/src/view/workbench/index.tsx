@@ -76,6 +76,7 @@ function MobileWorkbenchHeader(props: { machineName: string }) {
             <button
               type="button"
               {...styles.mobileBackButton()}
+              data-mobile-workbench-back=""
               onClick={showMobileRail}
               aria-label="Back to app rail"
               title="Back"
@@ -98,6 +99,11 @@ function showMobileRail(
     event.currentTarget.closest<HTMLElement>(".app-shell") ??
     document.querySelector<HTMLElement>(".app-shell");
   if (!shell) return;
+  const rail = shell.querySelector(".app-rail");
+  const focusTarget =
+    rail?.querySelector<HTMLElement>('[data-machine-id][aria-current="true"]') ??
+    rail?.querySelector<HTMLElement>('button[aria-label="Add machine"]');
+  focusTarget?.focus({ preventScroll: true });
   shell.scrollTo({
     left: 0,
     behavior: "smooth",

@@ -291,7 +291,11 @@ export function AppTopbar(componentProps: AppTopbarProps) {
   function revealWorkbenchOnMobile() {
     if (!isMobileRailViewport()) return;
     const shell = document.querySelector<HTMLElement>(".app-shell");
-    shell?.scrollTo({ left: shell.clientWidth, behavior: "smooth" });
+    if (!shell) return;
+    shell
+      .querySelector<HTMLElement>("[data-mobile-workbench-back]")
+      ?.focus({ preventScroll: true });
+    shell.scrollTo({ left: shell.clientWidth, behavior: "smooth" });
   }
 
   function isMobileRailViewport() {

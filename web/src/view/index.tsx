@@ -54,7 +54,12 @@ function Layout(componentProps: LayoutProps) {
       }
 
       resetMobileRailPosition();
-      const timeout = globalThis.setTimeout(resetMobileRailPosition, 80);
+      const timeout = globalThis.setTimeout(() => {
+        // Never interrupt a launcher that the user activated during startup.
+        if (!target.querySelector("[data-mobile-workbench-back]:focus")) {
+          resetMobileRailPosition();
+        }
+      }, 80);
       return () => globalThis.clearTimeout(timeout);
     },
   );

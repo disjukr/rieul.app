@@ -435,6 +435,87 @@ test("mobile workspace keeps the wallpaper fixed across the rail and workbench p
   await expect(workbench).not.toBeInViewport();
 });
 
+test("mobile Screen returns to the rail from the header swipe or Back button", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  try {
+    const page = await context.newPage();
+    await addMachineFixture(page);
+    await page.goto("/");
+    const rail = page.locator(".app-rail");
+    const back = page.getByRole("button", { name: "Back to app rail" });
+    const scroll = () =>
+      page.locator(".app-shell").evaluate((shell) => shell.scrollLeft);
+    await rail.getByRole("button", { name: "Screen", exact: true }).tap();
+    await expect.poll(scroll).toBe(390);
+    await expect(
+      page.locator('[data-workbench-tool="desktop"]:visible'),
+    ).toHaveCount(1);
+
+    const cdp = await context.newCDPSession(page);
+    const y =
+      (await page.locator(".workbench-mobile-header").boundingBox())!.y + 22;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: 60, y }],
+    });
+    for (let i = 1; i <= 15; i++) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: 60 + i * 20, y }],
+      });
+    }
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect.poll(scroll).toBe(0);
+    expect((await page.locator(".app-wallpaper").boundingBox())?.x).toBe(0);
+
+    await rail.getByRole("button", { name: "Screen", exact: true }).tap();
+    await expect.poll(scroll).toBe(390);
+    await back.tap();
+    await expect.poll(scroll).toBe(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test("mobile launch and Back move keyboard focus to the destination", async ({
+  page,
+}) => {
+  await addMachineFixture(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const rail = page.locator(".app-rail");
+  const back = page.getByRole("button", { name: "Back to app rail" });
+  const shell = page.locator(".app-shell");
+  const scroll = () => shell.evaluate((node) => node.scrollLeft);
+  await rail
+    .getByRole("button", { name: "Screen", exact: true })
+    .press("Enter");
+  await expect.poll(scroll).toBe(390);
+  await expect(back).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".workbench :focus")).toBeInViewport();
+  await expect.poll(scroll).toBe(390);
+
+  await back.press("Enter");
+  await expect.poll(scroll).toBe(0);
+  await expect(
+    rail.getByRole("button", { name: "Fixture", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(rail.locator(":focus")).toBeInViewport();
+  await expect.poll(scroll).toBe(0);
+});
+
 test("machine setup does not put wallpaper behind the form", async ({
   page,
 }) => {
