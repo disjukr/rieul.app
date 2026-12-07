@@ -45,7 +45,7 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     await index.getByRole("button", { name: "View Sockets RPCs" }).click();
     const sockets = page.getByRole("region", { name: "Sockets RPC support" });
     await expect(index).toHaveCount(0);
-    await expect(sockets.getByRole("listitem")).toHaveCount(2);
+    await expect(sockets.getByRole("listitem")).toHaveCount(3);
     const socket = sockets.getByRole("listitem").filter({
       has: page.getByRole("heading", { name: "SocketProxy", exact: true }),
     });
@@ -56,6 +56,11 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     await expect(socket).toContainText("SocketProxyError");
     await expect(
       sockets.getByRole("heading", { name: "AssociateUdpSocket" }),
+    ).toBeVisible();
+    await expect(
+      sockets.getByText("ResolveHost(ResolveHostReq) → ResolveHostRes", {
+        exact: true,
+      }),
     ).toBeVisible();
     await back.click();
 
