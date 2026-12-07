@@ -2,7 +2,7 @@ import { ExecuteDesktop, type ExecuteFileSystem } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import { useBunja } from "bunja/solid";
 import { createEffect, createSignal } from "solid-js";
-import { style, theme } from "../../../../../../../../zyzz.config.ts";
+import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
 import { daemonFileSystem, guestAppDirectory } from "./daemon-file-system.ts";
 import { readExecutable } from "./read-executable.ts";
@@ -82,7 +82,11 @@ export default function ExecuteFileViewer() {
   };
 
   return (
-    <section aria-label="Execute viewer" {...styles.viewer()}>
+    <section
+      aria-label="Execute viewer"
+      data-workbench-clear-scene=""
+      {...styles.viewer()}
+    >
       {message() ? (
         <p role="alert" {...styles.notice()}>
           {message()}
@@ -95,11 +99,6 @@ export default function ExecuteFileViewer() {
       ) : null}
       {ready() ? (
         <>
-          <p {...styles.notice()}>
-            Double-click the shortcut or press Enter to run in this browser. The
-            executable’s folder is available to read. In-app file changes stay
-            in this tab and are not written to the daemon.
-          </p>
           <div {...styles.desktop()}>
             <ExecuteDesktop
               assetsURL={`${import.meta.env.BASE_URL}execute-runtime/`}
@@ -130,8 +129,8 @@ namespace styles {
     minWidth: "0",
     minHeight: "0",
     overflow: "hidden",
-    backgroundColor: theme.bgPrimary,
-    color: theme.textPrimary,
+    backgroundColor: "var(--workspace-dark, #0b0f16)",
+    color: "rgb(216 222 233 / 1)",
   });
   export const notice = style({
     padding: "8px 12px",
@@ -141,7 +140,6 @@ namespace styles {
   export const desktop = style({
     flexGrow: 1,
     minHeight: "0",
-    backgroundColor: "rgb(29 49 74)",
   });
   export const output = style({
     margin: "0",

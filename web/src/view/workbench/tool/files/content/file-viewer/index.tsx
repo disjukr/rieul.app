@@ -21,7 +21,7 @@ export function FileViewer() {
     return value.phase === "error" ? value.message : "";
   });
   return (
-    <section {...styles.fileViewer()}>
+    <section {...styles.fileViewer()} data-file-viewer={impl()}>
       {state().phase === "detecting" ? (
         <div {...styles.fileViewerStatus()}>
           <Loader2 size={18} className={styles.loader2().class} />
@@ -77,6 +77,9 @@ namespace styles {
     width: "100%",
     overflow: "hidden",
     backgroundColor: "rgb(255 255 255 / 1)",
+    selectors: {
+      '&[data-file-viewer="execute"]': { backgroundColor: "transparent" },
+    },
   });
   export const loader2 = style({
     animation: "spin 1s linear infinite",

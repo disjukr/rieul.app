@@ -90,6 +90,15 @@
   box-shadow: 0 5px 19px rgb(26 40 61 / 0.13);
 }
 
+/* The Execute desktop is a clear scene inside the otherwise opaque Files tool. */
+.app-shell[data-workspace-wallpaper]
+  .workbench-pane-body:has(
+    [data-workbench-tool="files"]:not([hidden]) [data-file-viewer="execute"]
+  ) {
+  background-color: transparent;
+  box-shadow: none;
+}
+
 .app-shell[data-workspace-wallpaper] .workbench-mobile-header {
   background-color: transparent;
   border-bottom-color: transparent;

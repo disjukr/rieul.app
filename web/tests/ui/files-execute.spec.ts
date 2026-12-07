@@ -133,3 +133,33 @@ for (const platform of ["macOS", "Windows"]) {
     ).toEqual(["sidecar.exe", "Fixture-Helper.DLL", "Data/Config.INI"]);
   });
 }
+
+test("Execute shows the sharp wallpaper inside the Files pane without a banner", async ({
+  page,
+}) => {
+  await page.goto(fixture + "&glass");
+  const pane = page.locator(".workbench-pane-body");
+  const glass = page.locator(".app-glass");
+  await expect(pane).toHaveCSS("background-color", "rgb(248, 250, 252)");
+
+  await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
+  const viewer = page.getByRole("region", { name: "Execute viewer" });
+  await expect(
+    viewer.getByRole("button", { name: "HELLO.EXE", exact: true }),
+  ).toBeVisible();
+  await expect(
+    viewer.getByText("Double-click the shortcut", { exact: false }),
+  ).toHaveCount(0);
+  await expect(pane).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(viewer).toHaveCSS("background-color", "rgba(0, 0, 0, 0.79)");
+  await expect(viewer.locator(".execute-desktop")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await expect(glass).toHaveCSS("clip-path", /path\(evenodd/);
+
+  await page.getByRole("combobox", { name: "File viewer" }).selectOption("hex");
+  await expect(viewer).toHaveCount(0);
+  await expect(pane).toHaveCSS("background-color", "rgb(248, 250, 252)");
+  await expect(glass).toHaveCSS("clip-path", "none");
+});

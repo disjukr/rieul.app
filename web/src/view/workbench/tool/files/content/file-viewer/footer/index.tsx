@@ -11,7 +11,10 @@ export function FileViewerFooter() {
   const impl = () => viewer().impl();
   const disabled = createMemo(() => impl() === undefined);
   return (
-    <div {...styles.fileViewerFooter()}>
+    <div
+      {...styles.fileViewerFooter()}
+      data-dark={impl() === "execute" ? "" : undefined}
+    >
       <label {...styles.fileViewerImplControl()}>
         <span>View</span>
         <select
@@ -52,13 +55,26 @@ namespace styles {
     paddingRight: "8px",
     color: "rgb(102 112 133 / 1)",
     lineHeight: 1.6,
+    selectors: {
+      "&[data-dark]": {
+        borderTopColor: "rgb(255 255 255 / 0.16)",
+        backgroundColor: "var(--workspace-dark, #0b0f16)",
+        color: "rgb(216 222 233 / 1)",
+      },
+      "&[data-dark] select": {
+        colorScheme: "dark",
+        color: "inherit",
+        borderColor: "rgb(255 255 255 / 0.16)",
+        backgroundColor: "rgb(17 24 39 / 1)",
+      },
+    },
   });
   export const fileViewerImplControl = style({
     minWidth: "0",
     display: "inline-flex",
     alignItems: "center",
     gap: "7px",
-    color: "rgb(102 112 133 / 1)",
+    color: "inherit",
   });
   export const fileViewerImplSelect = style({
     boxSizing: "border-box",

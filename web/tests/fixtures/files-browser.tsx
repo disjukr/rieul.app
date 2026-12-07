@@ -1,4 +1,7 @@
 import "../../src/theme.css";
+import "../../src/view/workbench/backdrop.css";
+import { WorkbenchGlass } from "../../src/view/workbench/glass.tsx";
+import { WorkbenchWallpaper } from "../../src/view/workbench/wallpaper.tsx";
 import "../../src/solid/scopes.ts";
 import { WorkbenchPaneLayout } from "../../src/view/workbench/pane-layout/index.tsx";
 import { terminalShellsBunja } from "../../src/state/terminal-shells.ts";
@@ -13,6 +16,7 @@ import { executable } from "./execute-program.ts";
 import { sidecarProgram, sidecarLibrary } from "./execute-sidecar.ts";
 const query = new URLSearchParams(location.search);
 const withExecute = query.has("execute");
+const withGlass = query.has("glass");
 const windowsPaths = query.has("windows");
 const home = windowsPaths
   ? "C:\\Users\\fixture\\another-long-directory"
@@ -324,8 +328,30 @@ render(
   () => (
     <TestBunjaStoreProvider overrides={overrides}>
       <MachineIdContext value={() => "fixture"}>
-        <main style={{ height: "100dvh", display: "grid", "min-width": "0" }}>
-          <WorkbenchPaneLayout />
+        <main
+          class={withGlass ? "app-shell" : undefined}
+          data-workspace-wallpaper={withGlass ? "" : undefined}
+          style={{
+            height: "100dvh",
+            display: "grid",
+            "min-width": "0",
+            position: "relative",
+          }}
+        >
+          {withGlass ? (
+            <>
+              <WorkbenchWallpaper />
+              <WorkbenchGlass />
+              <div
+                class="workbench"
+                style={{ position: "relative", "z-index": 1 }}
+              >
+                <WorkbenchPaneLayout />
+              </div>
+            </>
+          ) : (
+            <WorkbenchPaneLayout />
+          )}
         </main>
       </MachineIdContext>
     </TestBunjaStoreProvider>
