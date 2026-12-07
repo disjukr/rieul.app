@@ -12,3 +12,5 @@ tmp/
 
 /test-results/
 /playwright-report/
+
+/web/public/execute-runtime/

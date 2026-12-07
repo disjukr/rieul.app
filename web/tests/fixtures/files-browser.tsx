@@ -9,6 +9,8 @@ import {
 import type { FileViewerImplId } from "../../src/view/workbench/tool/files/content/file-viewer/impl/index.ts";
 import { WorkbenchTabIdScope } from "../../src/state/workbench-scopes.ts";
 import { FsEntryKind } from "../../src/protocol/generated/rpc.ts";
+import { executable } from "./execute-program.ts";
+const withExecute = new URLSearchParams(location.search).has("execute");
 const home =
   "/Users/fixture/deeply-nested-project-directory/another-long-directory";
 const text = new TextEncoder().encode("Synthetic file contents\n");
@@ -29,12 +31,20 @@ const entries: FsEntry[] = [
     "a-very-long-synthetic-filename-for-mobile-layout.txt",
     "fixture.png",
     "binary.bin",
+    ...(withExecute ? ["HELLO.EXE", "invalid.exe", "oversized.exe"] : []),
   ].map((name) => ({
     name,
     path: `${home}/${name}`,
     kind: FsEntryKind.File,
     readonly: false,
-    size: name.endsWith(".png") ? png.length : text.length,
+    size:
+      name === "HELLO.EXE"
+        ? executable.length
+        : name === "oversized.exe"
+          ? 65 * 1024 * 1024
+          : name.endsWith(".png")
+            ? png.length
+            : text.length,
     modifiedAtMs: 1_700_000_000_000,
   })),
 ];
@@ -77,9 +87,10 @@ import { rpcSessionStub } from "../helpers/rpc-session.ts";
 import { machineStoreBunja } from "../../src/state/machine-store.ts";
 import { machineModalBunja } from "../../src/state/machine-modal.ts";
 import { MachineIdContext } from "../../src/state/machine.tsx";
-import { encodeCbor } from "../../src/protocol/cbor.ts";
+import { decodeCbor, encodeCbor } from "../../src/protocol/cbor.ts";
 import {
   ProcId,
+  decodeReadFileReqValue,
   encodeDaemonEnvironmentValue,
   encodeReadFileChunkValue,
 } from "../../src/protocol/generated/rpc.ts";
@@ -110,9 +121,39 @@ const transport = {
             );
           } else if (message.procId === ProcId.ReadFile) {
             kind = ReqResMessageKind.ResponseStreamStart;
-            payload = encodeCbor(
-              encodeReadFileChunkValue({ offset: 0, bytes: text }),
+            const request = decodeReadFileReqValue(
+              decodeCbor(message.payload!),
             );
+            const content = request.path.endsWith("/HELLO.EXE")
+              ? executable
+              : text;
+            if (request.path.endsWith("/oversized.exe"))
+              throw new Error("Oversized executables must not be downloaded.");
+            const slice = content.subarray(
+              request.offset ?? 0,
+              request.length === undefined
+                ? undefined
+                : (request.offset ?? 0) + request.length,
+            );
+            const split = Math.min(slice.length, 64);
+            payload = encodeCbor(
+              encodeReadFileChunkValue({
+                offset: request.offset ?? 0,
+                bytes: slice.subarray(0, split),
+              }),
+            );
+            if (slice.length > split) {
+              controller.enqueue(
+                encodeReqResMessageSequence([{ kind, payload }]),
+              );
+              kind = ReqResMessageKind.ResponseStreamChunk;
+              payload = encodeCbor(
+                encodeReadFileChunkValue({
+                  offset: (request.offset ?? 0) + split,
+                  bytes: slice.subarray(split),
+                }),
+              );
+            }
           } else {
             throw new Error(`Unexpected Files RPC ${message.procId}`);
           }
@@ -124,36 +165,40 @@ const transport = {
   },
 } as WebTransport;
 const overrides = [
-  override(fileViewerBunja, () => {
-    const path = bunja.use(FsEntryPathScope);
-    const tabId = bunja.use(WorkbenchTabIdScope)!;
-    const fsEntry = entries.find((entry) => entry.path === path)!;
-    const initialImpl: FileViewerImplId = path?.endsWith(".png")
-      ? "image"
-      : path?.endsWith(".bin")
-        ? "hex"
-        : "text";
-    const [impl, setImpl] = createSignal<FileViewerImplId | undefined>(
-      initialImpl,
-    );
-    return {
-      fsEntry,
-      impl,
-      setImpl,
-      tabId,
-      machine: createSignal({
-        id: "fixture",
-        name: "Fixture",
-        baseUrl: "https://fixture.invalid",
-      })[0],
-      state: createSignal({
-        phase: "ready" as const,
-        initialBytes: initialImpl === "image" ? png : text,
-        impl: initialImpl,
-      })[0],
-      webTransport: async () => transport,
-    };
-  }),
+  ...(withExecute
+    ? []
+    : [
+        override(fileViewerBunja, () => {
+          const path = bunja.use(FsEntryPathScope);
+          const tabId = bunja.use(WorkbenchTabIdScope)!;
+          const fsEntry = entries.find((entry) => entry.path === path)!;
+          const initialImpl: FileViewerImplId = path?.endsWith(".png")
+            ? "image"
+            : path?.endsWith(".bin")
+              ? "hex"
+              : "text";
+          const [impl, setImpl] = createSignal<FileViewerImplId | undefined>(
+            initialImpl,
+          );
+          return {
+            fsEntry,
+            impl,
+            setImpl,
+            tabId,
+            machine: createSignal({
+              id: "fixture",
+              name: "Fixture",
+              baseUrl: "https://fixture.invalid",
+            })[0],
+            state: createSignal({
+              phase: "ready" as const,
+              initialBytes: initialImpl === "image" ? png : text,
+              impl: initialImpl,
+            })[0],
+            webTransport: async () => transport,
+          };
+        }),
+      ]),
   override(rpcSessionBunja, () =>
     rpcSessionStub({
       connection: createSignal({ phase: "reachable" as const })[0],
@@ -164,6 +209,13 @@ const overrides = [
     machineStoreBunja,
     () =>
       ({
+        machines: () => [
+          {
+            id: "fixture",
+            name: "Fixture",
+            baseUrl: "https://fixture.invalid",
+          },
+        ],
         selected: () => ({ id: "fixture" }),
         selectedIsPaired: () => true,
       }) as never,

@@ -4,7 +4,13 @@ export interface FileViewerImpl {
   viewerName: string;
   Component: Component;
 }
-export type FileViewerImplId = "markdown" | "pdf" | "text" | "hex" | "image";
+export type FileViewerImplId =
+  | "markdown"
+  | "pdf"
+  | "text"
+  | "hex"
+  | "image"
+  | "execute";
 export const fileViewerImpls: Record<FileViewerImplId, FileViewerImpl> = {
   markdown: {
     label: "Markdown",
@@ -25,6 +31,11 @@ export const fileViewerImpls: Record<FileViewerImplId, FileViewerImpl> = {
     label: "Hex",
     viewerName: "hex viewer",
     Component: lazy(() => import("./hex/index.tsx")),
+  },
+  execute: {
+    label: "Execute",
+    viewerName: "Windows executable viewer",
+    Component: lazy(() => import("./execute/index.tsx")),
   },
   image: {
     label: "Image",

@@ -1,14 +1,36 @@
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import solid from "@solidjs/vite-plugin";
 import { visualizer } from "rollup-plugin-visualizer";
 import { zyzz } from "zyzz/vite";
 import { resolve } from "node:path";
 
+const isolationHeaders = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
+
 const devAllowedHosts = readDevAllowedHosts();
 
 export default defineConfig({
   plugins: [
+    {
+      name: "execute-runtime-assets",
+      apply: (_config, env) => !env.isPreview,
+      configResolved(config) {
+        execFileSync(process.execPath, [
+          fileURLToPath(
+            new URL(
+              "./node_modules/@disjukr/execute/bin/copy-assets.js",
+              import.meta.url,
+            ),
+          ),
+          resolve(config.publicDir, "execute-runtime"),
+        ]);
+      },
+    },
     // Protocol modules also execute in workers: CSS injection requires document.
     zyzz({ exclude: ["src/protocol/**"] }),
     solid(),
@@ -48,9 +70,11 @@ export default defineConfig({
     ],
   },
   server: {
+    headers: isolationHeaders,
     allowedHosts: devAllowedHosts,
     port: 5173,
   },
+  preview: { headers: isolationHeaders },
   build: {
     rolldownOptions: {
       input: {

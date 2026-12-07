@@ -18,7 +18,6 @@ const binaryExtensions = new Set([
   "dmg",
   "doc",
   "docx",
-  "exe",
   "gz",
   "jar",
   "mov",
@@ -114,7 +113,7 @@ export async function detectFileViewerImpl(
   transport: WebTransport,
 ): Promise<DetectFileViewerImplResult> {
   const nameHint = detectFileViewerImplFromName(fsEntry);
-  if (!machine) {
+  if (!machine || nameHint === "execute") {
     return {
       initialBytes: new Uint8Array(),
       impl: nameHint ?? "text",
@@ -171,6 +170,7 @@ function detectFileViewerImplFromName(
   if (markdownExtensions.has(extension)) return "markdown";
   if (pdfExtensions.has(extension)) return "pdf";
   if (imageExtensions.has(extension)) return "image";
+  if (extension === "exe") return "execute";
   if (binaryExtensions.has(extension)) return "hex";
   if (textExtensions.has(extension)) return "text";
   return undefined;

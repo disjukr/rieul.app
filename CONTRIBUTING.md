@@ -64,6 +64,15 @@ and `daemon/gui/README.md` for safe fixture commands and verification limits.
 provide that browser API. Install Chromium with the command above first. It uses
 an ephemeral browser profile and keeps normal certificate validation enabled.
 
+### Self-hosting the web client
+
+Serve the entire `web/dist` output, including `execute-runtime/`, over HTTPS.
+The Execute file viewer uses Wasm memory64 and shared memory; serve the page
+and worker scripts with `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`. Serve `.wasm` as
+`application/wasm`. The Vite dev and preview servers set the isolation headers
+automatically.
+
 ## Development
 
 Run the current Windows desktop development environment:

@@ -1,0 +1,105 @@
+import { expect, test } from "@playwright/test";
+
+const fixture = "/tests/fixtures/files-browser.html?execute";
+
+test("Files runs the selected PE in the same tab only when the shortcut is launched", async ({
+  page,
+  context,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const wasm: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.url().endsWith(".wasm") &&
+      request.url().includes("/execute-runtime/")
+    )
+      wasm.push(request.url());
+  });
+
+  await page.goto(fixture);
+  await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
+  await expect(page.getByRole("combobox", { name: "File viewer" })).toHaveValue(
+    "execute",
+  );
+  const viewer = page.getByRole("region", { name: "Execute viewer" });
+  const shortcut = viewer.getByRole("button", { name: "HELLO.EXE" });
+  await expect(shortcut).toBeVisible();
+  expect(wasm).toEqual([]);
+  expect(context.pages()).toEqual([page]);
+  await expect(page.getByRole("tab")).toHaveCount(1);
+
+  await shortcut.press("Enter");
+  await expect(viewer.getByLabel("Program output")).toContainText(
+    "Hello from the Rieul Execute fixture!",
+  );
+  expect(wasm.some((url) => url.endsWith("/process.wasm"))).toBe(true);
+  await expect(viewer.getByRole("alert")).toHaveCount(0);
+  expect(errors).toEqual([]);
+
+  await page.reload();
+  await expect(shortcut).toBeVisible();
+  await expect(viewer.getByLabel("Program output")).toHaveCount(0);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByRole("grid", { name: "Files" })).toBeVisible();
+});
+
+for (const [name, message] of [
+  ["invalid.exe", "This file is not a Windows PE executable."],
+  ["oversized.exe", "Execute can open Windows executables up to 64 MiB."],
+] as const) {
+  test(`Files explains why ${name} cannot run`, async ({ page }) => {
+    await page.goto(fixture);
+    await page.getByRole("row", { name: new RegExp(name) }).press("Enter");
+    await expect(
+      page.getByRole("combobox", { name: "File viewer" }),
+    ).toHaveValue("execute");
+    await expect(
+      page.getByRole("region", { name: "Execute viewer" }).getByRole("alert"),
+    ).toHaveText(message);
+  });
+}
+
+test("the production build is isolated and serves Execute WASM, workers, and notices", async ({
+  page,
+  request,
+}) => {
+  const base = "http://127.0.0.1:5186";
+  await page.goto(base);
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
+  const wasm = await request.get(`${base}/execute-runtime/process.wasm`);
+  expect(wasm.ok()).toBe(true);
+  expect(wasm.headers()["content-type"]).toContain("application/wasm");
+  expect(Array.from((await wasm.body()).subarray(0, 4))).toEqual([
+    0, 97, 115, 109,
+  ]);
+  const worker = await request.get(`${base}/execute-runtime/process-worker.js`);
+  expect(worker.headers()["content-type"]).toMatch(/javascript/);
+  const notice = await request.get(`${base}/execute-runtime/licenses/LICENSE`);
+  expect(notice.ok()).toBe(true);
+  expect(await notice.text()).toContain("MIT License");
+});
+
+test.describe("touch layout", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+
+  test("a double tap on the Execute shortcut launches the file", async ({
+    page,
+  }) => {
+    await page.goto(fixture);
+    // Open with keyboard to isolate touch behavior inside the executable viewer.
+    await page.getByRole("row", { name: /HELLO\.EXE/ }).press("Enter");
+    const shortcut = page
+      .getByRole("region", { name: "Execute viewer" })
+      .getByRole("button", { name: "HELLO.EXE", exact: true });
+    await shortcut.tap();
+    await shortcut.tap();
+    await expect(page.getByLabel("Program output")).toContainText(
+      "Hello from the Rieul Execute fixture!",
+    );
+  });
+});

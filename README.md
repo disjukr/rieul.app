@@ -59,6 +59,9 @@ The goal is to make remote machine operation more direct and inspectable:
 
 - Browse files and directories.
 - View text files, images, and other supported content.
+- Open a Windows `.exe` in Files and launch its shortcut in the same tab with
+  [Execute](https://github.com/disjukr/execute). The executable runs in the
+  browser. Only the selected file is copied; changes do not go back to the daemon.
 - Open terminal sessions that survive client refreshes and can be detached like
   tmux sessions.
 - Inspect running processes, view their open file handles and sockets, and kill
@@ -89,3 +92,6 @@ documentation.
 
 Licensed under either of Apache License, Version 2.0 or MIT license at your
 option.
+
+The separately distributed Execute runtime has its own
+[licenses and source information](https://rieul.app/execute-source.txt).

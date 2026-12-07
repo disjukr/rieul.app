@@ -1,0 +1,48 @@
+import { callServerStream } from "../../../../../../../../protocol/client.ts";
+import { readFileProc } from "../../../../../../../../protocol/generated/rpc.ts";
+
+export const executableLimit = 64 * 1024 * 1024;
+const sizeError = "Execute can open Windows executables up to 64 MiB.";
+
+export async function readExecutable(
+  transport: WebTransport,
+  path: string,
+  size: number | undefined,
+  signal: AbortSignal,
+): Promise<Blob> {
+  if (size !== undefined && size > executableLimit) throw new Error(sizeError);
+
+  signal.throwIfAborted();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let total = 0;
+  for await (const { offset, bytes } of callServerStream(
+    transport,
+    readFileProc,
+    { path, offset: 0, length: executableLimit + 1 },
+    signal,
+  )) {
+    if (offset !== total)
+      throw new Error("The executable download was incomplete.");
+    total += bytes.length;
+    if (total > executableLimit) throw new Error(sizeError);
+    parts.push(new Uint8Array(bytes));
+  }
+
+  signal.throwIfAborted();
+  const file = new Blob(parts);
+  const header = new DataView(await file.slice(0, 64).arrayBuffer());
+  if (header.byteLength === 64 && header.getUint16(0, true) === 0x5a4d) {
+    const peOffset = header.getUint32(60, true);
+    if (peOffset >= 64 && peOffset + 6 <= file.size) {
+      const pe = new DataView(
+        await file.slice(peOffset, peOffset + 6).arrayBuffer(),
+      );
+      if (pe.getUint32(0, true) === 0x4550) {
+        const machine = pe.getUint16(4, true);
+        if (machine === 0x14c || machine === 0x8664) return file;
+        throw new Error("Execute supports x86 and x86-64 Windows executables.");
+      }
+    }
+  }
+  throw new Error("This file is not a Windows PE executable.");
+}
