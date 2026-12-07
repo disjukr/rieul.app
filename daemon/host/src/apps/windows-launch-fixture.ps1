@@ -27,13 +27,9 @@ if (AppLaunchPath $app $root $exe $links) { throw 'App Paths must not discard a 
 [xml]$manifest = '<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"><Dependencies><PackageDependency Name="Microsoft.WindowsAppRuntime.2"/></Dependencies><Applications><Application Id="App" Executable="Editor.exe" EntryPoint="Windows.FullTrustApplication"/></Applications></Package>'
 $ns = "/*[local-name()='Package']/"
 $application = $manifest.SelectSingleNode($ns + "*[local-name()='Applications']/*[local-name()='Application']")
-$dependency = $manifest.SelectSingleNode($ns + "*[local-name()='Dependencies']/*[local-name()='PackageDependency']")
-$result = PackageLaunch $root $manifest
-if ($result.executable -ne $exe -or !$result.needsActivation) { throw 'Desktop framework dependency must be recorded' }
-$dependency.SetAttribute('Name','Microsoft.VCLibs.140.00')
-if ((PackageLaunch $root $manifest).needsActivation) { throw 'Plain desktop PE is a candidate' }
+if ((PackageLaunch $root $manifest) -ne $exe) { throw 'A single manifest executable should be resolved regardless of framework dependencies' }
 $application.SetAttribute('EntryPoint','Editor.App')
-if (!(PackageLaunch $root $manifest).needsActivation) { throw 'AppContainer activation is required' }
+if ((PackageLaunch $root $manifest) -ne $exe) { throw 'A single manifest executable should be resolved regardless of activation type' }
 [void]$application.ParentNode.AppendChild($application.CloneNode($true))
 if (PackageLaunch $root $manifest) { throw 'Ambiguous manifests must not pick an executable' }
 [void]$application.ParentNode.RemoveChild($application.ParentNode.LastChild)

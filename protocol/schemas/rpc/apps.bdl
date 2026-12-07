@@ -83,9 +83,6 @@ union AppEntry {
     @ description - Verified launcher path, distinct from install location or icon metadata.
     @ id - 7
     windowsExecutablePath?: string,
-    @ description - The verified PE belongs to a package that needs Windows activation or a package framework.
-    @ id - 8
-    windowsPackageActivationRequired?: bool,
   ),
   @ id - 2
   Custom(

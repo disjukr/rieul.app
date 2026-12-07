@@ -179,14 +179,7 @@ function PackageLaunch([string] $root, $manifest) {
         $relative -match '(?:^|\\)\.\.?(?:\\|$)') { return }
     $target = LocalPath ([IO.Path]::Combine($root, $relative))
     if (!$target -or ![IO.File]::Exists($target)) { return }
-    $uap10 = 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10'
-    $runtime = $app.GetAttribute('RuntimeBehavior', $uap10)
-    $trust = $app.GetAttribute('TrustLevel', $uap10)
-    $classic = $app.GetAttribute('EntryPoint') -ieq 'Windows.FullTrustApplication' -or
-        ($runtime -in @('win32App','packagedClassicApp') -and $trust -eq 'mediumIL')
-    $needsFramework = @($manifest.SelectNodes("/*[local-name()='Package']/*[local-name()='Dependencies']/*[local-name()='PackageDependency']") |
-        Where-Object { $_.GetAttribute('Name') -match '^Microsoft\.(?:WindowsAppRuntime|WinAppRuntime|UI\.Xaml|NET\.Native)(?:\.|$)' }).Count -gt 0
-    return @{ executable = $target; needsActivation = !$classic -or $needsFramework }
+    return $target
 }
 # PackageManager reads installed packages for the helper's active user without
 # enumerating other users or depending on winget or a network catalog.
@@ -340,24 +333,19 @@ for ($index = 0; $index -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -l
     $item.exe = $exe
     $location = LocalPath $item.location
     $launch = AppLaunchPath $item $location $exe $startLaunchers
-    $package = $null
     if ($location -and $item.packageFullName) {
         # Read only the installed manifest, never invoke activation.
         try {
             $manifest = Get-AppxPackageManifest -Package $item.packageFullName -ErrorAction Stop
-            $package = PackageLaunch $location $manifest
+            $launch = PackageLaunch $location $manifest
         } catch {}
     }
     if (-not $location) { $location = $exe }
     $types = @(ExeTypes $exe)
     if ($exe -and $registered.ContainsKey($exe)) { $types += @($registered[$exe]) }
-    if ($location -or $types.Count -gt 0 -or $launch -or $package) {
+    if ($location -or $types.Count -gt 0 -or $launch) {
         $metadata = @{ index = $index; installPath = $location; extensions = @($types | Select-Object -First 32) }
         if ($launch) { $metadata.launchExecutable = $launch }
-        if ($package) {
-            $metadata.launchExecutable = $package.executable
-            $metadata.packageActivationRequired = $package.needsActivation
-        }
         WriteRow $metadata
     }
 }

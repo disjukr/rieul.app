@@ -169,12 +169,7 @@ async fn read_inventory(
             Some(index) if index == rows.len() && index < MAX_SYSTEM_APPS => rows.push(value),
             Some(index) if index < rows.len() => {
                 // Enrichment can update just these optional fields, not identity.
-                for key in [
-                    "icon",
-                    "extensions",
-                    "launchExecutable",
-                    "packageActivationRequired",
-                ] {
+                for key in ["icon", "extensions", "launchExecutable"] {
                     if let Some(field) = value.get(key) {
                         rows[index][key] = field.clone();
                     }
@@ -218,14 +213,10 @@ fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
             let mut entry = system_entry_by_identity(name, path, &identity, id, icon, extensions)?;
             if let AppEntry::System {
                 windows_executable_path,
-                windows_package_activation_required,
                 ..
             } = &mut entry
             {
-                if identity.starts_with("arp:")
-                    || (identity.starts_with("package:")
-                        && row["packageActivationRequired"].is_boolean())
-                {
+                if identity.starts_with("arp:") || identity.starts_with("package:") {
                     *windows_executable_path = row["launchExecutable"]
                         .as_str()
                         .filter(|path| validate_local_platform_path(path).is_ok())
@@ -236,11 +227,6 @@ fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
                                 .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
                         })
                         .map(ToOwned::to_owned);
-                }
-                if identity.starts_with("package:") && windows_executable_path.is_some() {
-                    *windows_package_activation_required = row["packageActivationRequired"]
-                        .as_bool()
-                        .filter(|required| *required);
                 }
             }
             Some(entry)
@@ -274,9 +260,8 @@ mod tests {
     fn decodes_only_verified_local_launch_metadata() {
         let rows = decode_rows(vec![
             json!({"name":"Good","identity":"arp:good","path":r"C:\Apps\Good","launchExecutable":r"C:\Apps\Good\Good.exe"}),
-            json!({"name":"Package","identity":"package:bad","launchExecutable":r"C:\Apps\Package.exe"}),
-            json!({"name":"Packaged","identity":"package:packaged","launchExecutable":r"C:\Apps\Packaged.exe","packageActivationRequired":true}),
-            json!({"name":"Desktop package","identity":"package:desktop","launchExecutable":r"C:\Apps\Desktop.exe","packageActivationRequired":false}),
+            json!({"name":"Packaged","identity":"package:packaged","launchExecutable":r"C:\Apps\Packaged.exe"}),
+            json!({"name":"Unknown source","identity":"unknown:source","launchExecutable":r"C:\Apps\Unknown.exe"}),
             json!({"name":"Remote","identity":"arp:remote","launchExecutable":r"\\remote\share\App.exe"}),
             json!({"name":"Document","identity":"arp:doc","launchExecutable":r"C:\Document.docx"}),
         ]);
@@ -286,21 +271,11 @@ mod tests {
                 if path == r"C:\Apps\Good" && exe == r"C:\Apps\Good\Good.exe"
         ));
         assert!(matches!(
-            (&rows[2], &rows[3]),
-            (
-                AppEntry::System {
-                    windows_executable_path: Some(_),
-                    windows_package_activation_required: Some(true),
-                    ..
-                },
-                AppEntry::System {
-                    windows_executable_path: Some(_),
-                    windows_package_activation_required: None,
-                    ..
-                },
-            )
+            &rows[1],
+            AppEntry::System { windows_executable_path: Some(exe), .. }
+                if exe == r"C:\Apps\Packaged.exe"
         ));
-        assert!(rows[1..2].iter().chain(&rows[4..]).all(|row| matches!(
+        assert!(rows[2..].iter().all(|row| matches!(
             row,
             AppEntry::System {
                 windows_executable_path: None,
@@ -310,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn native_launcher_matching_handles_package_activation_and_ambiguous_paths() {
+    fn native_launcher_matching_handles_package_manifests_and_ambiguous_paths() {
         let fixture = tempfile::tempdir().unwrap();
         std::fs::write(fixture.path().join("Editor.exe"), []).unwrap();
         let result = powershell()
