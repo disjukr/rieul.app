@@ -158,7 +158,12 @@ test("Execute shows the sharp wallpaper inside the Files pane without a banner",
   );
   await expect(glass).toHaveCSS("clip-path", /path\(evenodd/);
 
-  await page.getByRole("combobox", { name: "File viewer" }).selectOption("hex");
+  const picker = page.getByRole("combobox", { name: "File viewer" });
+  const footer = picker.locator("xpath=../..");
+  await expect(footer).toHaveCSS("background-color", "rgb(16, 24, 40)");
+
+  await picker.selectOption("hex");
+  await expect(footer).toHaveCSS("background-color", "rgb(251, 252, 254)");
   await expect(viewer).toHaveCount(0);
   await expect(pane).toHaveCSS("background-color", "rgb(248, 250, 252)");
   await expect(glass).toHaveCSS("clip-path", "none");

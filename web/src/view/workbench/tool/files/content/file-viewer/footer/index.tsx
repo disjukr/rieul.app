@@ -1,4 +1,4 @@
-import { style } from "../../../../../../../zyzz.config.ts";
+import { style, theme } from "../../../../../../../zyzz.config.ts";
 import { createMemo } from "solid-js";
 import { useBunja } from "bunja/solid";
 
@@ -58,7 +58,7 @@ namespace styles {
     selectors: {
       "&[data-dark]": {
         borderTopColor: "rgb(255 255 255 / 0.16)",
-        backgroundColor: "var(--workspace-dark, #0b0f16)",
+        backgroundColor: theme.bgInverse,
         color: "rgb(216 222 233 / 1)",
       },
       "&[data-dark] select": {
