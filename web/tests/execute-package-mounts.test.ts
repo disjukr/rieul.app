@@ -3,20 +3,24 @@ import { test } from "node:test";
 import { decodeCbor, encodeCbor } from "../src/protocol/cbor.ts";
 import {
   decodeReadFileReqValue,
-  decodeSubscribeDirectoryReqValue,
-  encodeDirectoryTableEventValue,
+  decodeWriteFileReqValue,
   encodeReadFileChunkValue,
-  FsEntryKind,
+  encodeReadFileErrorValue,
+  encodeWriteFileResultValue,
   ProcId,
+  WriteFileMode,
 } from "../src/protocol/generated/rpc.ts";
+import { RpcErrorKind } from "../src/protocol/generated/wire.ts";
 import {
   decodeReqResMessageSequence,
   encodeReqResMessageSequence,
   ReqResMessageKind,
 } from "../src/protocol/wire.ts";
 import {
-  createPackageMounts,
   daemonFileSystem,
+  executeGuestPath,
+  localWindowsPath,
+  mapWorkingDirectory,
   packageDllSearch,
 } from "../src/view/workbench/tool/files/content/file-viewer/impl/execute/daemon-file-system.ts";
 
@@ -24,47 +28,65 @@ const app = String.raw`C:\Program Files\WindowsApps\App.1\Program`;
 const first = String.raw`C:\Program Files\WindowsApps\Framework.1`;
 const second = String.raw`D:\WindowsApps\Framework.2`;
 
-test("builds ordered guest candidates from distinct local Windows roots only", () => {
-  const mounts = createPackageMounts([
+test("uses the host EXE, cwd and ordered package paths verbatim on Windows", () => {
+  const exe = app + "\\app.exe";
+  assert.equal(executeGuestPath(exe, "display-name.exe"), exe);
+  assert.equal(mapWorkingDirectory(exe, second), second);
+  assert.equal(executeGuestPath("/home/a.exe", "a.exe"), "C:\\Rieul\\a.exe");
+  const search = packageDllSearch([
     first,
     first.toLowerCase() + "\\",
     "C:\\",
-    String.raw`\\other\share`,
-    String.raw`C:\WindowsApps\..\secret`,
+    "\\\\server\\share",
+    "C:\\WindowsApps\\..\\secret",
     second,
-  ]);
-  const search = packageDllSearch(mounts)!;
-  assert.deepEqual(
-    mounts.map(({ daemon }) => daemon),
-    [first, second],
-  );
+  ])!;
   assert.deepEqual(search.packageCandidates({ name: "common.dll" }), [
-    String.raw`C:\RieulPackages\0\common.dll`,
-    String.raw`C:\RieulPackages\1\common.dll`,
+    first + "\\common.dll",
+    second + "\\common.dll",
   ]);
   for (const name of [
-    String.raw`C:\common.dll`,
-    String.raw`..\common.dll`,
+    "C:\\common.dll",
+    "..\\common.dll",
     "sub/common.dll",
     "bad:stream.dll",
-  ]) {
+  ])
     assert.deepEqual(search.packageCandidates({ name }), []);
-  }
-  assert.equal(packageDllSearch(createPackageMounts()), undefined);
+  assert.equal(packageDllSearch(), undefined);
+  for (const path of [
+    "C:",
+    "C:\\..\\a",
+    "C:\\temp\\NUL.txt",
+    "\\\\.\\NUL",
+    "\\\\server\\share",
+    "C:\\temp\\test:stream",
+  ])
+    assert.equal(localWindowsPath(path), undefined);
 });
 
-test("reads only selected package and executable files through the existing Files RPCs", async () => {
+test("reads native System32 and writes the original path through Files, without an overlay", async () => {
   const reads: string[] = [];
-  const listed: string[] = [];
-  const common = first + "\\Common.DLL";
-  const data = app + "\\config.ini";
-  const requestedFile = new Map([
-    [common, "package"],
-    [data, "app-data"],
+  const chunks: number[] = [];
+  const windowsDll = "C:\\Windows\\System32\\combase.dll";
+  const data = "D:\\Data\\new.bin";
+  const exe = app + "\\app.exe";
+  const encoder = new TextEncoder();
+  const disk = new Map([
+    [windowsDll.toLowerCase(), encoder.encode("runtime")],
+    [exe.toLowerCase(), encoder.encode("live-executable")],
   ]);
   const transport = {
     async createBidirectionalStream() {
       let response!: ReadableStreamDefaultController<Uint8Array>;
+      let writePath: string | undefined,
+        expected = 0;
+      const pending: Uint8Array[] = [];
+      function finish(
+        message: Parameters<typeof encodeReqResMessageSequence>[0][number],
+      ) {
+        response.enqueue(encodeReqResMessageSequence([message]));
+        response.close();
+      }
       return {
         readable: new ReadableStream<Uint8Array>({
           start(controller) {
@@ -73,93 +95,96 @@ test("reads only selected package and executable files through the existing File
         }),
         writable: new WritableStream<Uint8Array>({
           write(bytes) {
-            const [{ procId, payload }] = decodeReqResMessageSequence(bytes);
+            const [{ kind, procId, payload }] =
+              decodeReqResMessageSequence(bytes);
             const request = decodeCbor(payload!);
-            let result;
-            if (procId === ProcId.SubscribeDirectory) {
-              const { path } = decodeSubscribeDirectoryReqValue(request);
-              listed.push(path);
-              const rows = [...requestedFile].flatMap(([entry, contents]) =>
-                entry.slice(0, entry.lastIndexOf("\\")) === path
-                  ? [
-                      {
-                        name: entry.slice(entry.lastIndexOf("\\") + 1),
-                        path: entry,
-                        kind: FsEntryKind.File,
-                        size: contents.length,
-                        readonly: true,
-                      },
-                    ]
-                  : [],
-              );
-              result = encodeDirectoryTableEventValue({
-                type: "snapshot",
-                rows,
-              });
-            } else {
-              assert.equal(procId, ProcId.ReadFile);
-              const { path } = decodeReadFileReqValue(request);
+            if (procId === ProcId.ReadFile) {
+              const { path, length } = decodeReadFileReqValue(request);
+              assert.equal(length, undefined);
               reads.push(path);
-              assert.ok(requestedFile.has(path));
-              result = encodeReadFileChunkValue({
-                offset: 0,
-                bytes: new TextEncoder().encode(requestedFile.get(path)!),
-              });
-            }
-            response.enqueue(
-              encodeReqResMessageSequence([
-                {
+              const content = disk.get(path.toLowerCase());
+              if (!content) {
+                finish({
+                  kind: ReqResMessageKind.ResponseStreamErrorEnd,
+                  errorKind: RpcErrorKind.Method,
+                  error: encodeCbor(
+                    encodeReadFileErrorValue({
+                      type: "notFound",
+                      message: "missing",
+                    }),
+                  ),
+                });
+              } else {
+                finish({
                   kind: ReqResMessageKind.ResponseStreamStart,
-                  payload: encodeCbor(result),
-                },
-              ]),
-            );
-            response.close();
+                  payload: encodeCbor(
+                    encodeReadFileChunkValue({ offset: 0, bytes: content }),
+                  ),
+                });
+              }
+            } else {
+              assert.ok(
+                procId === ProcId.WriteFile ||
+                  kind === ReqResMessageKind.RequestStreamChunk,
+              );
+              const message = decodeWriteFileReqValue(request);
+              if (message.type === "writeFileStart") {
+                writePath = message.path;
+                assert.equal(writePath, data);
+                assert.equal(message.mode, WriteFileMode.Replace);
+                expected = message.expectedResultSize!;
+              } else {
+                chunks.push(message.bytes.length);
+                pending.push(message.bytes);
+              }
+            }
+          },
+          close() {
+            if (!writePath) return;
+            const contents = Buffer.concat(pending);
+            assert.equal(contents.length, expected);
+            disk.set(writePath.toLowerCase(), contents);
+            finish({
+              kind: ReqResMessageKind.ResponseUnaryOk,
+              payload: encodeCbor(
+                encodeWriteFileResultValue({
+                  bytesWritten: expected,
+                  resultSize: expected,
+                }),
+              ),
+            });
           },
         }),
       };
     },
   } as unknown as WebTransport;
-  const mounts = createPackageMounts([first, second]);
-  const guestPath = String.raw`C:\Rieul\app.exe`;
   const fs = daemonFileSystem({
-    daemonPath: app + "\\app.exe",
-    guestPath,
-    packageMounts: mounts,
-    file: new Blob(["executable"]),
+    daemonPath: exe,
+    guestPath: exe,
+    file: new Blob(["initial-executable"]),
     webTransport: async () => transport,
     signal: new AbortController().signal,
   });
-  const [candidate, missing] = packageDllSearch(mounts)!.packageCandidates({
-    name: "common.dll",
-  });
   async function readText(path: string) {
-    const contents = await fs.readFile(path);
-    return contents instanceof Blob
-      ? contents.text()
-      : contents && new TextDecoder().decode(contents);
+    const content = await fs.readFile(path);
+    return content instanceof Blob
+      ? content.text()
+      : content && new TextDecoder().decode(content);
   }
-  assert.equal(await readText(candidate), "package");
-  assert.equal(await readText(candidate.toUpperCase()), "package");
-  assert.equal(await fs.readFile(missing), undefined);
-  assert.equal(await readText(String.raw`C:\Rieul\config.ini`), "app-data");
-  assert.equal(
-    await fs.readFile(String.raw`C:\RieulPackages\0\..\common.dll`),
-    undefined,
+  assert.equal(await readText(exe), "initial-executable");
+  assert.equal(await readText(exe), "live-executable");
+  assert.equal(await readText(windowsDll), "runtime");
+  assert.equal(await fs.readFile(data), undefined);
+  const contents = new Uint8Array(65_537).fill(87);
+  await fs.writeFile!(data, contents);
+  assert.deepEqual(chunks, [65_536, 1]);
+  assert.equal(disk.get(data.toLowerCase())?.length, contents.length);
+  disk.set(data.toLowerCase(), encoder.encode("host-edited"));
+  assert.equal(await readText(data), "host-edited");
+  assert.equal(await fs.readFile("C:\\temp\\AUX"), undefined);
+  await assert.rejects(
+    async () => fs.writeFile!("C:\\temp\\AUX", contents),
+    /Unsupported/,
   );
-  assert.throws(
-    () =>
-      fs.writeFile!(
-        "c:/rieulpackages/0/common.dll",
-        new TextEncoder().encode("replacement"),
-      ),
-    /read-only/,
-  );
-  fs.writeFile!(
-    String.raw`C:\Rieul\config.ini`,
-    new TextEncoder().encode("overlay"),
-  );
-  assert.equal(await readText(String.raw`C:\Rieul\config.ini`), "overlay");
-  assert.deepEqual(listed, [first, second, app]);
-  assert.deepEqual(reads, [common, data]);
+  assert.deepEqual(reads, [exe, windowsDll, data, data]);
 });

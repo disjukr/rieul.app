@@ -213,7 +213,7 @@ const transport = {
                 ? executable
                 : path === customExe
                   ? launchExecutable
-                  : path === launchDataPath
+                  : path.toLowerCase() === launchDataPath.toLowerCase()
                     ? launchData
                     : undefined;
             if (!content) throw new Error("Unexpected launch path: " + path);

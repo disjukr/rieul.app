@@ -12,10 +12,8 @@ import { ProcId } from "../../../../../../../../protocol/generated/rpc.ts";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
 import {
-  createPackageMounts,
   daemonFileSystem,
-  guestAppDirectory,
-  guestWorkingDirectory,
+  executeGuestPath,
   mapWorkingDirectory,
   packageDllSearch,
 } from "./daemon-file-system.ts";
@@ -101,20 +99,15 @@ export function ExecuteViewer(props: {
         ]);
         signal.throwIfAborted();
         const name = fileName || "app.exe";
-        // Use a private guest path, not the daemon's absolute path.
-        const guestName = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
-        const path = `${guestAppDirectory}${guestName}`;
+        const path = executeGuestPath(daemonPath, name);
         const workingDirectory = mapWorkingDirectory(daemonPath, cwd);
-        const packageMounts = createPackageMounts(packageSearchPaths);
-        const dllSearch = packageDllSearch(packageMounts);
+        const dllSearch = packageDllSearch(packageSearchPaths);
         setState({
           phase: "ready",
           fileSystem: daemonFileSystem({
             daemonPath,
             guestPath: path,
-            workingDirectory:
-              workingDirectory === guestWorkingDirectory ? cwd : undefined,
-            packageMounts,
+            workingDirectory: cwd,
             file,
             webTransport: props.transport,
             signal,

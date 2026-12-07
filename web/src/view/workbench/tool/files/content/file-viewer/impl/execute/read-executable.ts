@@ -9,9 +9,10 @@ export async function readDaemonFile(
   path: string,
   size: number | undefined,
   signal: AbortSignal,
+  limit: number | null = executableLimit,
 ): Promise<Blob> {
   const fileSizeError = "Execute can read files up to 64 MiB.";
-  if (size !== undefined && size > executableLimit)
+  if (limit !== null && size !== undefined && size > limit)
     throw new Error(fileSizeError);
 
   signal.throwIfAborted();
@@ -20,13 +21,13 @@ export async function readDaemonFile(
   for await (const { offset, bytes } of callServerStream(
     transport,
     readFileProc,
-    { path, offset: 0, length: executableLimit + 1 },
+    { path, offset: 0, length: limit === null ? undefined : limit + 1 },
     signal,
   )) {
     if (offset !== total)
       throw new Error("The executable download was incomplete.");
     total += bytes.length;
-    if (total > executableLimit) throw new Error(fileSizeError);
+    if (limit !== null && total > limit) throw new Error(fileSizeError);
     parts.push(new Uint8Array(bytes));
   }
 

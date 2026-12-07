@@ -295,7 +295,7 @@ for (const nested of [false, true]) {
     const output = viewer.getByLabel("Program output");
     const verify = async () => {
       await expect(output).toContainText(
-        String.raw`C:\Rieul\app.exe "" "two words" "a\"b"`,
+        String.raw`C:\Apps\Launch\app.exe "" "two words" "a\"b"`,
       );
       // The fixture can find launch.txt only relative to the configured cwd.
       await expect(output).toContainText(

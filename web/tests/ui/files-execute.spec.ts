@@ -113,7 +113,7 @@ test.describe("touch layout", () => {
 });
 
 for (const platform of ["macOS", "Windows"]) {
-  test(`Execute loads DLLs and nested data from ${platform} paths without daemon writes`, async ({
+  test(`Execute loads DLLs and nested data from ${platform} paths and saves writes to the daemon`, async ({
     page,
   }) => {
     await page.goto(platform === "Windows" ? fixture + "&windows" : fixture);
@@ -137,7 +137,25 @@ for (const platform of ["macOS", "Windows"]) {
           (window as Window & { executeFixtureReads?: string[] })
             .executeFixtureReads,
       ),
-    ).toEqual(["sidecar.exe", "Fixture-Helper.DLL", "Data/Config.INI"]);
+    ).toEqual(
+      expect.arrayContaining([
+        "sidecar.exe",
+        "Fixture-Helper.DLL",
+        "Data/Config.INI",
+        "temporary.bin",
+      ]),
+    );
+    const writes = await page.evaluate(
+      () =>
+        (window as Window & { executeFixtureWrites?: string[] })
+          .executeFixtureWrites,
+    );
+    const expectedPath =
+      platform === "Windows"
+        ? "C:\\Users\\fixture\\another-long-directory\\temporary.bin"
+        : "/Users/fixture/deeply-nested-project-directory/another-long-directory/temporary.bin";
+    expect(writes?.length).toBeGreaterThan(0);
+    expect([...new Set(writes)]).toEqual([expectedPath]);
   });
 }
 

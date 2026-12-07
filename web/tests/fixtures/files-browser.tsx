@@ -125,6 +125,9 @@ import {
   encodeDirectoryTableEventValue,
   encodeDaemonEnvironmentValue,
   encodeReadFileChunkValue,
+  encodeReadFileErrorValue,
+  decodeWriteFileReqValue,
+  encodeWriteFileResultValue,
 } from "../../src/protocol/generated/rpc.ts";
 import {
   decodeReqResMessageSequencePrefix,
@@ -161,7 +164,18 @@ const sidecarRows = [
   },
 ];
 const readPaths: string[] = [];
-if (withExecute) Object.assign(window, { executeFixtureReads: readPaths });
+const writePaths: string[] = [];
+if (withExecute)
+  Object.assign(window, {
+    executeFixtureReads: readPaths,
+    executeFixtureWrites: writePaths,
+  });
+const lookupPath = (path: string) =>
+  windowsPaths
+    ? ([...sidecarFiles.keys()].find(
+        (key) => key.toLowerCase() === path.toLowerCase(),
+      ) ?? path)
+    : path;
 const daemonInfo = {
   instanceId: "fixture",
   version: "fixture",
@@ -181,6 +195,8 @@ if (withRegistry) {
 const transport = {
   async createBidirectionalStream() {
     let controller: ReadableStreamDefaultController<Uint8Array>;
+    let writePath: string | undefined;
+    const writeChunks: Uint8Array[] = [];
     const readable = new ReadableStream<Uint8Array>({
       start(c) {
         controller = c;
@@ -191,6 +207,16 @@ const transport = {
       writable: new WritableStream<Uint8Array>({
         write(bytes) {
           const message = decodeReqResMessageSequencePrefix(bytes).messages[0];
+          if (
+            ("procId" in message && message.procId === ProcId.WriteFile) ||
+            message.kind === ReqResMessageKind.RequestStreamChunk
+          ) {
+            const frame = decodeWriteFileReqValue(decodeCbor(message.payload!));
+            if (frame.type === "writeFileStart")
+              writePath = lookupPath(frame.path);
+            else writeChunks.push(frame.bytes);
+            return;
+          }
           if (!("procId" in message)) throw new Error("Missing procedure");
           let payload: Uint8Array;
           let kind = ReqResMessageKind.ResponseUnaryOk;
@@ -267,12 +293,34 @@ const transport = {
             const request = decodeReadFileReqValue(
               decodeCbor(message.payload!),
             );
-            readPaths.push(
-              request.path.slice(home.length + 1).replaceAll("\\", "/"),
-            );
+            const file = lookupPath(request.path);
+            const row = entries.find(({ path }) => path === file);
             const content =
-              sidecarFiles.get(request.path) ??
-              (request.path === daemonPath("HELLO.EXE") ? executable : text);
+              sidecarFiles.get(file) ??
+              (file === daemonPath("HELLO.EXE")
+                ? executable
+                : row
+                  ? text
+                  : undefined);
+            if (!content) {
+              controller.enqueue(
+                encodeReqResMessageSequence([
+                  {
+                    kind: ReqResMessageKind.ResponseStreamErrorEnd,
+                    errorKind: RpcErrorKind.Method,
+                    error: encodeCbor(
+                      encodeReadFileErrorValue({
+                        type: "notFound",
+                        message: "fixture file not found",
+                      }),
+                    ),
+                  },
+                ]),
+              );
+              controller.close();
+              return;
+            }
+            readPaths.push(file.slice(home.length + 1).replaceAll("\\", "/"));
             if (request.path === daemonPath("oversized.exe"))
               throw new Error("Oversized executables must not be downloaded.");
             const slice = content.subarray(
@@ -304,6 +352,44 @@ const transport = {
             throw new Error(`Unexpected Files RPC ${message.procId}`);
           }
           controller.enqueue(encodeReqResMessageSequence([{ kind, payload }]));
+          controller.close();
+        },
+        close() {
+          if (!writePath) return;
+          const size = writeChunks.reduce(
+            (total, chunk) => total + chunk.length,
+            0,
+          );
+          const file = new Uint8Array(size);
+          let offset = 0;
+          for (const bytes of writeChunks) {
+            file.set(bytes, offset);
+            offset += bytes.length;
+          }
+          sidecarFiles.set(writePath, file);
+          if (!sidecarRows.some(({ path }) => path === writePath)) {
+            sidecarRows.push({
+              name: writePath.split(/[\\/]/).at(-1)!,
+              path: writePath,
+              kind: FsEntryKind.File,
+              readonly: false,
+              size,
+            });
+          }
+          writePaths.push(writePath);
+          controller.enqueue(
+            encodeReqResMessageSequence([
+              {
+                kind: ReqResMessageKind.ResponseUnaryOk,
+                payload: encodeCbor(
+                  encodeWriteFileResultValue({
+                    bytesWritten: size,
+                    resultSize: size,
+                  }),
+                ),
+              },
+            ]),
+          );
           controller.close();
         },
       }),
