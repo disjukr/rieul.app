@@ -20,6 +20,8 @@ const withExecute = query.has("execute");
 const withGlass = query.has("glass");
 const windowsPaths = query.has("windows");
 const withRegistry = query.has("registry");
+const supportsRegistry = withRegistry && !query.has("without-registry-support");
+const infoUnavailable = query.has("without-daemon-info");
 const home = windowsPaths
   ? "C:\\Users\\fixture\\another-long-directory"
   : "/Users/fixture/deeply-nested-project-directory/another-long-directory";
@@ -164,13 +166,18 @@ const daemonInfo = {
   instanceId: "fixture",
   version: "fixture",
   os: windowsPaths ? "windows" : "macos",
-  supportedProcIds: withRegistry ? [ProcId.ReadWindowsRegistryValue] : [],
+  supportedProcIds: supportsRegistry ? [ProcId.ReadWindowsRegistryValue] : [],
   startedAtMs: 0,
   serverTimeMs: 0,
 };
 const registryReads: unknown[] = [];
-if (withRegistry)
-  Object.assign(window, { executeRegistryReads: registryReads });
+const daemonInfoQueries: number[] = [];
+if (withRegistry) {
+  Object.assign(window, {
+    executeRegistryReads: registryReads,
+    executeDaemonInfoQueries: daemonInfoQueries,
+  });
+}
 const transport = {
   async createBidirectionalStream() {
     let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -192,6 +199,8 @@ const transport = {
               encodeDaemonEnvironmentValue({ homeDirectory: home }),
             );
           } else if (message.procId === ProcId.GetDaemonInfo) {
+            daemonInfoQueries.push(message.procId);
+            if (infoUnavailable) throw new Error("Daemon info unavailable");
             payload = encodeCbor(encodeDaemonInfoValue(daemonInfo));
           } else if (
             withRegistry &&
@@ -201,6 +210,7 @@ const transport = {
               decodeCbor(message.payload!),
             );
             registryReads.push(target);
+            if (!supportsRegistry) throw new Error("Unexpected registry RPC");
             if (target.name === "DllPath") {
               controller.enqueue(
                 encodeReqResMessageSequence([
@@ -341,7 +351,16 @@ const overrides = [
       daemonInfo: createSignal({
         phase: "ready" as const,
         receivedAtMs: 0,
-        daemonInfo,
+        // Keep UI capability state out of sync in the registry fixture to
+        // verify Execute negotiates on the connection that served the PE.
+        daemonInfo: withRegistry
+          ? {
+              ...daemonInfo,
+              supportedProcIds: supportsRegistry
+                ? []
+                : [ProcId.ReadWindowsRegistryValue],
+            }
+          : daemonInfo,
       })[0],
       webTransport: async () => transport,
     }),

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const fixture = "/tests/fixtures/files-browser.html?execute";
 
@@ -159,45 +159,76 @@ test("Execute shows the sharp wallpaper inside the Files pane without a banner",
   await expect(glass).toHaveCSS("clip-path", "none");
 });
 
-test("Execute reads only opted-in Windows Runtime class mappings from the selected daemon", async ({
+test("Execute reads only Windows Runtime class mappings on initial launch", async ({
   page,
 }) => {
   await page.goto(fixture + "&windows&registry");
   await page.getByRole("row", { name: /registry\.exe/ }).dblclick();
   const viewer = page.getByRole("region", { name: "Execute viewer" });
-  const enable = viewer.getByRole("button", {
-    name: "Restart with read-only registry access",
-  });
-  const reads = () =>
-    page.evaluate(
-      () =>
-        (window as Window & { executeRegistryReads?: unknown[] })
-          .executeRegistryReads,
-    );
-  await expect(enable).toBeVisible();
-  expect(await reads()).toEqual([]);
 
-  await enable.click();
   await expect(viewer.getByLabel("Program output")).toContainText(
     "Scoped registry connected",
   );
   await expect(viewer.getByRole("alert")).toHaveCount(0);
+  await expect(
+    viewer.getByRole("button", { name: /restart.*registry/i }),
+  ).toHaveCount(0);
 
   const target = {
     hive: 3,
     key: "Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\Rieul.Fixture",
     view: 32,
   };
-  expect(await reads()).toEqual([
-    { ...target, name: "DllPath" },
-    { ...target, name: "Threading" },
-  ]);
-
-  const disable = viewer.getByRole("button", {
-    name: "Restart without registry access",
+  expect(await registryRequests(page)).toEqual({
+    queries: 1,
+    reads: [
+      { ...target, name: "DllPath" },
+      { ...target, name: "Threading" },
+    ],
   });
-  await disable.click();
-  await expect(enable).toBeVisible();
-  await expect(viewer.getByLabel("Program output")).toHaveCount(0);
-  expect(await reads()).toHaveLength(2);
 });
+
+test("a daemon without registry RPCs keeps Execute's no-provider behavior", async ({
+  page,
+}) => {
+  await page.goto(fixture + "&windows&registry&without-registry-support");
+  await page.getByRole("row", { name: /registry\.exe/ }).dblclick();
+  const viewer = page.getByRole("region", { name: "Execute viewer" });
+  // Execute only installs its Advapi32 shim when a registry provider exists.
+  await expect(viewer.getByRole("alert")).toHaveText(
+    "Error: Missing dependency advapi32.dll",
+  );
+  await expect(
+    viewer.getByRole("button", { name: /restart.*registry/i }),
+  ).toHaveCount(0);
+  expect(await registryRequests(page)).toEqual({ queries: 1, reads: [] });
+
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
+  await expect(viewer.getByLabel("Program output")).toContainText(
+    "Hello from the Rieul Execute fixture!",
+  );
+  expect(await registryRequests(page)).toEqual({ queries: 2, reads: [] });
+});
+
+test("Execute still runs if the capability query fails", async ({ page }) => {
+  await page.goto(fixture + "&windows&registry&without-daemon-info");
+  await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
+  await expect(page.getByLabel("Program output")).toContainText(
+    "Hello from the Rieul Execute fixture!",
+  );
+  expect(await registryRequests(page)).toEqual({ queries: 1, reads: [] });
+});
+
+function registryRequests(page: Page) {
+  return page.evaluate(() => {
+    const fixture = window as Window & {
+      executeDaemonInfoQueries?: number[];
+      executeRegistryReads?: unknown[];
+    };
+    return {
+      queries: fixture.executeDaemonInfoQueries?.length,
+      reads: fixture.executeRegistryReads,
+    };
+  });
+}
