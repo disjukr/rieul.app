@@ -10,32 +10,40 @@ import {
 import { executableLimit, readDaemonFile } from "./read-executable.ts";
 
 export const guestAppDirectory = "C:\\Rieul\\";
+export const guestWorkingDirectory = "C:\\RieulCwd\\";
 const cacheLimit = 2 * executableLimit;
 const cacheEntries = 128;
 
 export function daemonFileSystem({
   daemonPath,
   guestPath,
+  workingDirectory,
   file,
   webTransport,
   signal,
 }: {
   daemonPath: string;
   guestPath: string;
+  workingDirectory?: string;
   file: Blob;
   webTransport: () => Promise<WebTransport>;
   signal: AbortSignal;
 }): ExecuteFileSystem {
   const overlay = memoryFileSystem({ [guestPath]: file });
-  const parent = daemonParent(daemonPath);
+  const mounts = [
+    { guest: guestAppDirectory, daemon: daemonParent(daemonPath) },
+    { guest: guestWorkingDirectory, daemon: workingDirectory },
+  ];
   const pending = new Map<string, Promise<Blob | undefined>>();
   const cached = new Map<string, Blob>();
   let cachedBytes = 0;
 
-  async function readRemote(parts: string[]): Promise<Blob | undefined> {
-    if (!parent) return;
+  async function readRemote(
+    root: string,
+    parts: string[],
+  ): Promise<Blob | undefined> {
     const transport = await webTransport();
-    let directory = parent;
+    let directory = root;
     try {
       for (let index = 0; index < parts.length; index++) {
         signal.throwIfAborted();
@@ -89,22 +97,15 @@ export function daemonFileSystem({
       const local = overlay.readFile(path);
       if (local !== undefined) return local;
       const normalized = path.replaceAll("/", "\\");
-      if (!normalized.toLowerCase().startsWith(guestAppDirectory.toLowerCase()))
-        return;
-      const parts = normalized.slice(guestAppDirectory.length).split("\\");
-      if (
-        parts.some(
-          (part) =>
-            !part ||
-            part === "." ||
-            part === ".." ||
-            /[<>:"|?*\x00-\x1f]/.test(part),
-        )
-      )
-        return;
+      const key = normalized.toLowerCase();
+      const mount = mounts.find(({ guest }) =>
+        key.startsWith(guest.toLowerCase()),
+      );
+      if (!mount?.daemon) return;
+      const parts = normalized.slice(mount.guest.length).split("\\");
+      if (parts.some((part) => !isGuestPathPart(part))) return;
 
       // Execute opens DLLs and reads ordinary files through this same adapter.
-      const key = parts.join("\\").toLowerCase();
       const hit = cached.get(key);
       if (hit) {
         cached.delete(key);
@@ -113,7 +114,7 @@ export function daemonFileSystem({
       }
       let read = pending.get(key);
       if (!read) {
-        read = readRemote(parts)
+        read = readRemote(mount.daemon, parts)
           .then((data) => {
             if (data && !signal.aborted) {
               cached.set(key, data);
@@ -151,4 +152,30 @@ function daemonParent(path: string): string | undefined {
     0,
     slash === 0 || (drive && slash === 2) ? slash + 1 : slash,
   );
+}
+
+function isGuestPathPart(part: string): boolean {
+  return (
+    !!part && part !== "." && part !== ".." && !/[<>:"|?*\x00-\x1f]/.test(part)
+  );
+}
+
+export function mapWorkingDirectory(
+  daemonPath: string,
+  cwd: string | undefined,
+): string | undefined {
+  if (cwd === undefined) return;
+  // ResolveAppLaunch returns native Windows paths. Preserve one guest view when
+  // cwd already lies inside the executable's directory.
+  const parent = daemonParent(daemonPath);
+  if (parent) {
+    const root = parent.replaceAll("/", "\\").replace(/\\+$/, "") + "\\";
+    const dir = cwd.replaceAll("/", "\\").replace(/\\+$/, "") + "\\";
+    if (dir.toLowerCase().startsWith(root.toLowerCase())) {
+      const relative = dir.slice(root.length, -1);
+      if (!relative || relative.split("\\").every(isGuestPathPart))
+        return guestAppDirectory + relative;
+    }
+  }
+  return guestWorkingDirectory;
 }

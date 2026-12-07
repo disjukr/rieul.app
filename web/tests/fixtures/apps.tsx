@@ -6,6 +6,9 @@ import { override } from "bunja";
 import { decodeCbor, encodeCbor } from "../../src/protocol/cbor.ts";
 import {
   ProcId,
+  FsEntryKind,
+  decodeSubscribeDirectoryReqValue,
+  encodeDirectoryTableEventValue,
   type AppEntry,
   decodeAddCustomAppReqValue,
   decodeRemoveCustomAppReqValue,
@@ -27,6 +30,7 @@ import {
 } from "../../src/state/rpc-session.ts";
 import View from "../../src/view/index.tsx";
 import { rpcSessionStub } from "../helpers/rpc-session.ts";
+import { launchExecutable } from "./execute-launch-program.ts";
 import { executable } from "./execute-program.ts";
 import { TestBunjaStoreProvider } from "./bunja-store.tsx";
 
@@ -56,6 +60,14 @@ const sampleApps: AppEntry[] = new URLSearchParams(location.search).has("many")
   : [];
 const catalogBehavior = new URLSearchParams(location.search).get("catalog");
 const withLaunch = new URLSearchParams(location.search).has("launch");
+const customExe = String.raw`C:\Apps\Launch\app.exe`;
+const launchCwd = new URLSearchParams(location.search).has("nested")
+  ? String.raw`c:\apps\launch\Data`
+  : String.raw`D:\Work Folder`;
+const launchDataPath = launchCwd + "\\launch.txt";
+const launchData = new TextEncoder().encode(
+  "Read from configured working directory!",
+);
 const launches: string[] = [];
 const methods: number[] = [];
 const packaged: AppEntry = {
@@ -131,10 +143,45 @@ const transport = {
                       }
                     : {
                         type: "windowsPe",
-                        exe: system.path!,
-                        args: ["--custom"],
+                        exe: customExe,
+                        args: ["", "two words", 'a"b'],
+                        cwd: launchCwd,
                       },
               ),
+            );
+          } else if (
+            proc === ProcId.SubscribeDirectory &&
+            request.payload &&
+            withLaunch
+          ) {
+            const { path } = decodeSubscribeDirectoryReqValue(
+              decodeCbor(request.payload),
+            );
+            const rows =
+              path.toLowerCase() === launchCwd.toLowerCase()
+                ? [
+                    {
+                      name: "launch.txt",
+                      path: launchDataPath,
+                      kind: FsEntryKind.File,
+                      size: launchData.length,
+                      readonly: true,
+                    },
+                  ]
+                : path === String.raw`C:\Apps\Launch` &&
+                    launchCwd.endsWith("\\Data")
+                  ? [
+                      {
+                        name: "Data",
+                        path: launchCwd,
+                        kind: FsEntryKind.Directory,
+                        readonly: true,
+                      },
+                    ]
+                  : [];
+            kind = ReqResMessageKind.ResponseStreamStart;
+            payload = encodeCbor(
+              encodeDirectoryTableEventValue({ type: "snapshot", rows }),
             );
           } else if (
             proc === ProcId.ReadFile &&
@@ -146,12 +193,20 @@ const transport = {
               offset = 0,
               length,
             } = decodeReadFileReqValue(decodeCbor(request.payload));
-            if (path !== system.path) throw new Error("Unexpected launch path");
+            const content =
+              path === system.path
+                ? executable
+                : path === customExe
+                  ? launchExecutable
+                  : path === launchDataPath
+                    ? launchData
+                    : undefined;
+            if (!content) throw new Error("Unexpected launch path: " + path);
             kind = ReqResMessageKind.ResponseStreamStart;
             payload = encodeCbor(
               encodeReadFileChunkValue({
                 offset,
-                bytes: executable.subarray(
+                bytes: content.subarray(
                   offset,
                   length === undefined ? undefined : offset + length,
                 ),

@@ -2,13 +2,19 @@ import { useBunja } from "bunja/solid";
 import { rpcSessionBunja } from "../../../state/rpc-session.ts";
 import { ExecuteViewer } from "./files/content/file-viewer/impl/execute/index.tsx";
 
-export default function ExecuteTool(props: { path: string }) {
+export default function ExecuteTool(props: {
+  path: string;
+  args?: readonly string[];
+  cwd?: string;
+}) {
   const session = useBunja(rpcSessionBunja);
   const name = () => props.path.split(/[\\/]/).at(-1) || "app.exe";
   return (
     <ExecuteViewer
       path={props.path}
       name={name()}
+      args={props.args}
+      cwd={props.cwd}
       transport={() => session().webTransport()}
     />
   );

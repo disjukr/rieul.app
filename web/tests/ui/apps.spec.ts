@@ -231,29 +231,43 @@ test("resolves and runs a supported app in a new Execute tab", async ({
   expect(await calls()).toEqual([]);
 });
 
-test("does not silently drop arguments Execute cannot use", async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      "fixture-custom-apps",
-      JSON.stringify([
-        {
-          type: "custom",
-          id: "custom:args",
-          name: "App with args",
-          path: "C:\\app.exe",
-          extensions: [],
-        },
-      ]),
+for (const nested of [false, true]) {
+  test(`runs configured arguments and ${nested ? "nested" : "external"} cwd, even after reload`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "fixture-custom-apps",
+        JSON.stringify([
+          {
+            type: "custom",
+            id: "custom:args",
+            name: "App with args",
+            path: String.raw`C:\Apps\Launch\app.exe`,
+            extensions: [],
+          },
+        ]),
+      );
+    });
+    await page.goto(
+      "/tests/fixtures/apps.html?launch" + (nested ? "&nested" : ""),
     );
+    await page.getByRole("button", { name: "Apps", exact: true }).click();
+    await page.getByRole("button", { name: "Run App with args" }).click();
+    const viewer = page.getByRole("region", { name: "Execute viewer" });
+    const output = viewer.getByLabel("Program output");
+    const verify = async () => {
+      await expect(output).toContainText(
+        String.raw`C:\Rieul\app.exe "" "two words" "a\"b"`,
+      );
+      // The fixture can find launch.txt only relative to the configured cwd.
+      await expect(output).toContainText(
+        "Read from configured working directory!",
+      );
+      await expect(viewer.getByRole("alert")).toHaveCount(0);
+    };
+    await verify();
+    await page.reload();
+    await verify();
   });
-  await page.goto("/tests/fixtures/apps.html?launch");
-  await page.getByRole("button", { name: "Apps", exact: true }).click();
-  const tabCount = await page.getByRole("tab").count();
-  await page.getByRole("button", { name: "Run App with args" }).click();
-  await expect(page.getByRole("alert")).toContainText(
-    "does not support custom arguments",
-  );
-  await expect(page.getByRole("tab")).toHaveCount(tabCount);
-});
+}

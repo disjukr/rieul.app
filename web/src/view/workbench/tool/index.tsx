@@ -59,7 +59,11 @@ export function WorkbenchToolContent() {
                 </div>
               }
             >
-              <ExecuteTool path={path} />
+              <ExecuteTool
+                path={path}
+                args={tab()?.executeArgs}
+                cwd={tab()?.executeCwd}
+              />
             </Loading>
           ) : null;
         }

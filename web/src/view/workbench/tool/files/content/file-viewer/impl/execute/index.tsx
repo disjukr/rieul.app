@@ -1,10 +1,19 @@
-import { ExecuteDesktop, type ExecuteFileSystem } from "@disjukr/execute";
+import {
+  ExecuteDesktop,
+  type DesktopShortcut,
+  type ExecuteFileSystem,
+} from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import { useBunja } from "bunja/solid";
 import { createEffect, createSignal } from "solid-js";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
-import { daemonFileSystem, guestAppDirectory } from "./daemon-file-system.ts";
+import {
+  daemonFileSystem,
+  guestAppDirectory,
+  guestWorkingDirectory,
+  mapWorkingDirectory,
+} from "./daemon-file-system.ts";
 import { readExecutable } from "./read-executable.ts";
 
 type ExecutableState =
@@ -13,7 +22,7 @@ type ExecutableState =
   | {
       phase: "ready";
       fileSystem: ExecuteFileSystem;
-      shortcut: { path: string; label: string };
+      shortcut: DesktopShortcut;
     };
 
 export default function ExecuteFileViewer() {
@@ -32,6 +41,8 @@ export function ExecuteViewer(props: {
   path: string;
   name: string;
   size?: number;
+  args?: readonly string[];
+  cwd?: string;
   transport: () => Promise<WebTransport>;
 }) {
   const [state, setState] = createSignal<ExecutableState>({ phase: "loading" });
@@ -40,8 +51,14 @@ export function ExecuteViewer(props: {
   const decoder = new TextDecoder();
 
   createEffect(
-    () => ({ path: props.path, name: props.name, size: props.size }),
-    ({ path: daemonPath, name: fileName, size }) => {
+    () => ({
+      path: props.path,
+      name: props.name,
+      size: props.size,
+      args: props.args,
+      cwd: props.cwd,
+    }),
+    ({ path: daemonPath, name: fileName, size, args, cwd }) => {
       setState({ phase: "loading" });
       setLaunchError("");
       setOutput("");
@@ -68,16 +85,19 @@ export function ExecuteViewer(props: {
         // Use a private guest path, not the daemon's absolute path.
         const guestName = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
         const path = `${guestAppDirectory}${guestName}`;
+        const workingDirectory = mapWorkingDirectory(daemonPath, cwd);
         setState({
           phase: "ready",
           fileSystem: daemonFileSystem({
             daemonPath,
             guestPath: path,
+            workingDirectory:
+              workingDirectory === guestWorkingDirectory ? cwd : undefined,
             file,
             webTransport: props.transport,
             signal,
           }),
-          shortcut: { path, label: name },
+          shortcut: { path, label: name, args, cwd: workingDirectory },
         });
       })().catch((error: unknown) => {
         if (!signal.aborted) {
@@ -123,7 +143,7 @@ export function ExecuteViewer(props: {
               assetsURL={`${import.meta.env.BASE_URL}execute-runtime/`}
               fileSystem={ready()!.fileSystem}
               shortcuts={[ready()!.shortcut]}
-              autoRun={ready()!.shortcut.path}
+              autoRun={ready()!.shortcut}
               onError={(error) => setLaunchError(error.message)}
               onOutput={(chunk) => {
                 const text = decoder.decode(chunk, { stream: true });

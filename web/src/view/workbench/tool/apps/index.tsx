@@ -18,6 +18,7 @@ import {
   type AddCustomAppReq,
   type AppArg,
   type AppEntry,
+  type AppLaunchResult,
 } from "../../../../protocol/generated/rpc.ts";
 import {
   AppWindow,
@@ -112,8 +113,8 @@ export function AppsTool() {
             add={current.add}
             remove={current.remove}
             launch={current.launch}
-            openExecute={(title, path) =>
-              workbench().addExecuteTab(tab().paneId, title, path)
+            openExecute={(title, launch) =>
+              workbench().addExecuteTab(tab().paneId, title, launch)
             }
             transport={() => current.rpc.webTransport()}
             isCurrent={() => context() === current}
@@ -129,7 +130,10 @@ function AppsCatalog(props: {
   add: boolean;
   remove: boolean;
   launch: boolean;
-  openExecute: (title: string, path: string) => void;
+  openExecute: (
+    title: string,
+    launch: Extract<AppLaunchResult, { type: "windowsPe" }>,
+  ) => void;
   transport: () => Promise<WebTransport>;
   isCurrent: () => boolean;
 }) {
@@ -205,13 +209,7 @@ function AppsCatalog(props: {
         setError(result.reason);
         return;
       }
-      if (result.args.length || result.cwd !== undefined) {
-        setError(
-          "This version of Execute does not support custom arguments or working directories.",
-        );
-        return;
-      }
-      props.openExecute(app.name, result.exe);
+      props.openExecute(app.name, result);
     });
   }
 

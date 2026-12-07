@@ -76,7 +76,7 @@ test("the production build is isolated and serves Execute WASM, workers, and not
   expect(notice.ok()).toBe(true);
   expect(await notice.text()).toContain("MIT License");
   const source = await request.get(`${base}/execute-source.txt`);
-  expect(await source.text()).toContain("lib-v0.1.2");
+  expect(await source.text()).toContain("lib-v0.1.3");
 });
 
 test.describe("touch layout", () => {
@@ -86,9 +86,7 @@ test.describe("touch layout", () => {
     hasTouch: true,
   });
 
-  test("Execute auto-runs on a touch-sized viewport", async ({
-    page,
-  }) => {
+  test("Execute auto-runs on a touch-sized viewport", async ({ page }) => {
     await page.goto(fixture);
     await page.getByRole("row", { name: /HELLO\.EXE/ }).press("Enter");
     await expect(page.getByLabel("Program output")).toContainText(
@@ -109,7 +107,7 @@ for (const platform of ["macOS", "Windows"]) {
       exact: true,
     });
     await expect(shortcut).toBeVisible();
-      await expect(viewer.getByLabel("Program output")).toContainText(
+    await expect(viewer.getByLabel("Program output")).toContainText(
       "Sidecar DLL returned 42!",
     );
     await expect(viewer.getByLabel("Program output")).toContainText(
