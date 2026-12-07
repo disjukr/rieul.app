@@ -16,11 +16,13 @@ import {
   decodeResolveAppLaunchReqValue,
   encodeAppLaunchResultValue,
   encodeReadFileChunkValue,
+  encodeReadFileErrorValue,
   encodeAppEntryValue,
   encodeAppsListValue,
 } from "../../src/protocol/generated/rpc.ts";
 import {
   ReqResMessageKind,
+  RpcErrorKind,
   decodeReqResMessageSequence,
   encodeReqResMessageSequence,
 } from "../../src/protocol/wire.ts";
@@ -216,7 +218,24 @@ const transport = {
                   : path.toLowerCase() === launchDataPath.toLowerCase()
                     ? launchData
                     : undefined;
-            if (!content) throw new Error("Unexpected launch path: " + path);
+            if (!content) {
+              reader.enqueue(
+                encodeReqResMessageSequence([
+                  {
+                    kind: ReqResMessageKind.ResponseStreamErrorEnd,
+                    errorKind: RpcErrorKind.Method,
+                    error: encodeCbor(
+                      encodeReadFileErrorValue({
+                        type: "notFound",
+                        message: "No fixture file at " + path,
+                      }),
+                    ),
+                  },
+                ]),
+              );
+              reader.close();
+              return;
+            }
             kind = ReqResMessageKind.ResponseStreamStart;
             payload = encodeCbor(
               encodeReadFileChunkValue({
