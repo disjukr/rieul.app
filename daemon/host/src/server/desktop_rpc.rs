@@ -1813,10 +1813,18 @@ pub(super) mod tests {
             }
         }
         async fn request(&self, message: ReqResMessage) -> ReqResMessage {
+            self.request_with_response_limit(message, 64 * 1024).await
+        }
+
+        async fn request_with_response_limit(
+            &self,
+            message: ReqResMessage,
+            max_response_bytes: usize,
+        ) -> ReqResMessage {
             let (mut send, mut recv) = self.session.open_bi().await.unwrap();
             send.write_all(&message.encode()).await.unwrap();
             send.finish().unwrap();
-            let bytes = recv.read_to_end(64 * 1024).await.unwrap();
+            let bytes = recv.read_to_end(max_response_bytes).await.unwrap();
             ReqResMessage::decode_sequence(&bytes).unwrap().remove(0)
         }
         pub(in crate::server) async fn unary(
@@ -1824,10 +1832,23 @@ pub(super) mod tests {
             proc: ProcId,
             payload: Option<Vec<u8>>,
         ) -> ReqResMessage {
-            self.request(ReqResMessage::RequestUnary {
-                proc_id: proc.as_u64(),
-                payload,
-            })
+            self.unary_with_response_limit(proc, payload, 64 * 1024)
+                .await
+        }
+
+        pub(in crate::server) async fn unary_with_response_limit(
+            &self,
+            proc: ProcId,
+            payload: Option<Vec<u8>>,
+            max_response_bytes: usize,
+        ) -> ReqResMessage {
+            self.request_with_response_limit(
+                ReqResMessage::RequestUnary {
+                    proc_id: proc.as_u64(),
+                    payload,
+                },
+                max_response_bytes,
+            )
             .await
         }
         pub(in crate::server) async fn authenticate(&self) {

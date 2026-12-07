@@ -1,4 +1,4 @@
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 
 const PE_SECTION_SIZE: usize = 40;
 const NAMESPACE_HEADER_SIZE: usize = 28;
@@ -292,7 +292,13 @@ mod tests {
 
         let fixture = Fixture::new().await;
         fixture.authenticate().await;
-        let response = fixture.unary(ProcId::GetWindowsApiSetSchema, None).await;
+        let response = fixture
+            .unary_with_response_limit(
+                ProcId::GetWindowsApiSetSchema,
+                None,
+                super::MAX_SCHEMA_SIZE + 64,
+            )
+            .await;
         let ReqResMessage::ResponseUnaryOk {
             payload: Some(payload),
         } = response
