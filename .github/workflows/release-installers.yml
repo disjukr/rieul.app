@@ -17,12 +17,6 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        shell: pwsh
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal
-          rustup default 1.99.1
-
       - name: Install .NET SDK
         uses: actions/setup-dotnet@v4
         with:
@@ -45,6 +39,10 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - uses: ./.github/actions/desktop-rust-cache
+        with:
+          platform: windows
 
       - name: Build MSI
         shell: pwsh
@@ -102,12 +100,6 @@ jobs:
       - name: Verify Apple Silicon build host
         run: bash scripts/macos/require-arm64.sh
 
-      - name: Install Rust toolchain
-        shell: bash
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal
-          rustup default 1.99.1
-
       - name: Install pnpm
         uses: pnpm/action-setup@v4
 
@@ -119,6 +111,10 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - uses: ./.github/actions/desktop-rust-cache
+        with:
+          platform: macos
 
       - name: Install signing credentials
         shell: bash

@@ -63,17 +63,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.13.0
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.99.1
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/desktop-rust-cache
         with:
-          cache-on-failure: true
-          workspaces: |
-            . -> target
-            daemon/gui -> target
+          platform: macos
+          save-cache: "true"
       - name: Native controller and IPC regressions
         run: cargo test --manifest-path daemon/gui/Cargo.toml --lib --locked
       - name: Verify development process ownership without starting services
@@ -152,17 +147,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.13.0
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.99.1
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/desktop-rust-cache
         with:
-          cache-on-failure: true
-          workspaces: |
-            . -> target
-            daemon/gui -> target
+          platform: windows
+          save-cache: "true"
       - run: cargo test --manifest-path daemon/gui/Cargo.toml --lib --locked
       - run: cargo test -p rieul-daemon-host --lib --locked
       - run: cargo test -p rieul-windows-daemon --lib --locked
