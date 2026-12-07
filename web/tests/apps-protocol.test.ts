@@ -2,12 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decodeCbor, encodeCbor } from "../src/protocol/cbor.ts";
 import {
+  type AppLaunchResult,
   type AppsList,
   addCustomAppProc,
   decodeAddCustomAppReqValue,
+  decodeResolveAppLaunchReqValue,
+  encodeAppLaunchResultValue,
   encodeAppsListValue,
   listAppsProc,
   removeCustomAppProc,
+  resolveAppLaunchProc,
 } from "../src/protocol/generated/rpc.ts";
 
 test("Apps snapshots preserve system and custom metadata across CBOR", () => {
@@ -21,6 +25,7 @@ test("Apps snapshots preserve system and custom metadata across CBOR", () => {
         osAppId: "org.example.editor",
         iconPng: Uint8Array.of(0x89, 0x50, 0x4e, 0x47),
         extensions: [".txt"],
+        windowsExecutablePath: undefined,
       },
       {
         type: "custom",
@@ -47,6 +52,7 @@ test("Apps snapshots preserve system and custom metadata across CBOR", () => {
         iconPng: undefined,
         osAppId: "Example.Editor_publisher",
         extensions: [],
+        windowsExecutablePath: undefined,
       },
     ],
   };
@@ -73,16 +79,51 @@ test("Apps snapshots preserve system and custom metadata across CBOR", () => {
   );
 });
 
-test("Apps reserves three additive unary procedure IDs", () => {
+test("Apps uses additive unary procedure IDs", () => {
   assert.deepEqual(
-    [listAppsProc, addCustomAppProc, removeCustomAppProc].map((proc) => [
-      proc.id,
-      proc.stream,
-    ]),
+    [
+      listAppsProc,
+      addCustomAppProc,
+      removeCustomAppProc,
+      resolveAppLaunchProc,
+    ].map((proc) => [proc.id, proc.stream]),
     [
       [120, "unary"],
       [121, "unary"],
       [122, "unary"],
+      [124, "unary"],
     ],
   );
+});
+
+test("ResolveAppLaunch carries native paths and distinct argv elements", () => {
+  const request = {
+    appId: "custom:editor",
+    openFiles: [String.raw`C:\Doc Files\draft.txt`],
+  };
+  const roundTrip = (value: ReturnType<typeof decodeCbor>) =>
+    decodeCbor(encodeCbor(value));
+  assert.deepEqual(
+    decodeResolveAppLaunchReqValue(
+      roundTrip(resolveAppLaunchProc.encodeRequest(request)),
+    ),
+    request,
+  );
+  const responses: AppLaunchResult[] = [
+    {
+      type: "windowsPe",
+      exe: String.raw`C:\Tools\Editor\editor.exe`,
+      args: ["--read-only", request.openFiles[0]!],
+      cwd: String.raw`C:\Tools\Editor`,
+    },
+    { type: "unsupported", reason: "No Windows PE launcher." },
+  ];
+  for (const result of responses) {
+    assert.deepEqual(
+      resolveAppLaunchProc.decodeResponse(
+        roundTrip(encodeAppLaunchResultValue(result)),
+      ),
+      result,
+    );
+  }
 });

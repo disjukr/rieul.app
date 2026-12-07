@@ -102,7 +102,8 @@ const rustBaseline = {
   // Additive display inventory, bidi dispatcher, and socket proxy associations; existing tags unchanged.
   // Additive cluster client display-label procedure at ID 119.
   // Additive Apps catalog procedures at IDs 120–122.
-  rpc: "15439ee9c3a98e661144476fca386ed95f2fc0e38b2eb49f0c96352a72254c2a",
+  // Additive Apps launch resolver at ID 124 and verified system launcher metadata.
+  rpc: "7528ac89e0bef3af5b0e5ee897c3852c4cc9e4182ab2f3428cf4b5313daf1463",
   // Additive user-session Recycle Bin and Apps procedures at IDs 16 and 17.
   ipc: "d44ce04be10a5d9a44fa46a606fdd0e29f0d28fb9a041bc18d47b5c5d49c57e0",
 };

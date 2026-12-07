@@ -1,12 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-test("launches Apps from the rail and manages custom metadata without running apps", async ({
+test("launches Apps from the rail and manages custom metadata on a daemon without launch support", async ({
   page,
 }) => {
   await page.goto("/tests/fixtures/apps.html");
   await page.getByRole("button", { name: "Apps", exact: true }).click();
   const catalog = page.getByRole("list", { name: "App catalog" });
   await expect(catalog.getByText("System editor")).toBeVisible();
+  await expect(
+    catalog.getByRole("button", { name: "Run System editor" }),
+  ).toHaveCount(0);
   await expect(
     catalog.getByText(String.raw`C:\Program Files\Editor\editor.exe`),
   ).toBeVisible();
@@ -27,7 +30,7 @@ test("launches Apps from the rail and manages custom metadata without running ap
   await form.getByLabel("Name").fill("Portable app");
   await form.getByLabel("App path").fill(String.raw`C:\Portable\App`);
   await form.getByLabel("File extensions").fill("txt, .MD, .txt");
-  await form.getByLabel("Save launch settings for later").check();
+  await form.getByLabel("Set custom launch options").check();
   await form
     .getByLabel("Executable path")
     .fill(String.raw`C:\Portable\App\app.exe`);
@@ -188,4 +191,69 @@ test("Apps tabs share an in-flight revalidation, but a later refresh makes a new
   await expect(
     page.getByRole("button", { name: "Refresh apps", exact: true }),
   ).toBeEnabled();
+});
+
+test("resolves and runs a supported app in a new Execute tab", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/apps.html?launch");
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const catalog = page.getByRole("list", { name: "App catalog" });
+  const tabCount = await page.getByRole("tab").count();
+  await catalog.getByRole("button", { name: "Run Packaged viewer" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Packaged apps are not supported.",
+  );
+  await expect(page.getByRole("tab")).toHaveCount(tabCount);
+
+  await catalog.getByRole("button", { name: "Run System editor" }).click();
+  await expect(
+    page.getByRole("tab", { name: "System editor" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab")).toHaveCount(tabCount + 1);
+  const viewer = page.getByRole("region", { name: "Execute viewer" });
+  await expect(viewer).toBeVisible();
+  await expect(viewer.getByLabel("Program output")).toHaveText(
+    "Hello from the Rieul Execute fixture!",
+  );
+  const calls = () =>
+    page.evaluate(
+      () =>
+        (window as Window & { fixtureAppLaunches?: string[] })
+          .fixtureAppLaunches,
+    );
+  expect(await calls()).toEqual(["system:packaged", "system:editor"]);
+
+  await page.reload();
+  await expect(viewer.getByLabel("Program output")).toHaveText(
+    "Hello from the Rieul Execute fixture!",
+  );
+  expect(await calls()).toEqual([]);
+});
+
+test("does not silently drop arguments Execute cannot use", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "fixture-custom-apps",
+      JSON.stringify([
+        {
+          type: "custom",
+          id: "custom:args",
+          name: "App with args",
+          path: "C:\\app.exe",
+          extensions: [],
+        },
+      ]),
+    );
+  });
+  await page.goto("/tests/fixtures/apps.html?launch");
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const tabCount = await page.getByRole("tab").count();
+  await page.getByRole("button", { name: "Run App with args" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "does not support custom arguments",
+  );
+  await expect(page.getByRole("tab")).toHaveCount(tabCount);
 });

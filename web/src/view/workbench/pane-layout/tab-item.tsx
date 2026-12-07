@@ -133,7 +133,11 @@ function WorkbenchTabIcon(props: WorkbenchTabIconProps) {
         if (props.tab.tool === "processes") {
           return <Activity size={12} className={props.className} />;
         }
-        if (props.tab.tool === "windows" || props.tab.tool === "apps") {
+        if (
+          props.tab.tool === "windows" ||
+          props.tab.tool === "apps" ||
+          props.tab.tool === "execute"
+        ) {
           return <AppWindow size={12} className={props.className} />;
         }
         if (props.tab.tool === "files" && props.trashActive) {

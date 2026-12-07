@@ -1,5 +1,5 @@
 import { style, theme } from "../../../zyzz.config.ts";
-import { createMemo } from "solid-js";
+import { createMemo, lazy, Loading } from "solid-js";
 
 import { useBunja } from "bunja/solid";
 import { workbenchTabBunja } from "../../../state/workbench.ts";
@@ -11,6 +11,8 @@ import { FilesTool } from "./files/index.tsx";
 import { ProcessesTool } from "./processes/index.tsx";
 import { TerminalTool } from "./terminal/index.tsx";
 import { WindowsTool } from "./windows/index.tsx";
+const ExecuteTool = lazy(() => import("./execute.tsx"));
+
 export function WorkbenchToolContent() {
   const tabState = useBunja(workbenchTabBunja);
   const tab = () => tabState().tab();
@@ -46,6 +48,20 @@ export function WorkbenchToolContent() {
             return <WindowsTool onOpenDaemon={openDaemon} />;
           }
           return <DaemonTool managementLinks={<DaemonManagementLinks />} />;
+        }
+        if (tool() === "execute") {
+          const path = tab()?.executePath;
+          return path ? (
+            <Loading
+              fallback={
+                <div {...styles.div()} role="status">
+                  Loading Execute…
+                </div>
+              }
+            >
+              <ExecuteTool path={path} />
+            </Loading>
+          ) : null;
         }
         if (tool() === "files") {
           return <FilesTool />;

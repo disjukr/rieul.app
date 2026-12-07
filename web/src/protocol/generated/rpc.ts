@@ -124,6 +124,7 @@ export enum ProcId {
   AddCustomApp = 121,
   RemoveCustomApp = 122,
   GetProcessIcons = 123,
+  ResolveAppLaunch = 124,
 }
 
 export interface SubscribeWindowDetailReq {
@@ -1859,12 +1860,22 @@ export interface SetClusterClientLabelReq {
   label: string;
 }
 
+export interface ResolveAppLaunchReq {
+  appId: string;
+  openFiles?: string[];
+}
+
+export type AppLaunchResult =
+  | { type: "windowsPe"; exe: string; args: string[]; cwd?: string }
+  | { type: "unsupported"; reason: string }
+;
+
 export interface AppsList {
   apps: AppEntry[];
 }
 
 export type AppEntry =
-  | { type: "system"; id: string; name: string; path?: string; iconPng?: Uint8Array; osAppId?: string; extensions: string[] }
+  | { type: "system"; id: string; name: string; path?: string; iconPng?: Uint8Array; osAppId?: string; extensions: string[]; windowsExecutablePath?: string }
   | { type: "custom"; id: string; name: string; path: string; iconPng?: Uint8Array; launch?: CustomAppLaunch; extensions: string[] }
 ;
 
@@ -3965,6 +3976,18 @@ export const getProcessIconsProc: ProcCodec<GetProcessIconsReq, ProcessIcons, Ge
   decodeError: decodeGetProcessIconsErrorValue,
 };
 
+export const resolveAppLaunchProc: ProcCodec<ResolveAppLaunchReq, AppLaunchResult, AppsError> = {
+  id: ProcId.ResolveAppLaunch,
+  name: "ResolveAppLaunch",
+  stream: "unary",
+  requestType: "ResolveAppLaunchReq",
+  responseType: "AppLaunchResult",
+  errorType: "AppsError",
+  encodeRequest: encodeResolveAppLaunchReqValue,
+  decodeResponse: decodeAppLaunchResultValue,
+  decodeError: decodeAppsErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4087,6 +4110,7 @@ export const procs = {
   [ProcId.AddCustomApp]: addCustomAppProc,
   [ProcId.RemoveCustomApp]: removeCustomAppProc,
   [ProcId.GetProcessIcons]: getProcessIconsProc,
+  [ProcId.ResolveAppLaunch]: resolveAppLaunchProc,
 } as const;
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -11557,6 +11581,57 @@ export function decodeSetClusterClientLabelReqValue(value: CborValue): SetCluste
   };
 }
 
+export function encodeResolveAppLaunchReqValue(value: ResolveAppLaunchReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.appId, "ResolveAppLaunchReq.appId")));
+  if (value.openFiles !== undefined) fields.set(2, value.openFiles.map((item) => text(item)));
+  return fields;
+}
+
+export function decodeResolveAppLaunchReqValue(value: CborValue): ResolveAppLaunchReq {
+  const fields = expectMap(value);
+  return {
+    appId: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    openFiles: optionalField(fields.get(2), (value) => array(value).map((item) => textValue(item))),
+  };
+}
+
+export function encodeAppLaunchResultValue(value: AppLaunchResult): CborValue {
+  switch (value.type) {
+    case "windowsPe": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.exe, "AppLaunchResult.WindowsPe.exe")));
+      fields.set(2, required(value.args, "AppLaunchResult.WindowsPe.args").map((item) => text(item)));
+      if (value.cwd !== undefined) fields.set(3, text(value.cwd));
+      return [1, fields];
+    }
+    case "unsupported": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.reason, "AppLaunchResult.Unsupported.reason")));
+      return [2, fields];
+    }
+  }
+}
+
+export function decodeAppLaunchResultValue(value: CborValue): AppLaunchResult {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "windowsPe",
+        exe: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+        args: fieldOrDefault(fields.get(2), (value) => array(value).map((item) => textValue(item)), () => []),
+        cwd: optionalField(fields.get(3), (value) => textValue(value)),
+      };
+    case 2:
+      return {
+        type: "unsupported",
+        reason: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown AppLaunchResult variant ${variantId}`);
+}
+
 export function encodeAppsListValue(value: AppsList): CborValue {
   const fields = new Map<number, CborValue>();
   fields.set(1, required(value.apps, "AppsList.apps").map((item) => encodeAppEntryValue(item)));
@@ -11580,6 +11655,7 @@ export function encodeAppEntryValue(value: AppEntry): CborValue {
       if (value.iconPng !== undefined) fields.set(4, bytes(value.iconPng));
       if (value.osAppId !== undefined) fields.set(5, text(value.osAppId));
       fields.set(6, required(value.extensions, "AppEntry.System.extensions").map((item) => text(item)));
+      if (value.windowsExecutablePath !== undefined) fields.set(7, text(value.windowsExecutablePath));
       return [1, fields];
     }
     case "custom": {
@@ -11607,6 +11683,7 @@ export function decodeAppEntryValue(value: CborValue): AppEntry {
         iconPng: optionalField(fields.get(4), (value) => bytesValue(value)),
         osAppId: optionalField(fields.get(5), (value) => textValue(value)),
         extensions: fieldOrDefault(fields.get(6), (value) => array(value).map((item) => textValue(item)), () => []),
+        windowsExecutablePath: optionalField(fields.get(7), (value) => textValue(value)),
       };
     case 2:
       return {
@@ -16123,6 +16200,20 @@ function defaultClusterPeerHealthStatus(): ClusterPeerHealthStatus {
 function defaultSetClusterClientLabelReq(): SetClusterClientLabelReq {
   return {
     label: "",
+  };
+}
+
+function defaultResolveAppLaunchReq(): ResolveAppLaunchReq {
+  return {
+    appId: "",
+  };
+}
+
+function defaultAppLaunchResult(): AppLaunchResult {
+  return {
+    type: "windowsPe",
+    exe: "",
+    args: [],
   };
 }
 

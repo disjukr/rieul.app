@@ -1337,6 +1337,7 @@ fn build_rpc_handlers(
     {
         handlers = handlers
             .list_apps(HostRpcHandler::list_apps_rpc)
+            .resolve_app_launch(HostRpcHandler::resolve_app_launch_rpc)
             .add_custom_app(HostRpcHandler::add_custom_app_rpc)
             .remove_custom_app(HostRpcHandler::remove_custom_app_rpc)
             .get_process_icons(HostRpcHandler::get_process_icons_rpc);
@@ -4574,7 +4575,10 @@ async fn dispatch_unary_rpc(
     if requires_authentication(proc_id) && !is_authenticated(&context.session_state).await {
         return Ok(vec![unauthorized_message(proc_id)]);
     }
-    if matches!(ProcId::from_u64(proc_id), Some(ProcId::AddCustomApp | ProcId::RemoveCustomApp))
+    if matches!(
+        ProcId::from_u64(proc_id),
+        Some(ProcId::AddCustomApp | ProcId::RemoveCustomApp | ProcId::ResolveAppLaunch)
+    )
         && payload.as_deref().is_some_and(|bytes| {
             bytes.len() > 32 * 1024 || !cluster_rpc::bounded_payload(bytes)
         })
@@ -7191,6 +7195,7 @@ mod tests {
         let advertised = build_rpc_handlers(None, None, None, None);
         for proc in [
             ProcId::ListApps,
+            ProcId::ResolveAppLaunch,
             ProcId::AddCustomApp,
             ProcId::RemoveCustomApp,
             ProcId::GetProcessIcons,

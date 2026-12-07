@@ -170,7 +170,7 @@ async fn read_inventory(
             Some(index) if index == rows.len() && index < MAX_SYSTEM_APPS => rows.push(value),
             Some(index) if index < rows.len() => {
                 // Enrichment can update just these optional fields, not identity.
-                for key in ["icon", "extensions"] {
+                for key in ["icon", "extensions", "launchExecutable"] {
                     if let Some(field) = value.get(key) {
                         rows[index][key] = field.clone();
                     }
@@ -210,7 +210,27 @@ fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
                 .flatten()
                 .filter_map(|value| value.as_str().map(ToOwned::to_owned))
                 .collect();
-            system_entry_by_identity(name, path, &identity.to_lowercase(), id, icon, extensions)
+            let identity = identity.to_lowercase();
+            let mut entry = system_entry_by_identity(name, path, &identity, id, icon, extensions)?;
+            if let AppEntry::System {
+                windows_executable_path,
+                ..
+            } = &mut entry
+            {
+                if identity.starts_with("arp:") {
+                    *windows_executable_path = row["launchExecutable"]
+                        .as_str()
+                        .filter(|path| validate_local_platform_path(path).is_ok())
+                        .filter(|path| {
+                            Path::new(path)
+                                .extension()
+                                .and_then(|ext| ext.to_str())
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                        })
+                        .map(ToOwned::to_owned);
+                }
+            }
+            Some(entry)
         })
         .collect()
 }
@@ -235,6 +255,28 @@ mod tests {
                 AppEntry::System { path: None, .. },
             ]
             if id == "app" && extensions == &[".txt"]));
+    }
+
+    #[test]
+    fn decodes_only_native_win32_launch_metadata() {
+        let rows = decode_rows(vec![
+            json!({"name":"Good","identity":"arp:good","path":r"C:\Apps\Good","launchExecutable":r"C:\Apps\Good\Good.exe"}),
+            json!({"name":"Package","identity":"package:bad","launchExecutable":r"C:\Apps\Package.exe"}),
+            json!({"name":"Remote","identity":"arp:remote","launchExecutable":r"\\remote\share\App.exe"}),
+            json!({"name":"Document","identity":"arp:doc","launchExecutable":r"C:\Document.docx"}),
+        ]);
+        assert!(matches!(
+            &rows[0],
+            AppEntry::System { path: Some(path), windows_executable_path: Some(exe), .. }
+                if path == r"C:\Apps\Good" && exe == r"C:\Apps\Good\Good.exe"
+        ));
+        assert!(rows[1..].iter().all(|row| matches!(
+            row,
+            AppEntry::System {
+                windows_executable_path: None,
+                ..
+            }
+        )));
     }
 
     #[tokio::test]

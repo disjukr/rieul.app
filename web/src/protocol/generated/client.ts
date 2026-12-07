@@ -130,6 +130,7 @@ import {
   addCustomAppProc,
   removeCustomAppProc,
   getProcessIconsProc,
+  resolveAppLaunchProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -146,6 +147,7 @@ import type {
   AgentTerminalOutputEvent,
   AgentTurnInfo,
   AppEntry,
+  AppLaunchResult,
   ApplyClusterHistoryReq,
   AppsList,
   AttachAgentSessionReq,
@@ -248,6 +250,7 @@ import type {
   RemoveCustomAppReq,
   RenamePathsReq,
   RenewClientCredentialRes,
+  ResolveAppLaunchReq,
   RespondAgentPermissionReq,
   RestoreTrashItemsReq,
   RevokeClusterClientGrantReq,
@@ -780,4 +783,8 @@ export function removeCustomApp(transport: WebTransport, request: RemoveCustomAp
 
 export function getProcessIcons(transport: WebTransport, request: GetProcessIconsReq): Promise<ProcessIcons> {
   return callUnary(transport, getProcessIconsProc, request);
+}
+
+export function resolveAppLaunch(transport: WebTransport, request: ResolveAppLaunchReq): Promise<AppLaunchResult> {
+  return callUnary(transport, resolveAppLaunchProc, request);
 }

@@ -68,7 +68,7 @@ function AddApp([string] $name,[string] $identity,[string] $location,[string] $i
     if ($catalog.Count -ge 384 -or -not $identity -or -not $name -or $name.Length -gt 256 -or $seen.ContainsKey($identity)) { return }
     $seen[$identity] = $true
     WriteRow @{ index = $catalog.Count; name = $name; identity = $identity; osAppId = $id }
-    $catalog.Add(@{ location = $location; iconSource = $iconSource; exe = ''; logo = $logo })
+    $catalog.Add(@{ name = $name; identity = $identity; location = $location; iconSource = $iconSource; exe = ''; logo = $logo })
 }
 function WriteRow($row) {
     [Console]::WriteLine((ConvertTo-Json -InputObject $row -Depth 4 -Compress))
@@ -207,17 +207,92 @@ try {
     # Keep the classic installed registrations in that case.
 }
 
+# Start Menu links enrich existing Win32 registrations only. DisplayIcon,
+# UninstallString and package directories are not executable entrypoints.
+function ReadStartLaunchers([string[]] $roots) {
+    $launchers = @{}
+    $wanted = @{}
+    foreach ($item in $catalog) {
+        if ($item.identity.StartsWith('arp:') -and $item.location) { $wanted[$item.name] = $true }
+    }
+    if ($wanted.Count -eq 0) { return $launchers }
+
+    $shell = New-Object -ComObject WScript.Shell
+    if (!$shell) { return $launchers }
+    $pending = New-Object 'System.Collections.Generic.Queue[string]'
+    foreach ($path in $roots) {
+        $root = LocalPath $path
+        if ($root) { $pending.Enqueue($root) }
+    }
+    $deadline = [Math]::Min(22, $elapsed.Elapsed.TotalSeconds + 3)
+    $count = 0
+    try {
+        while ($pending.Count -gt 0) {
+            $directory = $pending.Dequeue()
+            foreach ($entry in (Get-ChildItem -LiteralPath $directory | Select-Object -First 2049)) {
+                if (++$count -gt 2048 -or $elapsed.Elapsed.TotalSeconds -ge $deadline) { return @{} }
+                if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                if ($entry.PSIsContainer) {
+                    $safeDirectory = LocalPath $entry.FullName
+                    if ($safeDirectory) { $pending.Enqueue($safeDirectory) }
+                    continue
+                }
+                if ($entry.Extension -ine '.lnk' -or !$wanted.ContainsKey($entry.BaseName)) { continue }
+                $safeLink = LocalPath $entry.FullName
+                if (!$safeLink) { continue }
+                try {
+                    $link = $shell.CreateShortcut($safeLink)
+                    $target = LocalPath ([string]$link.TargetPath)
+                    if (!$target -or [IO.Path]::GetExtension($target) -ine '.exe') { continue }
+                    $defaultCwd = [IO.Path]::GetDirectoryName($target)
+                    $supported = !$link.Arguments -and (!$link.WorkingDirectory -or (LocalPath $link.WorkingDirectory) -ieq $defaultCwd)
+                    if (!$launchers.ContainsKey($entry.BaseName)) {
+                        $launchers[$entry.BaseName] = New-Object 'System.Collections.Generic.List[object]'
+                    }
+                    $launchers[$entry.BaseName].Add(@{ target = $target; supported = $supported })
+                } catch {
+                    # Ignore links whose metadata cannot be read without launching.
+                } finally {
+                    if ($link) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link); $link = $null }
+                }
+            }
+        }
+    } finally {
+        [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell)
+    }
+    return $launchers
+}
+function AppLaunchPath($item, [string] $location, $links) {
+    if (!$location -or !$item.identity.StartsWith('arp:')) { return }
+    $directoryPrefix = $location.TrimEnd([char]'\') + '\'
+    $matches = @(
+        foreach ($link in $links[$item.name]) {
+            if ($link.target -ieq $location -or $link.target.StartsWith($directoryPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                $link
+            }
+        }
+    )
+    if ($matches.Count -eq 0 -or ($matches | Where-Object { !$_.supported })) { return }
+    $distinct = @($matches.target | Sort-Object -Unique)
+    if ($distinct.Count -eq 1) { return $distinct[0] }
+}
+
+$startLaunchers = ReadStartLaunchers @(
+    [Environment]::GetFolderPath('Programs'),
+    [Environment]::GetFolderPath('CommonPrograms')
+)
 ReadRegisteredTypes
 for ($index = 0; $index -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 26; $index++) {
     $item = $catalog[$index]
     $exe = ExeFrom $item.iconSource
     $item.exe = $exe
     $location = LocalPath $item.location
+    $launch = AppLaunchPath $item $location $startLaunchers
     if (-not $location) { $location = $exe }
     $types = @(ExeTypes $exe)
     if ($exe -and $registered.ContainsKey($exe)) { $types += @($registered[$exe]) }
-    if ($location -or $types.Count -gt 0) {
-        WriteRow @{ index = $index; installPath = $location; extensions = @($types | Select-Object -First 32) }
+    if ($location -or $types.Count -gt 0 -or $launch) {
+        WriteRow @{ index = $index; installPath = $location; extensions = @($types | Select-Object -First 32); launchExecutable = $launch }
     }
 }
 for ($index = 0; $index -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 29; $index++) {

@@ -50,7 +50,7 @@ import { useMachineReorder } from "./machine-reorder.ts";
 
 const projectLogoUrl = new URL("../../assets/rieul.svg", import.meta.url).href;
 
-type LauncherTool = Exclude<WorkbenchTool, "processes" | "windows">;
+type LauncherTool = Exclude<WorkbenchTool, "execute" | "processes" | "windows">;
 
 const topbarTools: {
   icon: typeof Folder;
@@ -947,6 +947,7 @@ function connectionDetail(
 function ToolIcon(props: { size: number; tool: WorkbenchTab["tool"] }) {
   const icons = {
     apps: AppWindow,
+    execute: AppWindow,
     desktop: Monitor,
     terminal: Terminal,
     windows: AppWindow,

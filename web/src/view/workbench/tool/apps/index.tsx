@@ -11,6 +11,7 @@ import {
 import {
   addCustomApp,
   removeCustomApp,
+  resolveAppLaunch,
 } from "../../../../protocol/generated/client.ts";
 import {
   ProcId,
@@ -27,6 +28,10 @@ import {
 } from "../../../../solid/icons.tsx";
 import { machineStoreBunja } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
+import {
+  workbenchBunja,
+  workbenchTabBunja,
+} from "../../../../state/workbench.ts";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { Button } from "../../../ui/button.tsx";
 import { TextField } from "../../../ui/field.tsx";
@@ -37,6 +42,8 @@ import { requestAppsCatalog } from "./catalog-request.ts";
 
 export function AppsTool() {
   const session = useBunja(rpcSessionBunja);
+  const workbench = useBunja(workbenchBunja);
+  const tab = useBunja(workbenchTabBunja);
   const machines = useBunja(machineStoreBunja);
   const selected = () => machines().selected();
   const info = () => session().daemonInfo();
@@ -59,6 +66,7 @@ export function AppsTool() {
         rpc: session(),
         add: ids.includes(ProcId.AddCustomApp),
         remove: ids.includes(ProcId.RemoveCustomApp),
+        launch: ids.includes(ProcId.ResolveAppLaunch),
       };
     },
     {
@@ -69,7 +77,8 @@ export function AppsTool() {
           a.cacheKey === b.cacheKey &&
           a.rpc === b.rpc &&
           a.add === b.add &&
-          a.remove === b.remove),
+          a.remove === b.remove &&
+          a.launch === b.launch),
     },
   );
 
@@ -102,6 +111,10 @@ export function AppsTool() {
             cacheKey={current.cacheKey}
             add={current.add}
             remove={current.remove}
+            launch={current.launch}
+            openExecute={(title, path) =>
+              workbench().addExecuteTab(tab().paneId, title, path)
+            }
             transport={() => current.rpc.webTransport()}
             isCurrent={() => context() === current}
           />
@@ -115,6 +128,8 @@ function AppsCatalog(props: {
   cacheKey: string;
   add: boolean;
   remove: boolean;
+  launch: boolean;
+  openExecute: (title: string, path: string) => void;
   transport: () => Promise<WebTransport>;
   isCurrent: () => boolean;
 }) {
@@ -182,6 +197,24 @@ function AppsCatalog(props: {
     () => queueMicrotask(refresh),
   );
 
+  function launch(app: AppEntry) {
+    void run(async (transport) => {
+      const result = await resolveAppLaunch(transport, { appId: app.id });
+      if (!current()) return;
+      if (result.type === "unsupported") {
+        setError(result.reason);
+        return;
+      }
+      if (result.args.length || result.cwd !== undefined) {
+        setError(
+          "This version of Execute does not support custom arguments or working directories.",
+        );
+        return;
+      }
+      props.openExecute(app.name, result.exe);
+    });
+  }
+
   function register(request: AddCustomAppReq) {
     void run(async (transport) => {
       const app = await addCustomApp(transport, request);
@@ -247,13 +280,13 @@ function AppsCatalog(props: {
             }}
           />
         </Show>
-      </header>
-      <div {...styles.body()} ref={scrollBody}>
         <Show when={error()}>
           <p role="alert" {...styles.error()}>
             {error()}
           </p>
         </Show>
+      </header>
+      <div {...styles.body()} ref={scrollBody}>
         <Show when={showForm()}>
           <AddAppForm
             busy={busy()}
@@ -330,9 +363,6 @@ function AppsCatalog(props: {
                     {(launch) => (
                       <details {...styles.launchDetails()}>
                         <summary>Launch settings</summary>
-                        <p {...styles.muted()}>
-                          Running apps is not available yet.
-                        </p>
                         <dl {...styles.launchFields()}>
                           <dt>Executable</dt>
                           <dd>
@@ -371,20 +401,32 @@ function AppsCatalog(props: {
                     )}
                   </Show>
                 </div>
-                <Show when={props.remove && app.type === "custom"}>
-                  <IconButton
-                    aria-label={`Remove ${app.name}`}
-                    title={`Remove ${app.name}`}
-                    disabled={busy()}
-                    onClick={() => {
-                      setShowForm(false);
-                      setPendingRemove(app);
-                      scrollToStart();
-                    }}
-                  >
-                    <Trash2 size={15} aria-hidden="true" />
-                  </IconButton>
-                </Show>
+                <div {...styles.actions()}>
+                  <Show when={props.launch}>
+                    <Button
+                      size="sm"
+                      aria-label={`Run ${app.name}`}
+                      disabled={busy()}
+                      onClick={() => launch(app)}
+                    >
+                      Run
+                    </Button>
+                  </Show>
+                  <Show when={props.remove && app.type === "custom"}>
+                    <IconButton
+                      aria-label={`Remove ${app.name}`}
+                      title={`Remove ${app.name}`}
+                      disabled={busy()}
+                      onClick={() => {
+                        setShowForm(false);
+                        setPendingRemove(app);
+                        scrollToStart();
+                      }}
+                    >
+                      <Trash2 size={15} aria-hidden="true" />
+                    </IconButton>
+                  </Show>
+                </div>
               </li>
             )}
           </For>
@@ -503,7 +545,7 @@ function AddAppForm(props: {
           disabled={props.busy}
           onChange={(event) => setLaunch(event.currentTarget.checked)}
         />
-        Save launch settings for later
+        Set custom launch options
       </label>
       <Show when={launch()}>
         <TextField

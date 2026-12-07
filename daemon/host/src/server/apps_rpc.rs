@@ -1,4 +1,6 @@
-use rieul_daemon_core::generated::rpc::{AddCustomAppReq, AppsError, AppsList, RemoveCustomAppReq};
+use rieul_daemon_core::generated::rpc::{
+    AddCustomAppReq, AppsError, AppsList, RemoveCustomAppReq, ResolveAppLaunchReq,
+};
 
 use super::*;
 use crate::apps::{self, AppsFailure};
@@ -33,6 +35,21 @@ impl HostRpcHandler {
             Ok(
                 match apps::list(self.files.as_ref(), self.config_path.clone()).await {
                     Ok(apps) => RpcResponse::ListApps(AppsList { apps }).into(),
+                    Err(error) => apps_error(error),
+                },
+            )
+        })
+    }
+
+    pub(super) fn resolve_app_launch_rpc<'a>(
+        &'a mut self,
+        req: ResolveAppLaunchReq,
+    ) -> RpcHandlerFuture<'a, Result<UnaryRpcOutcome>> {
+        Box::pin(async move {
+            Ok(
+                match apps::resolve_launch(self.files.as_ref(), self.config_path.clone(), req).await
+                {
+                    Ok(plan) => RpcResponse::ResolveAppLaunch(plan).into(),
                     Err(error) => apps_error(error),
                 },
             )

@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use rieul_daemon_core::config::profile_id_for_config_path;
-use rieul_daemon_core::generated::rpc::{AddCustomAppReq, AppArg, AppEntry};
+use rieul_daemon_core::generated::rpc::{
+    AddCustomAppReq, AppArg, AppEntry, AppLaunchResult, ResolveAppLaunchReq,
+};
 use rieul_daemon_core::traits::{FileService, ServiceError};
 use ring::digest::{digest, SHA256};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -145,6 +147,7 @@ fn system_entry_by_identity(
         icon_png: icon_png.filter(|b| valid_icon(b)),
         os_app_id: os_app_id.filter(|id| !id.is_empty() && id.len() <= MAX_APP_NAME),
         extensions,
+        windows_executable_path: None,
     })
 }
 
@@ -278,6 +281,18 @@ impl Registry {
                 Ok(entry)
             })
             .collect()
+    }
+
+    fn find(&self, user: &str, id: &str) -> Result<Option<AppEntry>> {
+        self.db
+            .query_row(
+                "SELECT entry FROM custom_apps WHERE user_scope = ?1 AND id = ?2",
+                params![user, id],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .optional()?
+            .map(|bytes| AppEntry::decode(&bytes).context("decode saved Apps registration"))
+            .transpose()
     }
 
     fn add(&mut self, user: &str, request: AddCustomAppReq) -> Result<AppEntry, AppsFailure> {
@@ -473,6 +488,135 @@ pub(crate) async fn list(
     Ok(catalog(system, custom))
 }
 
+pub(crate) async fn resolve_launch(
+    files: &dyn FileService,
+    config: PathBuf,
+    request: ResolveAppLaunchReq,
+) -> Result<AppLaunchResult, AppsFailure> {
+    let app_id = request.app_id;
+    let (prefix, value) = app_id
+        .split_once(':')
+        .ok_or(AppsFailure::Invalid("Invalid app ID."))?;
+    if !matches!((prefix, value.len()), ("custom", 32) | ("system", 64))
+        || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(AppsFailure::Invalid("Invalid app ID."));
+    }
+
+    let open_files = request.open_files.unwrap_or_default();
+    if open_files.len() > 8 {
+        return Err(AppsFailure::Invalid("Open at most eight files at once."));
+    }
+    for path in &open_files {
+        validate_local_platform_path(path)
+            .map_err(|_| AppsFailure::Invalid("Use absolute local file paths."))?;
+    }
+
+    let user = user_scope(files).await?;
+    let entry = if prefix == "custom" {
+        let scope = digest_id(&user);
+        tokio::task::spawn_blocking(move || Registry::open(&config)?.find(&scope, &app_id))
+            .await
+            .context("join Apps registry reader")??
+    } else {
+        discover_system_apps(&config, &user, async {
+            files
+                .system_apps(user.clone())
+                .await
+                .context("discover system apps")
+        })
+        .await?
+        .into_iter()
+        .take(MAX_SYSTEM_APPS)
+        .find(|row| matches!(row, AppEntry::System { id, .. } if id == &app_id))
+    };
+    if user_scope(files).await? != user {
+        return Err(AppsFailure::Invalid("The active user changed; try again."));
+    }
+    let Some(entry) = entry else {
+        return Err(AppsFailure::NotFound(
+            "This app is no longer in the catalog.",
+        ));
+    };
+    let plan = launch_plan(entry, open_files.clone(), cfg!(windows))?;
+    if let AppLaunchResult::WindowsPe { exe, cwd, .. } = &plan {
+        inspect(files, &user, exe, Some(false)).await?;
+        if let Some(directory) = cwd {
+            inspect(files, &user, directory, Some(true)).await?;
+        }
+        for path in &open_files {
+            inspect(files, &user, path, Some(false)).await?;
+        }
+        if user_scope(files).await? != user {
+            return Err(AppsFailure::Invalid("The active user changed; try again."));
+        }
+    }
+    Ok(plan)
+}
+
+fn launch_plan(
+    entry: AppEntry,
+    open_files: Vec<String>,
+    supports_windows_pe: bool,
+) -> Result<AppLaunchResult, AppsFailure> {
+    fn unsupported(reason: &str) -> AppLaunchResult {
+        AppLaunchResult::Unsupported {
+            reason: reason.into(),
+        }
+    }
+
+    if !supports_windows_pe {
+        return Ok(unsupported(
+            "This app does not have a supported browser runtime.",
+        ));
+    }
+    let (exe, cwd, templates) = match entry {
+        AppEntry::System {
+            windows_executable_path: Some(exe),
+            ..
+        } => (exe, None, Vec::new()),
+        AppEntry::System { .. } => {
+            return Ok(unsupported(
+                "No supported executable was found for this installed app.",
+            ));
+        }
+        AppEntry::Custom {
+            launch: Some(launch),
+            ..
+        } => (
+            launch.executable_path,
+            launch.working_directory,
+            launch.args,
+        ),
+        AppEntry::Custom { path, .. } => (path, None, Vec::new()),
+    };
+    if !Path::new(&exe)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+    {
+        return Ok(unsupported(
+            "This app does not point to a Windows .exe file.",
+        ));
+    }
+
+    // One placeholder consumes at most one input; unplaced files follow the
+    // literal arguments. No response ever contains a shell command line.
+    let mut open_files = open_files.into_iter();
+    let mut args = Vec::with_capacity(templates.len() + open_files.len());
+    for template in templates {
+        match template {
+            AppArg::Literal { value } => args.push(value),
+            AppArg::InputFile {} => args.extend(open_files.next()),
+        }
+    }
+    args.extend(open_files);
+    if args.iter().map(String::len).sum::<usize>() > 8192 {
+        return Err(AppsFailure::Invalid("Application arguments are too large."));
+    }
+    Ok(AppLaunchResult::WindowsPe { exe, args, cwd })
+}
+
 pub(crate) async fn add(
     files: &dyn FileService,
     config: PathBuf,
@@ -628,6 +772,86 @@ mod tests {
             [system]
         );
         assert_eq!(std::fs::read(file).unwrap(), b"app");
+    }
+
+    #[test]
+    fn windows_launch_uses_verified_entrypoint_not_the_install_path() {
+        let id = format!("system:{}", digest_id("fixture"));
+        let entry = |windows_executable_path| AppEntry::System {
+            id: id.clone(),
+            name: "Fixture".into(),
+            path: Some(r"C:\Apps\Uninstall.exe".into()),
+            icon_png: None,
+            os_app_id: None,
+            extensions: vec![],
+            windows_executable_path,
+        };
+        assert!(matches!(
+            launch_plan(entry(None), vec![], true).unwrap(),
+            AppLaunchResult::Unsupported { .. }
+        ));
+        let exe = r"C:\Apps\Fixture.EXE";
+        assert_eq!(
+            launch_plan(entry(Some(exe.into())), vec![], true).unwrap(),
+            AppLaunchResult::WindowsPe {
+                exe: exe.into(),
+                args: vec![],
+                cwd: None,
+            }
+        );
+        assert!(matches!(
+            launch_plan(entry(Some(exe.into())), vec![], false).unwrap(),
+            AppLaunchResult::Unsupported { .. }
+        ));
+    }
+
+    #[test]
+    fn launch_args_keep_literals_and_native_open_paths_separate() {
+        let exe = r"C:\Fixture\App.exe";
+        let cwd = r"C:\Fixture\Documents";
+        let entry = AppEntry::Custom {
+            id: "custom:fixture".into(),
+            name: "Fixture".into(),
+            path: r"C:\Fixture".into(),
+            icon_png: None,
+            launch: Some(CustomAppLaunch {
+                executable_path: exe.into(),
+                working_directory: Some(cwd.into()),
+                args: vec![
+                    AppArg::Literal {
+                        value: "--read only".into(),
+                    },
+                    AppArg::InputFile {},
+                    AppArg::Literal {
+                        value: "--label=foo & bar".into(),
+                    },
+                ],
+            }),
+            extensions: vec![],
+        };
+        let a = r"C:\Fixture\a file.txt";
+        let b = r"C:\Fixture\b file.txt";
+        assert_eq!(
+            launch_plan(entry.clone(), vec![a.into(), b.into()], true).unwrap(),
+            AppLaunchResult::WindowsPe {
+                exe: exe.into(),
+                args: vec![
+                    "--read only".into(),
+                    a.into(),
+                    "--label=foo & bar".into(),
+                    b.into()
+                ],
+                cwd: Some(cwd.into()),
+            }
+        );
+        assert_eq!(
+            launch_plan(entry, vec![], true).unwrap(),
+            AppLaunchResult::WindowsPe {
+                exe: exe.into(),
+                args: vec!["--read only".into(), "--label=foo & bar".into()],
+                cwd: Some(cwd.into()),
+            }
+        );
     }
 
     #[test]

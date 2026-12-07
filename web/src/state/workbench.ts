@@ -17,6 +17,7 @@ export type WorkbenchTool =
   | "apps"
   | "desktop"
   | "daemon"
+  | "execute"
   | "files"
   | "processes"
   | "terminal"
@@ -43,6 +44,7 @@ export interface WorkbenchTab {
   daemonManagementPage?: DaemonManagementPage;
   dirty?: boolean;
   desktopDisplayId?: string;
+  executePath?: string;
   filesView?: WorkbenchFilesView;
   id: string;
   previousActiveTabId?: string;
@@ -337,6 +339,11 @@ export const workbenchBunja = bunja(() => {
   function openTerminalTab(config: WorkbenchTerminalTabConfig = {}) {
     const tab = createTerminalTab(config);
     updateState((current) => openTabInActivePane(current, tab));
+  }
+
+  function addExecuteTab(paneId: string, title: string, executePath: string) {
+    const tab = { ...createWorkbenchTab("execute"), title, executePath };
+    updateState((current) => openTabInPane(current, paneId, tab));
   }
 
   function openFilesTab(config: WorkbenchFilesTabConfig = {}) {
@@ -758,6 +765,7 @@ export const workbenchBunja = bunja(() => {
     removePane,
     addDaemonTab,
 
+    addExecuteTab,
     addFilesTab,
     addProcessesTab,
     addWindowsTab,
@@ -1247,6 +1255,8 @@ function titleForTool(tool: WorkbenchTool): string {
       return "Screen";
     case "daemon":
       return "Daemon";
+    case "execute":
+      return "Execute";
     case "files":
       return "Files";
     case "processes":

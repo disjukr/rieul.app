@@ -27,6 +27,39 @@ proc AddCustomApp = AddCustomAppReq -> AppEntry throws AppsError
 @ stream - unary
 proc RemoveCustomApp = RemoveCustomAppReq -> void throws AppsError
 
+@ description
+| Resolves a catalog ID for the active user without running it on the daemon.
+| The client chooses a runtime by result kind and may decline unsupported launches.
+@ id - 124
+@ stream - unary
+proc ResolveAppLaunch = ResolveAppLaunchReq -> AppLaunchResult throws AppsError
+
+struct ResolveAppLaunchReq {
+  @ id - 1
+  appId: string,
+  @ description - Optional native Files paths to open, in argument order.
+  @ id - 2
+  openFiles?: string[],
+}
+
+union AppLaunchResult {
+  @ id - 1
+  WindowsPe(
+    @ id - 1
+    exe: string,
+    @ id - 2
+    args: string[],
+    @ description - Defaults to the executable's containing directory when omitted.
+    @ id - 3
+    cwd?: string,
+  ),
+  @ id - 2
+  Unsupported(
+    @ id - 1
+    reason: string,
+  ),
+}
+
 struct AppsList {
   @ id - 1
   apps: AppEntry[],
@@ -47,6 +80,9 @@ union AppEntry {
     osAppId?: string,
     @ id - 6
     extensions: string[],
+    @ description - Verified launcher path, distinct from install location or icon metadata.
+    @ id - 7
+    windowsExecutablePath?: string,
   ),
   @ id - 2
   Custom(
@@ -66,7 +102,7 @@ union AppEntry {
 }
 
 @ description
-| Metadata for future client-side execution; not a daemon launch command.
+| Metadata for client-side execution; not a daemon launch command.
 | Each argument is separate. InputFile stands for one guest-visible file
 | path, never a shell interpolation or a host command line.
 struct CustomAppLaunch {

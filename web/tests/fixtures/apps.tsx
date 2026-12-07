@@ -9,6 +9,10 @@ import {
   type AppEntry,
   decodeAddCustomAppReqValue,
   decodeRemoveCustomAppReqValue,
+  decodeReadFileReqValue,
+  decodeResolveAppLaunchReqValue,
+  encodeAppLaunchResultValue,
+  encodeReadFileChunkValue,
   encodeAppEntryValue,
   encodeAppsListValue,
 } from "../../src/protocol/generated/rpc.ts";
@@ -23,6 +27,7 @@ import {
 } from "../../src/state/rpc-session.ts";
 import View from "../../src/view/index.tsx";
 import { rpcSessionStub } from "../helpers/rpc-session.ts";
+import { executable } from "./execute-program.ts";
 import { TestBunjaStoreProvider } from "./bunja-store.tsx";
 
 const key = "fixture-custom-apps";
@@ -50,6 +55,8 @@ const sampleApps: AppEntry[] = new URLSearchParams(location.search).has("many")
     }))
   : [];
 const catalogBehavior = new URLSearchParams(location.search).get("catalog");
+const withLaunch = new URLSearchParams(location.search).has("launch");
+const launches: string[] = [];
 const methods: number[] = [];
 const packaged: AppEntry = {
   type: "system",
@@ -58,7 +65,10 @@ const packaged: AppEntry = {
   osAppId: "Example.Viewer_publisher",
   extensions: [],
 };
-Object.assign(window, { fixtureAppMethods: methods });
+Object.assign(window, {
+  fixtureAppMethods: methods,
+  fixtureAppLaunches: launches,
+});
 const transport = {
   async createBidirectionalStream() {
     let reader!: ReadableStreamDefaultController<Uint8Array>;
@@ -81,6 +91,7 @@ const transport = {
             methods.push(proc);
           }
           let payload: Uint8Array | undefined;
+          let kind = ReqResMessageKind.ResponseUnaryOk;
           if (proc === ProcId.ListApps) {
             if (catalogBehavior === "changed") {
               await new Promise<void>((resolve) => {
@@ -98,6 +109,52 @@ const transport = {
             payload = encodeCbor(
               encodeAppsListValue({
                 apps: [editor, packaged, ...sampleApps, ...custom],
+              }),
+            );
+          } else if (
+            proc === ProcId.ResolveAppLaunch &&
+            request.payload &&
+            withLaunch
+          ) {
+            const { appId } = decodeResolveAppLaunchReqValue(
+              decodeCbor(request.payload),
+            );
+            launches.push(appId);
+            payload = encodeCbor(
+              encodeAppLaunchResultValue(
+                appId === system.id
+                  ? { type: "windowsPe", exe: system.path!, args: [] }
+                  : appId === packaged.id
+                    ? {
+                        type: "unsupported",
+                        reason: "Packaged apps are not supported.",
+                      }
+                    : {
+                        type: "windowsPe",
+                        exe: system.path!,
+                        args: ["--custom"],
+                      },
+              ),
+            );
+          } else if (
+            proc === ProcId.ReadFile &&
+            request.payload &&
+            withLaunch
+          ) {
+            const {
+              path,
+              offset = 0,
+              length,
+            } = decodeReadFileReqValue(decodeCbor(request.payload));
+            if (path !== system.path) throw new Error("Unexpected launch path");
+            kind = ReqResMessageKind.ResponseStreamStart;
+            payload = encodeCbor(
+              encodeReadFileChunkValue({
+                offset,
+                bytes: executable.subarray(
+                  offset,
+                  length === undefined ? undefined : offset + length,
+                ),
               }),
             );
           } else if (proc === ProcId.AddCustomApp && request.payload) {
@@ -120,11 +177,7 @@ const transport = {
           } else {
             throw new Error("Unexpected fixture procedure: " + proc);
           }
-          reader.enqueue(
-            encodeReqResMessageSequence([
-              { kind: ReqResMessageKind.ResponseUnaryOk, payload },
-            ]),
-          );
+          reader.enqueue(encodeReqResMessageSequence([{ kind, payload }]));
           reader.close();
         },
       }),
@@ -142,7 +195,12 @@ const session = rpcSessionStub({
       os: "windows",
       supportedProcIds: old
         ? []
-        : [ProcId.ListApps, ProcId.AddCustomApp, ProcId.RemoveCustomApp],
+        : [
+            ProcId.ListApps,
+            ProcId.AddCustomApp,
+            ProcId.RemoveCustomApp,
+            ...(withLaunch ? [ProcId.ResolveAppLaunch] : []),
+          ],
       startedAtMs: 0,
       serverTimeMs: 0,
     },
