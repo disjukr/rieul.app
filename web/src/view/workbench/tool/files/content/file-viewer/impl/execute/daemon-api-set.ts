@@ -13,10 +13,11 @@ export async function daemonApiSetSchema(
   info: DaemonInfo | undefined,
   machine: number,
 ): Promise<Uint8Array | undefined> {
+  // The Windows-only RPC is the capability signal. DaemonInfo.os is a
+  // display string (for example, "Windows 11 Pro ..."), not a platform ID.
   if (
-    info?.os !== "windows" ||
     machine !== peMachineAmd64 ||
-    !info.supportedProcIds.includes(ProcId.GetWindowsApiSetSchema)
+    !info?.supportedProcIds.includes(ProcId.GetWindowsApiSetSchema)
   )
     return undefined;
 

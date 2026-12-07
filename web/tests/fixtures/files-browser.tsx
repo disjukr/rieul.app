@@ -23,7 +23,8 @@ const withRegistry = query.has("registry");
 const supportsRegistry = withRegistry && !query.has("without-registry-support");
 const infoUnavailable = query.has("without-daemon-info");
 const withApiSet = query.has("api-set");
-const supportsApiSet = withApiSet && !query.has("without-api-set-support");
+const supportsApiSet =
+  windowsPaths && withApiSet && !query.has("without-api-set-support");
 const apiSetBehavior = query.get("api-set");
 // Synthetic v6 table for api-ms-win-test-rieul-fixture-l1-1-0 → kernel32.dll.
 const apiSetSchema = Uint8Array.from(
@@ -192,7 +193,7 @@ const lookupPath = (path: string) =>
 const daemonInfo = {
   instanceId: "fixture",
   version: "fixture",
-  os: windowsPaths ? "windows" : "macos",
+  os: windowsPaths ? "Windows 11 Pro 64bit 25H2 build 26200.9974" : "macOS",
   supportedProcIds: [
     ...(supportsRegistry ? [ProcId.ReadWindowsRegistryValue] : []),
     ...(supportsApiSet ? [ProcId.GetWindowsApiSetSchema] : []),
