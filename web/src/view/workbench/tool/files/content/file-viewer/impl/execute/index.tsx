@@ -13,7 +13,7 @@ type ExecutableState =
   | {
       phase: "ready";
       fileSystem: ExecuteFileSystem;
-      shortcuts: { path: string; label: string }[];
+      shortcut: { path: string; label: string };
     };
 
 export default function ExecuteFileViewer() {
@@ -59,7 +59,7 @@ export default function ExecuteFileViewer() {
           webTransport,
           signal,
         }),
-        shortcuts: [{ path, label: name }],
+        shortcut: { path, label: name },
       });
     })().catch((error: unknown) => {
       if (!signal.aborted) {
@@ -103,7 +103,8 @@ export default function ExecuteFileViewer() {
             <ExecuteDesktop
               assetsURL={`${import.meta.env.BASE_URL}execute-runtime/`}
               fileSystem={ready()!.fileSystem}
-              shortcuts={ready()!.shortcuts}
+              shortcuts={[ready()!.shortcut]}
+              autoRun={ready()!.shortcut.path}
               onError={(error) => setLaunchError(error.message)}
               onOutput={(chunk) => {
                 const text = decoder.decode(chunk, { stream: true });

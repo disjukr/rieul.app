@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const fixture = "/tests/fixtures/files-browser.html?execute";
 
-test("Files runs the selected PE in the same tab only when the shortcut is launched", async ({
+test("Files runs the selected PE in the same tab and reruns it on reload", async ({
   page,
   context,
 }) => {
@@ -25,21 +25,18 @@ test("Files runs the selected PE in the same tab only when the shortcut is launc
   const viewer = page.getByRole("region", { name: "Execute viewer" });
   const shortcut = viewer.getByRole("button", { name: "HELLO.EXE" });
   await expect(shortcut).toBeVisible();
-  expect(wasm).toEqual([]);
   expect(context.pages()).toEqual([page]);
   await expect(page.getByRole("tab")).toHaveCount(1);
 
-  await shortcut.press("Enter");
-  await expect(viewer.getByLabel("Program output")).toContainText(
-    "Hello from the Rieul Execute fixture!",
-  );
+  const output = viewer.getByLabel("Program output");
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
   expect(wasm.some((url) => url.endsWith("/process.wasm"))).toBe(true);
   await expect(viewer.getByRole("alert")).toHaveCount(0);
   expect(errors).toEqual([]);
 
   await page.reload();
   await expect(shortcut).toBeVisible();
-  await expect(viewer.getByLabel("Program output")).toHaveCount(0);
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(page.getByRole("grid", { name: "Files" })).toBeVisible();
 });
@@ -78,6 +75,8 @@ test("the production build is isolated and serves Execute WASM, workers, and not
   const notice = await request.get(`${base}/execute-runtime/licenses/LICENSE`);
   expect(notice.ok()).toBe(true);
   expect(await notice.text()).toContain("MIT License");
+  const source = await request.get(`${base}/execute-source.txt`);
+  expect(await source.text()).toContain("lib-v0.1.2");
 });
 
 test.describe("touch layout", () => {
@@ -87,17 +86,11 @@ test.describe("touch layout", () => {
     hasTouch: true,
   });
 
-  test("a double tap on the Execute shortcut launches the file", async ({
+  test("Execute auto-runs on a touch-sized viewport", async ({
     page,
   }) => {
     await page.goto(fixture);
-    // Open with keyboard to isolate touch behavior inside the executable viewer.
     await page.getByRole("row", { name: /HELLO\.EXE/ }).press("Enter");
-    const shortcut = page
-      .getByRole("region", { name: "Execute viewer" })
-      .getByRole("button", { name: "HELLO.EXE", exact: true });
-    await shortcut.tap();
-    await shortcut.tap();
     await expect(page.getByLabel("Program output")).toContainText(
       "Hello from the Rieul Execute fixture!",
     );
@@ -116,8 +109,7 @@ for (const platform of ["macOS", "Windows"]) {
       exact: true,
     });
     await expect(shortcut).toBeVisible();
-    await shortcut.press("Enter");
-    await expect(viewer.getByLabel("Program output")).toContainText(
+      await expect(viewer.getByLabel("Program output")).toContainText(
       "Sidecar DLL returned 42!",
     );
     await expect(viewer.getByLabel("Program output")).toContainText(
