@@ -3,6 +3,7 @@ import { ProcId, procs } from "./generated/rpc.ts";
 export const rpcCategories = [
   { id: "screen", label: "Screen" },
   { id: "files", label: "Files" },
+  { id: "windowsRegistry", label: "Windows registry" },
   { id: "apps", label: "Apps" },
   { id: "sockets", label: "Sockets" },
   { id: "terminal", label: "Terminal" },
@@ -40,6 +41,10 @@ export const rpcCategoryById: Record<ProcId, RpcCategoryId> = {
   [ProcId.SubscribeRoots]: "files",
   [ProcId.SubscribeDirectory]: "files",
   [ProcId.ReadFile]: "files",
+  [ProcId.ReadFiles]: "files",
+  [ProcId.ReadWindowsRegistryValue]: "windowsRegistry",
+  [ProcId.WriteWindowsRegistryValue]: "windowsRegistry",
+  [ProcId.ReadWindowsRegistryValues]: "windowsRegistry",
   [ProcId.WriteFile]: "files",
   [ProcId.CreateNodes]: "files",
   [ProcId.RenamePaths]: "files",

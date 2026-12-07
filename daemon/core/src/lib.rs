@@ -18,3 +18,4 @@ pub mod local_update;
 pub mod desktop_stripe;
 
 pub mod desktop_hevc;
+pub mod windows_registry;

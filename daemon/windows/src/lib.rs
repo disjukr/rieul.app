@@ -8,6 +8,7 @@ pub mod process_sockets;
 #[cfg(windows)]
 pub mod service;
 pub mod terminal_ipc;
+mod registry;
 pub mod user_process;
 #[cfg(windows)]
 #[doc(hidden)]

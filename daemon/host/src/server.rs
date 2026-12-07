@@ -2,11 +2,14 @@ mod bidi;
 mod cluster_rpc;
 #[cfg(any(windows, target_os = "macos"))]
 mod apps_rpc;
+#[cfg(any(windows, test))]
+mod windows_registry_rpc;
 #[cfg(any(windows, target_os = "macos"))]
 mod process_icons;
 mod daemon_name_rpc;
 mod desktop_rpc;
 mod promotion_rpc;
+mod read_files;
 mod resolve_host;
 mod socket_proxy;
 mod udp_proxy;
@@ -1292,6 +1295,7 @@ fn build_rpc_handlers(
         .subscribe_roots(HostRpcHandler::subscribe_roots_rpc)
         .subscribe_directory(HostRpcHandler::subscribe_directory_rpc)
         .read_file(HostRpcHandler::read_file_rpc)
+        .read_files(HostRpcHandler::read_files_rpc)
         .write_file(HostRpcHandler::write_file_rpc)
         .create_nodes(HostRpcHandler::create_nodes_rpc)
         .rename_paths(HostRpcHandler::rename_paths_rpc)
@@ -1343,6 +1347,14 @@ fn build_rpc_handlers(
             .add_custom_app(HostRpcHandler::add_custom_app_rpc)
             .remove_custom_app(HostRpcHandler::remove_custom_app_rpc)
             .get_process_icons(HostRpcHandler::get_process_icons_rpc);
+    }
+
+    #[cfg(windows)]
+    {
+        handlers = handlers
+            .read_windows_registry_value(HostRpcHandler::read_windows_registry_value_rpc)
+            .write_windows_registry_value(HostRpcHandler::write_windows_registry_value_rpc)
+            .read_windows_registry_values(HostRpcHandler::read_windows_registry_values_rpc);
     }
 
     if crate::cluster::runtime::ENROLLMENT_SUPPORTED {
@@ -1653,8 +1665,11 @@ async fn handle_reqres_stream(
         | ReqResMessage::RequestStreamStart { proc_id, .. } => Some(*proc_id),
         _ => None,
     };
-    let protected_work =
-        proc_id.is_some_and(|id| !is_server_stream_proc(id) || id == ProcId::ReadFile.as_u64());
+    let protected_work = proc_id.is_some_and(|id| {
+        !is_server_stream_proc(id)
+            || id == ProcId::ReadFile.as_u64()
+            || id == ProcId::ReadFiles.as_u64()
+    });
     let _work_guard = if protected_work {
         match admission.enter() {
             Some(guard) => Some(guard),
@@ -4614,6 +4629,23 @@ async fn dispatch_unary_rpc(
             proc_id,
             RpcErrorCode::BadMessage,
             "ResolveHost request exceeds size or nesting limits",
+        )]);
+    }
+    if matches!(
+        ProcId::from_u64(proc_id),
+        Some(
+            ProcId::ReadWindowsRegistryValue
+                | ProcId::WriteWindowsRegistryValue
+                | ProcId::ReadWindowsRegistryValues
+        )
+    ) && payload.as_deref().is_some_and(|bytes| {
+        bytes.len() > rieul_daemon_core::windows_registry::MAX_REQUEST_BYTES
+            || !cluster_rpc::bounded_payload(bytes)
+    }) {
+        return Ok(vec![generic_error_message(
+            proc_id,
+            RpcErrorCode::BadMessage,
+            "Windows registry request exceeds size or nesting limits",
         )]);
     }
     let request = match RpcRequest::decode(proc_id, payload.as_deref()) {

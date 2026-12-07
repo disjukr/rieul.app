@@ -132,6 +132,10 @@ import {
   getProcessIconsProc,
   resolveAppLaunchProc,
   resolveHostProc,
+  readWindowsRegistryValueProc,
+  writeWindowsRegistryValueProc,
+  readWindowsRegistryValuesProc,
+  readFilesProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -245,6 +249,10 @@ import type {
   ReadClusterJoinHistoryReq,
   ReadFileChunk,
   ReadFileReq,
+  ReadFilesEvent,
+  ReadFilesReq,
+  ReadWindowsRegistryValuesReq,
+  ReadWindowsRegistryValuesRes,
   RemoveAgentProjectReq,
   RemoveClientReq,
   RemoveClusterMemberReq,
@@ -298,10 +306,13 @@ import type {
   UpdateScheduleReq,
   UpdateStatus,
   WindowDetailEvent,
+  WindowsRegistryValue,
+  WindowsRegistryValueRef,
   WindowsTableEvent,
   WriteFileReq,
   WriteFileResult,
   WriteTerminalInputReq,
+  WriteWindowsRegistryValueReq,
 } from "./rpc.ts";
 
 export function getDaemonInfo(transport: WebTransport): Promise<DaemonInfo> {
@@ -794,4 +805,20 @@ export function resolveAppLaunch(transport: WebTransport, request: ResolveAppLau
 
 export function resolveHost(transport: WebTransport, request: ResolveHostReq): Promise<ResolveHostRes> {
   return callUnary(transport, resolveHostProc, request);
+}
+
+export function readWindowsRegistryValue(transport: WebTransport, request: WindowsRegistryValueRef): Promise<WindowsRegistryValue> {
+  return callUnary(transport, readWindowsRegistryValueProc, request);
+}
+
+export function writeWindowsRegistryValue(transport: WebTransport, request: WriteWindowsRegistryValueReq): Promise<undefined> {
+  return callUnary(transport, writeWindowsRegistryValueProc, request);
+}
+
+export function readWindowsRegistryValues(transport: WebTransport, request: ReadWindowsRegistryValuesReq): Promise<ReadWindowsRegistryValuesRes> {
+  return callUnary(transport, readWindowsRegistryValuesProc, request);
+}
+
+export function readFiles(transport: WebTransport, request: ReadFilesReq): AsyncGenerator<ReadFilesEvent> {
+  return callServerStream(transport, readFilesProc, request);
 }

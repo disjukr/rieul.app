@@ -293,3 +293,40 @@ union UserTerminalCloseReason {
   @ id - 2
   UserProcessShuttingDown(),
 }
+
+@ description
+| Reads or writes explicit registry values in the active Windows user helper.
+| The public request and result schemas are carried as bounded CBOR payloads.
+@ id - 18
+@ stream - unary
+@ server - user
+@ client - system
+proc OperateUserWindowsRegistry = UserWindowsRegistryReq -> UserWindowsRegistryRes throws IpcProcError
+
+union UserWindowsRegistryReq {
+  @ id - 1
+  ReadValues(
+    @ id - 1
+    request: bytes,
+  ),
+  @ id - 2
+  WriteValue(
+    @ id - 1
+    request: bytes,
+  ),
+}
+
+union UserWindowsRegistryRes {
+  @ id - 1
+  ReadValues(
+    @ id - 1
+    result: bytes,
+  ),
+  @ id - 2
+  Written(),
+  @ id - 3
+  Failed(
+    @ id - 1
+    error: bytes,
+  ),
+}

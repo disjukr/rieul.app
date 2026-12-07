@@ -126,7 +126,69 @@ export enum ProcId {
   GetProcessIcons = 123,
   ResolveAppLaunch = 124,
   ResolveHost = 125,
+  ReadWindowsRegistryValue = 126,
+  WriteWindowsRegistryValue = 127,
+  ReadWindowsRegistryValues = 128,
+  ReadFiles = 129,
 }
+
+export enum WindowsRegistryHive {
+  ClassesRoot = 1,
+  CurrentUser = 2,
+  LocalMachine = 3,
+  Users = 4,
+  CurrentConfig = 5,
+}
+
+export enum WindowsRegistryView {
+  View32 = 32,
+  View64 = 64,
+}
+
+export interface WindowsRegistryValueRef {
+  hive: WindowsRegistryHive;
+  key: string;
+  name: string;
+  view: WindowsRegistryView;
+}
+
+export interface WindowsRegistryValue {
+  type: number;
+  bytes: Uint8Array;
+}
+
+export interface WriteWindowsRegistryValueReq {
+  target: WindowsRegistryValueRef;
+  value: WindowsRegistryValue;
+}
+
+export interface ReadWindowsRegistryValuesReq {
+  targets: WindowsRegistryValueRef[];
+}
+
+export interface ReadWindowsRegistryValuesRes {
+  items: WindowsRegistryReadItem[];
+}
+
+export interface WindowsRegistryReadItem {
+  index: number;
+  result: WindowsRegistryReadResult;
+}
+
+export type WindowsRegistryReadResult =
+  | { type: "found"; value: WindowsRegistryValue }
+  | { type: "failed"; error: WindowsRegistryError }
+;
+
+export type WindowsRegistryError =
+  | { type: "invalid"; message: string }
+  | { type: "missingKey"; message: string }
+  | { type: "missingValue"; message: string }
+  | { type: "accessDenied"; message: string }
+  | { type: "limitExceeded"; message: string }
+  | { type: "unavailable"; message: string }
+  | { type: "failed"; message: string }
+;
 
 export interface SubscribeWindowDetailReq {
   windowId: string;
@@ -709,6 +771,26 @@ export interface ReadFileReq {
   offset?: number;
   length?: number;
 }
+
+export interface ReadFilesReq {
+  items: ReadFileReq[];
+}
+
+export type ReadFilesEvent =
+  | { type: "chunk"; index: number; offset: number; bytes: Uint8Array }
+  | { type: "complete"; index: number }
+  | { type: "failed"; index: number; error: ReadFilesItemError }
+;
+
+export type ReadFilesItemError =
+  | { type: "readError"; error: ReadFileError }
+  | { type: "budgetExceeded" }
+  | { type: "invalidRange" }
+;
+
+export type ReadFilesError =
+  | { type: "invalidBatch"; message: string }
+;
 
 export interface SubscribeDirectoryReq {
   path: string;
@@ -4032,6 +4114,54 @@ export const resolveHostProc: ProcCodec<ResolveHostReq, ResolveHostRes, ResolveH
   decodeError: decodeResolveHostErrorValue,
 };
 
+export const readWindowsRegistryValueProc: ProcCodec<WindowsRegistryValueRef, WindowsRegistryValue, WindowsRegistryError> = {
+  id: ProcId.ReadWindowsRegistryValue,
+  name: "ReadWindowsRegistryValue",
+  stream: "unary",
+  requestType: "WindowsRegistryValueRef",
+  responseType: "WindowsRegistryValue",
+  errorType: "WindowsRegistryError",
+  encodeRequest: encodeWindowsRegistryValueRefValue,
+  decodeResponse: decodeWindowsRegistryValueValue,
+  decodeError: decodeWindowsRegistryErrorValue,
+};
+
+export const writeWindowsRegistryValueProc: ProcCodec<WriteWindowsRegistryValueReq, undefined, WindowsRegistryError> = {
+  id: ProcId.WriteWindowsRegistryValue,
+  name: "WriteWindowsRegistryValue",
+  stream: "unary",
+  requestType: "WriteWindowsRegistryValueReq",
+  responseType: "void",
+  errorType: "WindowsRegistryError",
+  encodeRequest: encodeWriteWindowsRegistryValueReqValue,
+  decodeResponse: decodeVoidValue,
+  decodeError: decodeWindowsRegistryErrorValue,
+};
+
+export const readWindowsRegistryValuesProc: ProcCodec<ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsRegistryError> = {
+  id: ProcId.ReadWindowsRegistryValues,
+  name: "ReadWindowsRegistryValues",
+  stream: "unary",
+  requestType: "ReadWindowsRegistryValuesReq",
+  responseType: "ReadWindowsRegistryValuesRes",
+  errorType: "WindowsRegistryError",
+  encodeRequest: encodeReadWindowsRegistryValuesReqValue,
+  decodeResponse: decodeReadWindowsRegistryValuesResValue,
+  decodeError: decodeWindowsRegistryErrorValue,
+};
+
+export const readFilesProc: ProcCodec<ReadFilesReq, ReadFilesEvent, ReadFilesError> = {
+  id: ProcId.ReadFiles,
+  name: "ReadFiles",
+  stream: "server",
+  requestType: "ReadFilesReq",
+  responseType: "ReadFilesEvent",
+  errorType: "ReadFilesError",
+  encodeRequest: encodeReadFilesReqValue,
+  decodeResponse: decodeReadFilesEventValue,
+  decodeError: decodeReadFilesErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4156,7 +4286,235 @@ export const procs = {
   [ProcId.GetProcessIcons]: getProcessIconsProc,
   [ProcId.ResolveAppLaunch]: resolveAppLaunchProc,
   [ProcId.ResolveHost]: resolveHostProc,
+  [ProcId.ReadWindowsRegistryValue]: readWindowsRegistryValueProc,
+  [ProcId.WriteWindowsRegistryValue]: writeWindowsRegistryValueProc,
+  [ProcId.ReadWindowsRegistryValues]: readWindowsRegistryValuesProc,
+  [ProcId.ReadFiles]: readFilesProc,
 } as const;
+
+export function encodeWindowsRegistryHiveValue(value: WindowsRegistryHive): CborValue {
+  return integer(value);
+}
+
+export function decodeWindowsRegistryHiveValue(value: CborValue): WindowsRegistryHive {
+  const id = integer(value);
+  if (![1, 2, 3, 4, 5].includes(id)) throw new Error(`unknown WindowsRegistryHive variant ${id}`);
+  return id as WindowsRegistryHive;
+}
+
+export function encodeWindowsRegistryViewValue(value: WindowsRegistryView): CborValue {
+  return integer(value);
+}
+
+export function decodeWindowsRegistryViewValue(value: CborValue): WindowsRegistryView {
+  const id = integer(value);
+  if (![32, 64].includes(id)) throw new Error(`unknown WindowsRegistryView variant ${id}`);
+  return id as WindowsRegistryView;
+}
+
+export function encodeWindowsRegistryValueRefValue(value: WindowsRegistryValueRef): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, encodeWindowsRegistryHiveValue(required(value.hive, "WindowsRegistryValueRef.hive")));
+  fields.set(2, text(required(value.key, "WindowsRegistryValueRef.key")));
+  fields.set(3, text(required(value.name, "WindowsRegistryValueRef.name")));
+  fields.set(4, encodeWindowsRegistryViewValue(required(value.view, "WindowsRegistryValueRef.view")));
+  return fields;
+}
+
+export function decodeWindowsRegistryValueRefValue(value: CborValue): WindowsRegistryValueRef {
+  const fields = expectMap(value);
+  return {
+    hive: fieldOrDefault(fields.get(1), (value) => decodeWindowsRegistryHiveValue(value), () => WindowsRegistryHive.ClassesRoot),
+    key: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+    name: fieldOrDefault(fields.get(3), (value) => textValue(value), () => ""),
+    view: fieldOrDefault(fields.get(4), (value) => decodeWindowsRegistryViewValue(value), () => WindowsRegistryView.View32),
+  };
+}
+
+export function encodeWindowsRegistryValueValue(value: WindowsRegistryValue): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, u53(required(value.type, "WindowsRegistryValue.type")));
+  fields.set(2, bytes(required(value.bytes, "WindowsRegistryValue.bytes")));
+  return fields;
+}
+
+export function decodeWindowsRegistryValueValue(value: CborValue): WindowsRegistryValue {
+  const fields = expectMap(value);
+  return {
+    type: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+    bytes: fieldOrDefault(fields.get(2), (value) => bytesValue(value), () => new Uint8Array()),
+  };
+}
+
+export function encodeWriteWindowsRegistryValueReqValue(value: WriteWindowsRegistryValueReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, encodeWindowsRegistryValueRefValue(required(value.target, "WriteWindowsRegistryValueReq.target")));
+  fields.set(2, encodeWindowsRegistryValueValue(required(value.value, "WriteWindowsRegistryValueReq.value")));
+  return fields;
+}
+
+export function decodeWriteWindowsRegistryValueReqValue(value: CborValue): WriteWindowsRegistryValueReq {
+  const fields = expectMap(value);
+  return {
+    target: fieldOrDefault(fields.get(1), (value) => decodeWindowsRegistryValueRefValue(value), () => defaultWindowsRegistryValueRef()),
+    value: fieldOrDefault(fields.get(2), (value) => decodeWindowsRegistryValueValue(value), () => defaultWindowsRegistryValue()),
+  };
+}
+
+export function encodeReadWindowsRegistryValuesReqValue(value: ReadWindowsRegistryValuesReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, required(value.targets, "ReadWindowsRegistryValuesReq.targets").map((item) => encodeWindowsRegistryValueRefValue(item)));
+  return fields;
+}
+
+export function decodeReadWindowsRegistryValuesReqValue(value: CborValue): ReadWindowsRegistryValuesReq {
+  const fields = expectMap(value);
+  return {
+    targets: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => decodeWindowsRegistryValueRefValue(item)), () => []),
+  };
+}
+
+export function encodeReadWindowsRegistryValuesResValue(value: ReadWindowsRegistryValuesRes): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, required(value.items, "ReadWindowsRegistryValuesRes.items").map((item) => encodeWindowsRegistryReadItemValue(item)));
+  return fields;
+}
+
+export function decodeReadWindowsRegistryValuesResValue(value: CborValue): ReadWindowsRegistryValuesRes {
+  const fields = expectMap(value);
+  return {
+    items: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => decodeWindowsRegistryReadItemValue(item)), () => []),
+  };
+}
+
+export function encodeWindowsRegistryReadItemValue(value: WindowsRegistryReadItem): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, u53(required(value.index, "WindowsRegistryReadItem.index")));
+  fields.set(2, encodeWindowsRegistryReadResultValue(required(value.result, "WindowsRegistryReadItem.result")));
+  return fields;
+}
+
+export function decodeWindowsRegistryReadItemValue(value: CborValue): WindowsRegistryReadItem {
+  const fields = expectMap(value);
+  return {
+    index: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+    result: fieldOrDefault(fields.get(2), (value) => decodeWindowsRegistryReadResultValue(value), () => defaultWindowsRegistryReadResult()),
+  };
+}
+
+export function encodeWindowsRegistryReadResultValue(value: WindowsRegistryReadResult): CborValue {
+  switch (value.type) {
+    case "found": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, encodeWindowsRegistryValueValue(required(value.value, "WindowsRegistryReadResult.Found.value")));
+      return [1, fields];
+    }
+    case "failed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, encodeWindowsRegistryErrorValue(required(value.error, "WindowsRegistryReadResult.Failed.error")));
+      return [2, fields];
+    }
+  }
+}
+
+export function decodeWindowsRegistryReadResultValue(value: CborValue): WindowsRegistryReadResult {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "found",
+        value: fieldOrDefault(fields.get(1), (value) => decodeWindowsRegistryValueValue(value), () => defaultWindowsRegistryValue()),
+      };
+    case 2:
+      return {
+        type: "failed",
+        error: fieldOrDefault(fields.get(1), (value) => decodeWindowsRegistryErrorValue(value), () => defaultWindowsRegistryError()),
+      };
+  }
+  throw new Error(`unknown WindowsRegistryReadResult variant ${variantId}`);
+}
+
+export function encodeWindowsRegistryErrorValue(value: WindowsRegistryError): CborValue {
+  switch (value.type) {
+    case "invalid": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsRegistryError.Invalid.message")));
+      return [1, fields];
+    }
+    case "missingKey": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsRegistryError.MissingKey.message")));
+      return [2, fields];
+    }
+    case "missingValue": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsRegistryError.MissingValue.message")));
+      return [3, fields];
+    }
+    case "accessDenied": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsRegistryError.AccessDenied.message")));
+      return [4, fields];
+    }
+    case "limitExceeded": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsRegistryError.LimitExceeded.message")));
+      return [5, fields];
+    }
+    case "unavailable": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsRegistryError.Unavailable.message")));
+      return [6, fields];
+    }
+    case "failed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsRegistryError.Failed.message")));
+      return [7, fields];
+    }
+  }
+}
+
+export function decodeWindowsRegistryErrorValue(value: CborValue): WindowsRegistryError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "invalid",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 2:
+      return {
+        type: "missingKey",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 3:
+      return {
+        type: "missingValue",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 4:
+      return {
+        type: "accessDenied",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 5:
+      return {
+        type: "limitExceeded",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 6:
+      return {
+        type: "unavailable",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 7:
+      return {
+        type: "failed",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown WindowsRegistryError variant ${variantId}`);
+}
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
   const fields = new Map<number, CborValue>();
@@ -6958,6 +7316,127 @@ export function decodeReadFileReqValue(value: CborValue): ReadFileReq {
     offset: optionalField(fields.get(2), (value) => integer(value)),
     length: optionalField(fields.get(3), (value) => integer(value)),
   };
+}
+
+export function encodeReadFilesReqValue(value: ReadFilesReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, required(value.items, "ReadFilesReq.items").map((item) => encodeReadFileReqValue(item)));
+  return fields;
+}
+
+export function decodeReadFilesReqValue(value: CborValue): ReadFilesReq {
+  const fields = expectMap(value);
+  return {
+    items: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => decodeReadFileReqValue(item)), () => []),
+  };
+}
+
+export function encodeReadFilesEventValue(value: ReadFilesEvent): CborValue {
+  switch (value.type) {
+    case "chunk": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, u53(required(value.index, "ReadFilesEvent.Chunk.index")));
+      fields.set(2, u53(required(value.offset, "ReadFilesEvent.Chunk.offset")));
+      fields.set(3, bytes(required(value.bytes, "ReadFilesEvent.Chunk.bytes")));
+      return [1, fields];
+    }
+    case "complete": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, u53(required(value.index, "ReadFilesEvent.Complete.index")));
+      return [2, fields];
+    }
+    case "failed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, u53(required(value.index, "ReadFilesEvent.Failed.index")));
+      fields.set(2, encodeReadFilesItemErrorValue(required(value.error, "ReadFilesEvent.Failed.error")));
+      return [3, fields];
+    }
+  }
+}
+
+export function decodeReadFilesEventValue(value: CborValue): ReadFilesEvent {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "chunk",
+        index: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+        offset: fieldOrDefault(fields.get(2), (value) => integer(value), () => 0),
+        bytes: fieldOrDefault(fields.get(3), (value) => bytesValue(value), () => new Uint8Array()),
+      };
+    case 2:
+      return {
+        type: "complete",
+        index: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+      };
+    case 3:
+      return {
+        type: "failed",
+        index: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+        error: fieldOrDefault(fields.get(2), (value) => decodeReadFilesItemErrorValue(value), () => defaultReadFilesItemError()),
+      };
+  }
+  throw new Error(`unknown ReadFilesEvent variant ${variantId}`);
+}
+
+export function encodeReadFilesItemErrorValue(value: ReadFilesItemError): CborValue {
+  switch (value.type) {
+    case "readError": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, encodeReadFileErrorValue(required(value.error, "ReadFilesItemError.ReadError.error")));
+      return [1, fields];
+    }
+    case "budgetExceeded": {
+      const fields = new Map<number, CborValue>();
+      return [2, fields];
+    }
+    case "invalidRange": {
+      const fields = new Map<number, CborValue>();
+      return [3, fields];
+    }
+  }
+}
+
+export function decodeReadFilesItemErrorValue(value: CborValue): ReadFilesItemError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "readError",
+        error: fieldOrDefault(fields.get(1), (value) => decodeReadFileErrorValue(value), () => defaultReadFileError()),
+      };
+    case 2:
+      return {
+        type: "budgetExceeded",
+      };
+    case 3:
+      return {
+        type: "invalidRange",
+      };
+  }
+  throw new Error(`unknown ReadFilesItemError variant ${variantId}`);
+}
+
+export function encodeReadFilesErrorValue(value: ReadFilesError): CborValue {
+  switch (value.type) {
+    case "invalidBatch": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "ReadFilesError.InvalidBatch.message")));
+      return [0, fields];
+    }
+  }
+}
+
+export function decodeReadFilesErrorValue(value: CborValue): ReadFilesError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 0:
+      return {
+        type: "invalidBatch",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown ReadFilesError variant ${variantId}`);
 }
 
 export function encodeSubscribeDirectoryReqValue(value: SubscribeDirectoryReq): CborValue {
@@ -14491,6 +14970,62 @@ export function decodeAgentRpcErrorValue(value: CborValue): AgentRpcError {
   throw new Error(`unknown AgentRpcError variant ${variantId}`);
 }
 
+function defaultWindowsRegistryValueRef(): WindowsRegistryValueRef {
+  return {
+    hive: WindowsRegistryHive.ClassesRoot,
+    key: "",
+    name: "",
+    view: WindowsRegistryView.View32,
+  };
+}
+
+function defaultWindowsRegistryValue(): WindowsRegistryValue {
+  return {
+    type: 0,
+    bytes: new Uint8Array(),
+  };
+}
+
+function defaultWriteWindowsRegistryValueReq(): WriteWindowsRegistryValueReq {
+  return {
+    target: defaultWindowsRegistryValueRef(),
+    value: defaultWindowsRegistryValue(),
+  };
+}
+
+function defaultReadWindowsRegistryValuesReq(): ReadWindowsRegistryValuesReq {
+  return {
+    targets: [],
+  };
+}
+
+function defaultReadWindowsRegistryValuesRes(): ReadWindowsRegistryValuesRes {
+  return {
+    items: [],
+  };
+}
+
+function defaultWindowsRegistryReadItem(): WindowsRegistryReadItem {
+  return {
+    index: 0,
+    result: defaultWindowsRegistryReadResult(),
+  };
+}
+
+function defaultWindowsRegistryReadResult(): WindowsRegistryReadResult {
+  return {
+    type: "found",
+    value: defaultWindowsRegistryValue(),
+  };
+}
+
+function defaultWindowsRegistryError(): WindowsRegistryError {
+  return {
+    type: "invalid",
+    message: "",
+  };
+}
+
 function defaultSubscribeWindowDetailReq(): SubscribeWindowDetailReq {
   return {
     windowId: "",
@@ -15098,6 +15633,35 @@ function defaultRenewClientCredentialError(): RenewClientCredentialError {
 function defaultReadFileReq(): ReadFileReq {
   return {
     path: "",
+  };
+}
+
+function defaultReadFilesReq(): ReadFilesReq {
+  return {
+    items: [],
+  };
+}
+
+function defaultReadFilesEvent(): ReadFilesEvent {
+  return {
+    type: "chunk",
+    index: 0,
+    offset: 0,
+    bytes: new Uint8Array(),
+  };
+}
+
+function defaultReadFilesItemError(): ReadFilesItemError {
+  return {
+    type: "readError",
+    error: defaultReadFileError(),
+  };
+}
+
+function defaultReadFilesError(): ReadFilesError {
+  return {
+    type: "invalidBatch",
+    message: "",
   };
 }
 

@@ -1,0 +1,140 @@
+# standard - rieul-rpc
+# description
+| Windows registry value operations in the active Windows user's security context.
+| Requires paired authentication. Does not run with the service's system token.
+| An empty value name refers to the key's unnamed default value.
+
+@ id - 126
+@ stream - unary
+proc ReadWindowsRegistryValue = WindowsRegistryValueRef -> WindowsRegistryValue throws WindowsRegistryError
+
+@ description
+| Sets one value on an existing key. Does not create keys or delete anything.
+| The caller must have permission to set values on that key.
+@ id - 127
+@ stream - unary
+proc WriteWindowsRegistryValue = WriteWindowsRegistryValueReq -> void throws WindowsRegistryError
+
+@ description
+| Reads at most 64 specified values. Returns one ordered result per input.
+| The total returned value data is bounded to 1 MiB; values are limited to 64 KiB.
+| A batch is not atomic and an item's failure does not abort the rest.
+@ id - 128
+@ stream - unary
+proc ReadWindowsRegistryValues = ReadWindowsRegistryValuesReq -> ReadWindowsRegistryValuesRes throws WindowsRegistryError
+
+enum WindowsRegistryHive {
+  @ id - 1
+  ClassesRoot,
+  @ id - 2
+  CurrentUser,
+  @ id - 3
+  LocalMachine,
+  @ id - 4
+  Users,
+  @ id - 5
+  CurrentConfig,
+}
+
+enum WindowsRegistryView {
+  @ id - 32
+  View32,
+  @ id - 64
+  View64,
+}
+
+struct WindowsRegistryValueRef {
+  @ id - 1
+  hive: WindowsRegistryHive,
+  @ id - 2
+  @ description - Backslash-separated subkey path relative to the hive.
+  key: string,
+  @ id - 3
+  name: string,
+  @ id - 4
+  view: WindowsRegistryView,
+}
+
+struct WindowsRegistryValue {
+  @ id - 1
+  @ description - Native unsigned 32-bit REG_* type code.
+  type: u53,
+  @ id - 2
+  @ description - Raw Win32 data bytes. Strings use UTF-16LE.
+  bytes: bytes,
+}
+
+struct WriteWindowsRegistryValueReq {
+  @ id - 1
+  target: WindowsRegistryValueRef,
+  @ id - 2
+  value: WindowsRegistryValue,
+}
+
+struct ReadWindowsRegistryValuesReq {
+  @ id - 1
+  targets: WindowsRegistryValueRef[],
+}
+
+struct ReadWindowsRegistryValuesRes {
+  @ id - 1
+  items: WindowsRegistryReadItem[],
+}
+
+struct WindowsRegistryReadItem {
+  @ id - 1
+  index: u53,
+  @ id - 2
+  result: WindowsRegistryReadResult,
+}
+
+union WindowsRegistryReadResult {
+  @ id - 1
+  Found(
+    @ id - 1
+    value: WindowsRegistryValue,
+  ),
+  @ id - 2
+  Failed(
+    @ id - 1
+    error: WindowsRegistryError,
+  ),
+}
+
+union WindowsRegistryError {
+  @ id - 1
+  Invalid(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 2
+  MissingKey(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 3
+  MissingValue(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 4
+  AccessDenied(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 5
+  LimitExceeded(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 6
+  Unavailable(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 7
+  Failed(
+    @ id - 1
+    message: string,
+  ),
+}

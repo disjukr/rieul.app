@@ -1,6 +1,10 @@
 import { test, expect } from "@playwright/test";
-import { rpcCategoryById } from "../../src/protocol/rpc-support";
+import { rpcCategories, rpcCategoryById } from "../../src/protocol/rpc-support";
 import { procs } from "../../src/protocol/generated/rpc.ts";
+
+const filesTotal = Object.values(rpcCategoryById).filter(
+  (category) => category === "files",
+).length;
 
 const screenTotal = Object.values(rpcCategoryById).filter(
   (category) => category === "screen",
@@ -26,7 +30,7 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     });
     const back = page.getByRole("button", { name: "Back to RPC support" });
     const categories = index.getByRole("article");
-    await expect(categories).toHaveCount(11);
+    await expect(categories).toHaveCount(rpcCategories.length);
     const categoryColumns = await categories
       .first()
       .evaluate(
@@ -76,10 +80,17 @@ test("category pages expose counts, support status, and typed RPC signatures", a
       name: "Files RPC support",
       exact: true,
     });
-    await expect(files.getByText("80% supported")).toBeVisible();
-    await expect(files.getByText("8 of 10 RPCs")).toBeVisible();
+    await expect(
+      files.getByText(Math.round((8 / filesTotal) * 100) + "% supported"),
+    ).toBeVisible();
+    await expect(files.getByText("8 of " + filesTotal + " RPCs")).toBeVisible();
     await files.getByRole("button", { name: "View Files RPCs" }).click();
     const fileDetail = page.getByRole("region", { name: "Files RPC support" });
+    const batch = fileDetail.getByRole("listitem").filter({
+      has: page.getByRole("heading", { name: "ReadFiles", exact: true }),
+    });
+    await expect(batch).toContainText("Server stream");
+    await expect(batch).toContainText("Not supported");
     await expect(
       fileDetail.getByText("ReadFile(ReadFileReq) → stream<ReadFileChunk>", {
         exact: true,
@@ -91,6 +102,34 @@ test("category pages expose counts, support status, and typed RPC signatures", a
         { exact: true },
       ),
     ).toBeVisible();
+    await back.click();
+
+    await index
+      .getByRole("button", { name: "View Windows registry RPCs" })
+      .click();
+    const registry = page.getByRole("region", {
+      name: "Windows registry RPC support",
+    });
+    await expect(registry.getByRole("listitem")).toHaveCount(3);
+    await expect(
+      registry.getByRole("heading", {
+        name: "ReadWindowsRegistryValue",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      registry.getByRole("heading", {
+        name: "ReadWindowsRegistryValues",
+        exact: true,
+      }),
+    ).toBeVisible();
+    const write = registry.getByRole("listitem").filter({
+      has: page.getByRole("heading", {
+        name: "WriteWindowsRegistryValue",
+        exact: true,
+      }),
+    });
+    await expect(write).toContainText("Not supported");
     await back.click();
 
     const openScreen = screen.getByRole("button", { name: "View Screen RPCs" });
@@ -204,7 +243,7 @@ test("Daemon overview shows one aggregate donut and links to per-RPC details", a
     name: "RPC support",
     exact: true,
   });
-  await expect(details.getByRole("article")).toHaveCount(11);
+  await expect(details.getByRole("article")).toHaveCount(rpcCategories.length);
   await expect(details.getByText("Other advertised RPCs (1)")).toBeVisible();
   const tabCount = await page.getByRole("tab").count();
   const openProcesses = details.getByRole("button", {

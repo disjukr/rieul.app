@@ -1,6 +1,10 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use crate::generated::rpc::{
+    ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsRegistryError,
+    WriteWindowsRegistryValueReq,
+};
 use crate::rpc::{
     CreateNodeOp, DeleteMode, FsEntry, ProcessModuleInfo, ProcessResourceInUseInfo,
     ProcessSocketInUseInfo, ReadFileReq, TrashItem, WindowDetail, WriteFileChunk, WriteFileResult,
@@ -9,6 +13,9 @@ use crate::rpc::{
 
 pub type BoxFutureResult<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ServiceError>> + Send + 'a>>;
+
+pub type WindowsRegistryFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, WindowsRegistryError>> + Send + 'a>>;
 
 pub trait WriteFileChunkSource: Send {
     fn next_chunk(&mut self) -> BoxFutureResult<'_, Option<WriteFileChunk>>;
@@ -47,6 +54,18 @@ pub trait FileService: Send + Sync {
     /// Returns whether the accessible native path is a directory.
     fn inspect_app_path(&self, _user: String, _path: String) -> BoxFutureResult<'_, bool> {
         Box::pin(async { Err(ServiceError::Unsupported) })
+    }
+    fn read_windows_registry_values(
+        &self,
+        _request: ReadWindowsRegistryValuesReq,
+    ) -> WindowsRegistryFuture<'_, ReadWindowsRegistryValuesRes> {
+        Box::pin(async { Err(WindowsRegistryError::Unavailable { message: "No active Windows registry user is available.".into() }) })
+    }
+    fn write_windows_registry_value(
+        &self,
+        _request: WriteWindowsRegistryValueReq,
+    ) -> WindowsRegistryFuture<'_, ()> {
+        Box::pin(async { Err(WindowsRegistryError::Unavailable { message: "No active Windows registry user is available.".into() }) })
     }
     fn home_directory(&self) -> BoxFutureResult<'_, String> {
         Box::pin(async { Ok(crate::rpc::DaemonEnvironment::current().home_directory) })

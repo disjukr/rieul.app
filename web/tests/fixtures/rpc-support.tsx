@@ -3,11 +3,27 @@ import "../../src/theme.css";
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
 import { RpcSupportSection } from "../../src/view/workbench/tool/daemon/rpc-support";
-import { procs } from "../../src/protocol/generated/rpc";
+import { ProcId, procs } from "../../src/protocol/generated/rpc";
 import type { RpcCategoryId } from "../../src/protocol/rpc-support.ts";
 function Fixture() {
   const [ids, setIds] = createSignal<number[] | undefined>([
-    66, 66, 67, 68, 5, 6, 7, 8, 9, 10, 11, 20, 64, 999, 999,
+    66,
+    66,
+    67,
+    68,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    20,
+    64,
+    999,
+    999,
+    ProcId.ReadWindowsRegistryValue,
+    ProcId.ReadWindowsRegistryValues,
   ]);
   const [category, setCategory] = createSignal<RpcCategoryId>();
   return (

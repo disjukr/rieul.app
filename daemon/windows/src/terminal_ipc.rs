@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, bail, Context, Result};
 use rieul_daemon_core::generated::ipc::{
     ReadUserAppsReq, ReadUserAppsRes, UserTrashRequest, UserTrashResponse,
+    UserWindowsRegistryReq, UserWindowsRegistryRes,
 };
 use rieul_daemon_core::ipc::{
     IpcProcError, ProcId, SnapshotUserTerminalShellsRes, SnapshotWindowsRes,
@@ -125,6 +126,7 @@ pub async fn run_user_ipc_server(profile_id: String, shell_integration_dir: Path
                 ProcId::HostUserTerminal.as_u64(),
                 ProcId::OperateUserTrash.as_u64(),
                 ProcId::ReadUserApps.as_u64(),
+                ProcId::OperateUserWindowsRegistry.as_u64(),
             ],
         },
         terminal_backend: Arc::new(LocalTerminalBackend::new(shell_integration_dir)),
@@ -211,6 +213,26 @@ async fn handle_user_unary<W: AsyncWrite + Unpin>(
     context: &UserProcessServerContext,
     writer: &mut W,
 ) -> Result<()> {
+    if ProcId::from_u64(proc_id) == Some(ProcId::OperateUserWindowsRegistry) {
+        let request = payload
+            .as_deref()
+            .filter(|bytes| {
+                bytes.len() <= rieul_daemon_core::windows_registry::MAX_REQUEST_BYTES + 64
+            })
+            .and_then(|bytes| UserWindowsRegistryReq::decode(bytes).ok());
+        let Some(request) = request else {
+            return write_unary_error(
+                writer,
+                stream_id,
+                IpcProcError::Rejected {
+                    message: "Invalid Windows registry request".into(),
+                },
+            )
+            .await;
+        };
+        let response = crate::registry::operate_as_active_user(request).await;
+        return write_user_unary_response(writer, stream_id, response.encode()).await;
+    }
     if ProcId::from_u64(proc_id) == Some(ProcId::ReadUserApps) {
         let request = match payload.as_deref().map(ReadUserAppsReq::decode) {
             Some(Ok(request)) => request,
@@ -904,7 +926,7 @@ pub(crate) async fn call_user_trash(
     request: UserTrashRequest,
 ) -> Result<UserTrashResponse, ServiceError> {
     let bytes =
-        call_active_user_request(profile, ProcId::OperateUserTrash, request.encode()).await?;
+        call_active_user_request(profile, ProcId::OperateUserTrash, request.encode(), true).await?;
     UserTrashResponse::decode(&bytes).map_err(operation_failed)
 }
 
@@ -912,14 +934,32 @@ pub(crate) async fn call_user_apps(
     profile: &str,
     request: ReadUserAppsReq,
 ) -> Result<ReadUserAppsRes, ServiceError> {
-    let bytes = call_active_user_request(profile, ProcId::ReadUserApps, request.encode()).await?;
+    let bytes =
+        call_active_user_request(profile, ProcId::ReadUserApps, request.encode(), true).await?;
     ReadUserAppsRes::decode(&bytes).map_err(operation_failed)
+}
+
+pub(crate) async fn call_user_windows_registry(
+    profile: &str,
+    request: UserWindowsRegistryReq,
+) -> Result<UserWindowsRegistryRes, ServiceError> {
+    let discard_after_session_change =
+        matches!(&request, UserWindowsRegistryReq::ReadValues { .. });
+    let bytes = call_active_user_request(
+        profile,
+        ProcId::OperateUserWindowsRegistry,
+        request.encode(),
+        discard_after_session_change,
+    )
+    .await?;
+    UserWindowsRegistryRes::decode(&bytes).map_err(operation_failed)
 }
 
 async fn call_active_user_request(
     profile: &str,
     proc_id: ProcId,
     payload: Vec<u8>,
+    discard_after_session_change: bool,
 ) -> Result<Vec<u8>, ServiceError> {
     let mut pipe = open_active_user_pipe_async(profile).await?;
     let session = active_console_session_id().map_err(operation_failed)?;
@@ -960,7 +1000,9 @@ async fn call_active_user_request(
                 ))
             }
         }
-        if active_console_session_id().map_err(operation_failed)? != session {
+        if discard_after_session_change
+            && active_console_session_id().map_err(operation_failed)? != session
+        {
             return Err(ServiceError::PermissionDenied);
         }
         match response {

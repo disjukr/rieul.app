@@ -1,0 +1,477 @@
+use std::collections::HashMap;
+
+use rieul_daemon_core::generated::{
+    ipc::{UserWindowsRegistryReq, UserWindowsRegistryRes},
+    rpc::{
+        ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsRegistryError,
+        WindowsRegistryHive, WindowsRegistryReadItem, WindowsRegistryReadResult,
+        WindowsRegistryValue, WindowsRegistryValueRef, WindowsRegistryView,
+        WriteWindowsRegistryValueReq,
+    },
+};
+use rieul_daemon_core::windows_registry::{
+    validate_batch, validate_ref, validate_write, MAX_REQUEST_BYTES, MAX_TOTAL_VALUE_BYTES,
+    MAX_VALUE_BYTES,
+};
+use windows::{
+    core::PCWSTR,
+    Win32::{
+        Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND,
+            ERROR_SUCCESS, WIN32_ERROR,
+        },
+        System::Registry::{
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CLASSES_ROOT,
+            HKEY_CURRENT_CONFIG, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS,
+            KEY_QUERY_VALUE, KEY_SET_VALUE, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_SAM_FLAGS,
+            REG_VALUE_TYPE,
+        },
+    },
+};
+
+struct KeyHandle(HKEY);
+
+impl Drop for KeyHandle {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = RegCloseKey(self.0);
+        }
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+fn root_and_view(target: &WindowsRegistryValueRef) -> (HKEY, REG_SAM_FLAGS) {
+    let root = match target.hive {
+        WindowsRegistryHive::ClassesRoot => HKEY_CLASSES_ROOT,
+        WindowsRegistryHive::CurrentUser => HKEY_CURRENT_USER,
+        WindowsRegistryHive::LocalMachine => HKEY_LOCAL_MACHINE,
+        WindowsRegistryHive::Users => HKEY_USERS,
+        WindowsRegistryHive::CurrentConfig => HKEY_CURRENT_CONFIG,
+    };
+    let view = match target.view {
+        WindowsRegistryView::View32 => KEY_WOW64_32KEY,
+        WindowsRegistryView::View64 => KEY_WOW64_64KEY,
+    };
+    (root, view)
+}
+
+fn native_error(status: WIN32_ERROR, missing_value: bool) -> WindowsRegistryError {
+    match status {
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND if missing_value => {
+            WindowsRegistryError::MissingValue {
+                message: "Windows registry value does not exist.".into(),
+            }
+        }
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => WindowsRegistryError::MissingKey {
+            message: "Windows registry key does not exist.".into(),
+        },
+        ERROR_ACCESS_DENIED => WindowsRegistryError::AccessDenied {
+            message: "Access to this Windows registry value was denied.".into(),
+        },
+        ERROR_MORE_DATA => WindowsRegistryError::LimitExceeded {
+            message: "Windows registry request or value exceeds its size limit.".into(),
+        },
+        _ => WindowsRegistryError::Failed {
+            message: "The Windows registry operation failed.".into(),
+        },
+    }
+}
+
+fn open_key(
+    root: HKEY,
+    path: &str,
+    access: REG_SAM_FLAGS,
+) -> Result<KeyHandle, WindowsRegistryError> {
+    let name = wide(path);
+    let mut key = HKEY::default();
+    let status = unsafe { RegOpenKeyExW(root, PCWSTR(name.as_ptr()), None, access, &mut key) };
+    if status == ERROR_SUCCESS {
+        Ok(KeyHandle(key))
+    } else {
+        Err(native_error(status, false))
+    }
+}
+
+fn read_value(
+    key: &KeyHandle,
+    name: &str,
+    buffer: &mut [u8],
+) -> Result<WindowsRegistryValue, WindowsRegistryError> {
+    let name = wide(name);
+    let mut size = buffer.len() as u32;
+    let mut kind = REG_VALUE_TYPE::default();
+    let status = unsafe {
+        RegQueryValueExW(
+            key.0,
+            PCWSTR(name.as_ptr()),
+            None,
+            Some(&mut kind),
+            Some(buffer.as_mut_ptr()),
+            Some(&mut size),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(native_error(status, true));
+    }
+    let bytes = buffer
+        .get(..size as usize)
+        .ok_or(WindowsRegistryError::LimitExceeded {
+            message: "Windows registry request or value exceeds its size limit.".into(),
+        })?;
+    Ok(WindowsRegistryValue {
+        r#type: kind.0.into(),
+        bytes: bytes.to_vec(),
+    })
+}
+
+fn read_batch(
+    request: ReadWindowsRegistryValuesReq,
+) -> Result<ReadWindowsRegistryValuesRes, WindowsRegistryError> {
+    validate_batch(request.targets.len())?;
+    let mut items = Vec::with_capacity(request.targets.len());
+    let mut keys = HashMap::new();
+    let mut buffer = vec![0u8; MAX_VALUE_BYTES];
+    let mut remaining = MAX_TOTAL_VALUE_BYTES;
+    for (index, target) in request.targets.iter().enumerate() {
+        let result = (|| {
+            validate_ref(target)?;
+            let (root, view) = root_and_view(target);
+            let opened = keys
+                .entry((root.0 as usize, view.0, target.key.as_str()))
+                .or_insert_with(|| open_key(root, &target.key, KEY_QUERY_VALUE | view));
+            let key = opened.as_ref().map_err(Clone::clone)?;
+            let max_bytes = remaining.min(buffer.len());
+            let value = read_value(key, &target.name, &mut buffer[..max_bytes])?;
+            remaining -= value.bytes.len();
+            Ok(value)
+        })();
+        items.push(WindowsRegistryReadItem {
+            index: index as u64,
+            result: match result {
+                Ok(value) => WindowsRegistryReadResult::Found { value },
+                Err(error) => WindowsRegistryReadResult::Failed { error },
+            },
+        });
+    }
+    Ok(ReadWindowsRegistryValuesRes { items })
+}
+
+fn write_value(request: WriteWindowsRegistryValueReq) -> Result<(), WindowsRegistryError> {
+    validate_write(&request)?;
+    let (root, view) = root_and_view(&request.target);
+    let key = open_key(root, &request.target.key, KEY_SET_VALUE | view)?;
+    let name = wide(&request.target.name);
+    let status = unsafe {
+        RegSetValueExW(
+            key.0,
+            PCWSTR(name.as_ptr()),
+            None,
+            REG_VALUE_TYPE(request.value.r#type as u32),
+            Some(&request.value.bytes),
+        )
+    };
+    if status == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(native_error(status, false))
+    }
+}
+
+fn registry_scope_allowed(active: Option<u32>, current: Option<u32>, local_system: bool) -> bool {
+    !local_system && current.is_some_and(|id| id != 0 && Some(id) == active)
+}
+
+fn active_user() -> bool {
+    registry_scope_allowed(
+        crate::terminal_ipc::active_console_session_id().ok(),
+        crate::terminal_ipc::current_process_session_id().ok(),
+        crate::terminal_ipc::running_as_local_system().unwrap_or(true),
+    )
+}
+
+fn respond(
+    request: UserWindowsRegistryReq,
+) -> Result<UserWindowsRegistryRes, WindowsRegistryError> {
+    match request {
+        UserWindowsRegistryReq::ReadValues { request } => {
+            if request.len() > MAX_REQUEST_BYTES {
+                return Err(WindowsRegistryError::LimitExceeded {
+                    message: "Windows registry request or value exceeds its size limit.".into(),
+                });
+            }
+            let request = ReadWindowsRegistryValuesReq::decode(&request).map_err(|_| {
+                WindowsRegistryError::Invalid {
+                    message: "Invalid Windows registry request.".into(),
+                }
+            })?;
+            let result = read_batch(request)?.encode();
+            Ok(UserWindowsRegistryRes::ReadValues { result })
+        }
+        UserWindowsRegistryReq::WriteValue { request } => {
+            if request.len() > MAX_REQUEST_BYTES {
+                return Err(WindowsRegistryError::LimitExceeded {
+                    message: "Windows registry request or value exceeds its size limit.".into(),
+                });
+            }
+            let request = WriteWindowsRegistryValueReq::decode(&request).map_err(|_| {
+                WindowsRegistryError::Invalid {
+                    message: "Invalid Windows registry request.".into(),
+                }
+            })?;
+            write_value(request)?;
+            Ok(UserWindowsRegistryRes::Written {})
+        }
+    }
+}
+
+pub(crate) async fn operate_as_active_user(
+    request: UserWindowsRegistryReq,
+) -> UserWindowsRegistryRes {
+    let result = tokio::task::spawn_blocking(move || {
+        if !active_user() {
+            return Err(WindowsRegistryError::Unavailable {
+                message: "No active Windows registry user is available.".into(),
+            });
+        }
+        let result = respond(request);
+        // Suppress data from a previous active user, but report completed writes accurately.
+        if matches!(&result, Ok(UserWindowsRegistryRes::ReadValues { .. })) && !active_user() {
+            return Err(WindowsRegistryError::Unavailable {
+                message: "No active Windows registry user is available.".into(),
+            });
+        }
+        result
+    })
+    .await
+    .unwrap_or(Err(WindowsRegistryError::Failed {
+        message: "The Windows registry operation failed.".into(),
+    }));
+    result.unwrap_or_else(|error| UserWindowsRegistryRes::Failed {
+        error: error.encode(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use windows::Win32::System::Registry::{
+        RegCreateKeyExW, RegDeleteTreeW, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE,
+    };
+
+    static NEXT_TEST_KEY: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestKey(String);
+
+    impl TestKey {
+        fn new() -> Self {
+            assert!(
+                !crate::terminal_ipc::running_as_local_system().unwrap(),
+                "require a real test user rather than changing the system registry"
+            );
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = format!(
+                r"Software\RieulRegistryRpcTest-{}-{unique}-{}",
+                std::process::id(),
+                NEXT_TEST_KEY.fetch_add(1, Ordering::Relaxed)
+            );
+            let wide_path = wide(&path);
+            let mut key = HKEY::default();
+            let status = unsafe {
+                RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(wide_path.as_ptr()),
+                    None,
+                    PCWSTR::null(),
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_SET_VALUE | KEY_WOW64_64KEY,
+                    None,
+                    &mut key,
+                    None,
+                )
+            };
+            assert_eq!(status, ERROR_SUCCESS);
+            drop(KeyHandle(key));
+            Self(path)
+        }
+
+        fn target(&self, name: &str) -> WindowsRegistryValueRef {
+            WindowsRegistryValueRef {
+                hive: WindowsRegistryHive::CurrentUser,
+                key: self.0.clone(),
+                name: name.into(),
+                view: WindowsRegistryView::View64,
+            }
+        }
+    }
+
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            let wide_path = wide(&self.0);
+            let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(wide_path.as_ptr())) };
+        }
+    }
+
+    #[test]
+    fn registry_scope_fails_closed_without_an_active_non_system_user() {
+        assert!(registry_scope_allowed(Some(7), Some(7), false));
+        assert!(!registry_scope_allowed(None, Some(7), false));
+        assert!(!registry_scope_allowed(Some(8), Some(7), false));
+        assert!(!registry_scope_allowed(Some(7), Some(7), true));
+        assert!(!registry_scope_allowed(Some(0), Some(0), false));
+        assert!(!registry_scope_allowed(Some(7), None, false));
+    }
+
+    #[test]
+    fn native_registry_batch_keeps_types_order_and_missing_statuses() {
+        let fixture = TestKey::new();
+        let target = fixture.target("설정");
+        let default_target = fixture.target("");
+        let value = WindowsRegistryValue {
+            r#type: 4,
+            bytes: 0xdeadbeefu32.to_le_bytes().to_vec(),
+        };
+        let default_value = WindowsRegistryValue {
+            r#type: 1,
+            bytes: wide("한글")
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        };
+        assert!(matches!(
+            respond(UserWindowsRegistryReq::WriteValue {
+                request: WriteWindowsRegistryValueReq {
+                    target: target.clone(),
+                    value: value.clone()
+                }
+                .encode()
+            })
+            .unwrap(),
+            UserWindowsRegistryRes::Written {}
+        ));
+        write_value(WriteWindowsRegistryValueReq {
+            target: default_target.clone(),
+            value: default_value.clone(),
+        })
+        .unwrap();
+        let mut missing_subkey = target.clone();
+        missing_subkey.key.push_str(r"\Absent");
+        assert!(matches!(
+            write_value(WriteWindowsRegistryValueReq {
+                target: missing_subkey.clone(),
+                value: value.clone(),
+            }),
+            Err(WindowsRegistryError::MissingKey { .. })
+        ));
+        let missing_value = fixture.target("not-there");
+        let mut invalid = target.clone();
+        invalid.key.push('\0');
+        let request = ReadWindowsRegistryValuesReq {
+            targets: vec![
+                target.clone(),
+                missing_value,
+                missing_subkey,
+                default_target,
+                invalid,
+                target,
+            ],
+        };
+        let reply = respond(UserWindowsRegistryReq::ReadValues {
+            request: request.encode(),
+        })
+        .unwrap();
+        let UserWindowsRegistryRes::ReadValues { result } = reply else {
+            panic!("unexpected reply");
+        };
+        let items = ReadWindowsRegistryValuesRes::decode(&result).unwrap().items;
+        assert_eq!(
+            items.iter().map(|item| item.index).collect::<Vec<_>>(),
+            [0, 1, 2, 3, 4, 5]
+        );
+        assert!(
+            matches!(&items[0].result, WindowsRegistryReadResult::Found { value: found } if found == &value)
+        );
+        assert!(matches!(
+            &items[1].result,
+            WindowsRegistryReadResult::Failed {
+                error: WindowsRegistryError::MissingValue { .. }
+            }
+        ));
+        assert!(matches!(
+            &items[2].result,
+            WindowsRegistryReadResult::Failed {
+                error: WindowsRegistryError::MissingKey { .. }
+            }
+        ));
+        assert!(
+            matches!(&items[3].result, WindowsRegistryReadResult::Found { value: found } if found == &default_value)
+        );
+        assert!(matches!(
+            &items[4].result,
+            WindowsRegistryReadResult::Failed {
+                error: WindowsRegistryError::Invalid { .. }
+            }
+        ));
+        assert_eq!(items[0].result, items[5].result);
+    }
+
+    #[test]
+    fn native_registry_bounds_value_batch_and_aggregate_size() {
+        let fixture = TestKey::new();
+        let target = fixture.target("large");
+        let value = WindowsRegistryValue {
+            r#type: 3,
+            bytes: vec![7; MAX_VALUE_BYTES],
+        };
+        write_value(WriteWindowsRegistryValueReq {
+            target: target.clone(),
+            value: value.clone(),
+        })
+        .unwrap();
+        let items = read_batch(ReadWindowsRegistryValuesReq {
+            targets: vec![target.clone(); 17],
+        })
+        .unwrap()
+        .items;
+        for item in &items[..16] {
+            match &item.result {
+                WindowsRegistryReadResult::Found { value: found } => {
+                    assert_eq!(found.r#type, value.r#type);
+                    assert_eq!(found.bytes.len(), value.bytes.len());
+                    assert!(found.bytes == value.bytes);
+                }
+                WindowsRegistryReadResult::Failed { error } => {
+                    panic!("item {}: {:?}", item.index, error);
+                }
+            }
+        }
+        assert!(matches!(
+            items[16].result,
+            WindowsRegistryReadResult::Failed {
+                error: WindowsRegistryError::LimitExceeded { .. }
+            }
+        ));
+        assert!(matches!(
+            read_batch(ReadWindowsRegistryValuesReq {
+                targets: vec![target.clone(); 65]
+            }),
+            Err(WindowsRegistryError::LimitExceeded { .. })
+        ));
+        let mut oversized = value;
+        oversized.bytes.push(0);
+        assert!(matches!(
+            write_value(WriteWindowsRegistryValueReq {
+                target,
+                value: oversized
+            }),
+            Err(WindowsRegistryError::LimitExceeded { .. })
+        ));
+    }
+}

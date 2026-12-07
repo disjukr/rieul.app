@@ -104,9 +104,11 @@ const rustBaseline = {
   // Additive Apps catalog procedures at IDs 120–122.
   // Additive Apps launch resolver at ID 124 and verified system launcher metadata.
   // Additive ResolveHost at ID 125 and full-size UDP packet stream mode.
-  rpc: "3a9418602035ef1b2b495714353ae86e303b1c4c1334e49f154e936d059a5334",
+  // Additive Windows registry access and bounded file batch streaming.
+  rpc: "52cafff8067cadb0b2a6ab9490120d0eb20d9f912549ece74ab29343954d7be9",
   // Additive user-session Recycle Bin and Apps procedures at IDs 16 and 17.
-  ipc: "d44ce04be10a5d9a44fa46a606fdd0e29f0d28fb9a041bc18d47b5c5d49c57e0",
+  // Additive active-user Windows registry operation at ID 18.
+  ipc: "c8a15178971598f5256ece24be508d368f449778e885706abe4f4213905d7164",
 };
 for (const [schema, hash] of Object.entries(rustBaseline))
   test(`Node Rust codegen preserves ${schema} baseline and is deterministic`, async () =>

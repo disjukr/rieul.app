@@ -38,6 +38,18 @@ proc SubscribeDirectory = SubscribeDirectoryReq -> DirectoryTableEvent throws Su
 proc ReadFile = ReadFileReq -> ReadFileChunk throws ReadFileError
 
 @ description
+| Reads 1 to 64 explicit file ranges using the same access rules as ReadFile.
+| Items are processed in request order. Every item yields zero or more chunks
+| and exactly one Complete or Failed event on a normally finished stream.
+| Indices are zero based. A failed item does not abort the other items.
+| At most 16 MiB of file data is returned per call. An item that would exceed
+| the remaining budget fails without emitting partial bytes. Use ReadFile for
+| larger transfers. This is not an atomic snapshot of the requested files.
+@ id - 129
+@ stream - server
+proc ReadFiles = ReadFilesReq -> ReadFilesEvent throws ReadFilesError
+
+@ description
 | Writes file bytes. Parent directories must already exist. The request stream
 | MUST begin with exactly one WriteFileReq.WriteFileStart message. All
 | following request messages MUST be WriteFileReq.WriteFileChunk. WriteFileStart
@@ -119,6 +131,63 @@ struct ReadFileReq {
   @ id - 3
   @ description - Maximum number of bytes to read. If absent, read until EOF.
   length?: u53,
+}
+
+@ description - Explicit file ranges to read in one bounded request.
+struct ReadFilesReq {
+  @ id - 1
+  items: ReadFileReq[],
+}
+
+@ description - An indexed batch file read response event.
+union ReadFilesEvent {
+  @ id - 1
+  Chunk(
+    @ id - 1
+    index: u53,
+    @ id - 2
+    offset: u53,
+    @ id - 3
+    bytes: bytes,
+  ),
+
+  @ id - 2
+  Complete(
+    @ id - 1
+    index: u53,
+  ),
+
+  @ id - 3
+  Failed(
+    @ id - 1
+    index: u53,
+    @ id - 2
+    error: ReadFilesItemError,
+  ),
+}
+
+@ description - Per-item failure; remaining items are still read.
+union ReadFilesItemError {
+  @ id - 1
+  ReadError(
+    @ id - 1
+    error: ReadFileError,
+  ),
+
+  @ id - 2
+  BudgetExceeded(),
+
+  @ id - 3
+  InvalidRange(),
+}
+
+@ description - Request-level file batch errors.
+union ReadFilesError {
+  @ id - 0
+  InvalidBatch(
+    @ id - 1
+    message: string,
+  ),
 }
 
 @ description - Directory table subscription request.

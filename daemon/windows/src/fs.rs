@@ -5,14 +5,21 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use rieul_daemon_core::generated::ipc::{
     ReadUserAppsReq, ReadUserAppsRes, UserTrashRequest, UserTrashResponse,
+    UserWindowsRegistryReq, UserWindowsRegistryRes,
 };
-use rieul_daemon_core::generated::rpc::{AppEntry, AppsList};
+use rieul_daemon_core::generated::rpc::{
+    AppEntry, AppsList, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
+    WindowsRegistryError, WriteWindowsRegistryValueReq,
+};
 use rieul_daemon_core::rpc::{
     CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, ReadFileReq,
     TrashItem as RpcTrashItem, TrashItemSize as RpcTrashItemSize, TrashItemsTableEvent,
     WriteFileChunk, WriteFileMode, WriteFileResult, WriteFileStart, MAX_U53,
 };
-use rieul_daemon_core::traits::{BoxFutureResult, FileService, ServiceError, WriteFileChunkSource};
+use rieul_daemon_core::traits::{
+    BoxFutureResult, FileService, ServiceError, WindowsRegistryFuture, WriteFileChunkSource,
+};
+use rieul_daemon_core::windows_registry::{validate_batch, validate_write, MAX_REQUEST_BYTES};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows::{
     core::PWSTR,
@@ -52,6 +59,36 @@ impl WindowsFileService {
             .map_err(|error| ServiceError::OperationFailed(error.to_string()))?
     }
 
+    async fn registry(
+        &self,
+        request: UserWindowsRegistryReq,
+    ) -> Result<UserWindowsRegistryRes, WindowsRegistryError> {
+        let session = crate::terminal_ipc::current_process_session_id().map_err(|_| {
+            WindowsRegistryError::Unavailable {
+                message: "No active Windows registry user is available.".into(),
+            }
+        })?;
+        let system = crate::terminal_ipc::running_as_local_system().map_err(|_| {
+            WindowsRegistryError::Unavailable {
+                message: "No active Windows registry user is available.".into(),
+            }
+        })?;
+        if session == 0 || system {
+            // Never fall back to using the service token if the helper is absent.
+            return crate::terminal_ipc::call_user_windows_registry(&self.profile, request)
+                .await
+                .map_err(|error| match error {
+                    ServiceError::PermissionDenied => WindowsRegistryError::AccessDenied {
+                        message: "Access to this Windows registry value was denied.".into(),
+                    },
+                    _ => WindowsRegistryError::Unavailable {
+                        message: "No active Windows registry user is available.".into(),
+                    },
+                });
+        }
+        Ok(crate::registry::operate_as_active_user(request).await)
+    }
+
     async fn apps(&self, request: ReadUserAppsReq) -> Result<ReadUserAppsRes, ServiceError> {
         let session =
             crate::terminal_ipc::current_process_session_id().map_err(home_lookup_error)?;
@@ -86,6 +123,68 @@ impl FileService for WindowsFileService {
                 ReadUserAppsRes::Path { user, directory } if user == expected_user => Ok(directory),
                 ReadUserAppsRes::NotFound {} => Err(ServiceError::NotFound),
                 _ => Err(ServiceError::PermissionDenied),
+            }
+        })
+    }
+
+    fn read_windows_registry_values(
+        &self,
+        request: ReadWindowsRegistryValuesReq,
+    ) -> WindowsRegistryFuture<'_, ReadWindowsRegistryValuesRes> {
+        Box::pin(async move {
+            validate_batch(request.targets.len())?;
+            let encoded = request.encode();
+            if encoded.len() > MAX_REQUEST_BYTES {
+                return Err(WindowsRegistryError::LimitExceeded {
+                    message: "Windows registry request or value exceeds its size limit.".into(),
+                });
+            }
+            match self
+                .registry(UserWindowsRegistryReq::ReadValues { request: encoded })
+                .await?
+            {
+                UserWindowsRegistryRes::ReadValues { result } => {
+                    ReadWindowsRegistryValuesRes::decode(&result).map_err(|_| {
+                        WindowsRegistryError::Failed {
+                            message: "The Windows registry operation failed.".into(),
+                        }
+                    })
+                }
+                UserWindowsRegistryRes::Failed { error } => Err(WindowsRegistryError::decode(
+                    &error,
+                )
+                .unwrap_or(WindowsRegistryError::Failed {
+                    message: "The Windows registry operation failed.".into(),
+                })),
+                _ => Err(WindowsRegistryError::Failed {
+                    message: "The Windows registry operation failed.".into(),
+                }),
+            }
+        })
+    }
+
+    fn write_windows_registry_value(
+        &self,
+        request: WriteWindowsRegistryValueReq,
+    ) -> WindowsRegistryFuture<'_, ()> {
+        Box::pin(async move {
+            validate_write(&request)?;
+            match self
+                .registry(UserWindowsRegistryReq::WriteValue {
+                    request: request.encode(),
+                })
+                .await?
+            {
+                UserWindowsRegistryRes::Written {} => Ok(()),
+                UserWindowsRegistryRes::Failed { error } => Err(WindowsRegistryError::decode(
+                    &error,
+                )
+                .unwrap_or(WindowsRegistryError::Failed {
+                    message: "The Windows registry operation failed.".into(),
+                })),
+                _ => Err(WindowsRegistryError::Failed {
+                    message: "The Windows registry operation failed.".into(),
+                }),
             }
         })
     }
