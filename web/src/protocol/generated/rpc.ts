@@ -125,6 +125,7 @@ export enum ProcId {
   RemoveCustomApp = 122,
   GetProcessIcons = 123,
   ResolveAppLaunch = 124,
+  ResolveHost = 125,
 }
 
 export interface SubscribeWindowDetailReq {
@@ -220,12 +221,22 @@ export enum UdpAddressFamily {
   Ipv6 = 6,
 }
 
+export interface UdpSocketPacket {
+  peerAddress: string;
+  peerPort: number;
+  bytes: Uint8Array;
+}
+
 export type UdpAssociationRequest =
   | { type: "open"; family: UdpAddressFamily }
+  | { type: "openStream"; family: UdpAddressFamily }
+  | { type: "packet"; packet: UdpSocketPacket }
 ;
 
 export type UdpAssociationResponse =
   | { type: "opened"; associationId: number; maxPayload: number }
+  | { type: "streamOpened"; maxPayload: number }
+  | { type: "packet"; packet: UdpSocketPacket }
 ;
 
 export type UdpAssociationError =
@@ -413,6 +424,27 @@ export type SocketProxyError =
   | { type: "unsupported"; message: string }
   | { type: "connectFailed"; message: string }
   | { type: "busy"; message: string }
+;
+
+export enum ResolveHostFamily {
+  Ipv4 = 4,
+  Ipv6 = 6,
+}
+
+export interface ResolveHostReq {
+  host: string;
+  family?: ResolveHostFamily;
+}
+
+export interface ResolveHostRes {
+  addresses: string[];
+}
+
+export type ResolveHostError =
+  | { type: "invalidHost"; message: string }
+  | { type: "lookupFailed"; message: string }
+  | { type: "busy"; message: string }
+  | { type: "timedOut"; message: string }
 ;
 
 export interface SubscribeProcessDetailReq {
@@ -3988,6 +4020,18 @@ export const resolveAppLaunchProc: ProcCodec<ResolveAppLaunchReq, AppLaunchResul
   decodeError: decodeAppsErrorValue,
 };
 
+export const resolveHostProc: ProcCodec<ResolveHostReq, ResolveHostRes, ResolveHostError> = {
+  id: ProcId.ResolveHost,
+  name: "ResolveHost",
+  stream: "unary",
+  requestType: "ResolveHostReq",
+  responseType: "ResolveHostRes",
+  errorType: "ResolveHostError",
+  encodeRequest: encodeResolveHostReqValue,
+  decodeResponse: decodeResolveHostResValue,
+  decodeError: decodeResolveHostErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4111,6 +4155,7 @@ export const procs = {
   [ProcId.RemoveCustomApp]: removeCustomAppProc,
   [ProcId.GetProcessIcons]: getProcessIconsProc,
   [ProcId.ResolveAppLaunch]: resolveAppLaunchProc,
+  [ProcId.ResolveHost]: resolveHostProc,
 } as const;
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -4476,12 +4521,39 @@ export function decodeUdpAddressFamilyValue(value: CborValue): UdpAddressFamily 
   return id as UdpAddressFamily;
 }
 
+export function encodeUdpSocketPacketValue(value: UdpSocketPacket): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.peerAddress, "UdpSocketPacket.peerAddress")));
+  fields.set(2, u53(required(value.peerPort, "UdpSocketPacket.peerPort")));
+  fields.set(3, bytes(required(value.bytes, "UdpSocketPacket.bytes")));
+  return fields;
+}
+
+export function decodeUdpSocketPacketValue(value: CborValue): UdpSocketPacket {
+  const fields = expectMap(value);
+  return {
+    peerAddress: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    peerPort: fieldOrDefault(fields.get(2), (value) => integer(value), () => 0),
+    bytes: fieldOrDefault(fields.get(3), (value) => bytesValue(value), () => new Uint8Array()),
+  };
+}
+
 export function encodeUdpAssociationRequestValue(value: UdpAssociationRequest): CborValue {
   switch (value.type) {
     case "open": {
       const fields = new Map<number, CborValue>();
       fields.set(1, encodeUdpAddressFamilyValue(required(value.family, "UdpAssociationRequest.Open.family")));
       return [1, fields];
+    }
+    case "openStream": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, encodeUdpAddressFamilyValue(required(value.family, "UdpAssociationRequest.OpenStream.family")));
+      return [2, fields];
+    }
+    case "packet": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, encodeUdpSocketPacketValue(required(value.packet, "UdpAssociationRequest.Packet.packet")));
+      return [3, fields];
     }
   }
 }
@@ -4493,6 +4565,16 @@ export function decodeUdpAssociationRequestValue(value: CborValue): UdpAssociati
       return {
         type: "open",
         family: fieldOrDefault(fields.get(1), (value) => decodeUdpAddressFamilyValue(value), () => UdpAddressFamily.Ipv4),
+      };
+    case 2:
+      return {
+        type: "openStream",
+        family: fieldOrDefault(fields.get(1), (value) => decodeUdpAddressFamilyValue(value), () => UdpAddressFamily.Ipv4),
+      };
+    case 3:
+      return {
+        type: "packet",
+        packet: fieldOrDefault(fields.get(1), (value) => decodeUdpSocketPacketValue(value), () => defaultUdpSocketPacket()),
       };
   }
   throw new Error(`unknown UdpAssociationRequest variant ${variantId}`);
@@ -4506,6 +4588,16 @@ export function encodeUdpAssociationResponseValue(value: UdpAssociationResponse)
       fields.set(2, u53(required(value.maxPayload, "UdpAssociationResponse.Opened.maxPayload")));
       return [1, fields];
     }
+    case "streamOpened": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, u53(required(value.maxPayload, "UdpAssociationResponse.StreamOpened.maxPayload")));
+      return [2, fields];
+    }
+    case "packet": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, encodeUdpSocketPacketValue(required(value.packet, "UdpAssociationResponse.Packet.packet")));
+      return [3, fields];
+    }
   }
 }
 
@@ -4517,6 +4609,16 @@ export function decodeUdpAssociationResponseValue(value: CborValue): UdpAssociat
         type: "opened",
         associationId: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
         maxPayload: fieldOrDefault(fields.get(2), (value) => integer(value), () => 0),
+      };
+    case 2:
+      return {
+        type: "streamOpened",
+        maxPayload: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+      };
+    case 3:
+      return {
+        type: "packet",
+        packet: fieldOrDefault(fields.get(1), (value) => decodeUdpSocketPacketValue(value), () => defaultUdpSocketPacket()),
       };
   }
   throw new Error(`unknown UdpAssociationResponse variant ${variantId}`);
@@ -5547,6 +5649,96 @@ export function decodeSocketProxyErrorValue(value: CborValue): SocketProxyError 
       };
   }
   throw new Error(`unknown SocketProxyError variant ${variantId}`);
+}
+
+export function encodeResolveHostFamilyValue(value: ResolveHostFamily): CborValue {
+  return integer(value);
+}
+
+export function decodeResolveHostFamilyValue(value: CborValue): ResolveHostFamily {
+  const id = integer(value);
+  if (![4, 6].includes(id)) throw new Error(`unknown ResolveHostFamily variant ${id}`);
+  return id as ResolveHostFamily;
+}
+
+export function encodeResolveHostReqValue(value: ResolveHostReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.host, "ResolveHostReq.host")));
+  if (value.family !== undefined) fields.set(2, encodeResolveHostFamilyValue(value.family));
+  return fields;
+}
+
+export function decodeResolveHostReqValue(value: CborValue): ResolveHostReq {
+  const fields = expectMap(value);
+  return {
+    host: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    family: optionalField(fields.get(2), (value) => decodeResolveHostFamilyValue(value)),
+  };
+}
+
+export function encodeResolveHostResValue(value: ResolveHostRes): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, required(value.addresses, "ResolveHostRes.addresses").map((item) => text(item)));
+  return fields;
+}
+
+export function decodeResolveHostResValue(value: CborValue): ResolveHostRes {
+  const fields = expectMap(value);
+  return {
+    addresses: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => textValue(item)), () => []),
+  };
+}
+
+export function encodeResolveHostErrorValue(value: ResolveHostError): CborValue {
+  switch (value.type) {
+    case "invalidHost": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "ResolveHostError.InvalidHost.message")));
+      return [1, fields];
+    }
+    case "lookupFailed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "ResolveHostError.LookupFailed.message")));
+      return [2, fields];
+    }
+    case "busy": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "ResolveHostError.Busy.message")));
+      return [3, fields];
+    }
+    case "timedOut": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "ResolveHostError.TimedOut.message")));
+      return [4, fields];
+    }
+  }
+}
+
+export function decodeResolveHostErrorValue(value: CborValue): ResolveHostError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "invalidHost",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 2:
+      return {
+        type: "lookupFailed",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 3:
+      return {
+        type: "busy",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 4:
+      return {
+        type: "timedOut",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown ResolveHostError variant ${variantId}`);
 }
 
 export function encodeSubscribeProcessDetailReqValue(value: SubscribeProcessDetailReq): CborValue {
@@ -14382,6 +14574,14 @@ function defaultUpdateError(): UpdateError {
   };
 }
 
+function defaultUdpSocketPacket(): UdpSocketPacket {
+  return {
+    peerAddress: "",
+    peerPort: 0,
+    bytes: new Uint8Array(),
+  };
+}
+
 function defaultUdpAssociationRequest(): UdpAssociationRequest {
   return {
     type: "open",
@@ -14597,6 +14797,25 @@ function defaultSocketProxyResponse(): SocketProxyResponse {
 function defaultSocketProxyError(): SocketProxyError {
   return {
     type: "invalidTarget",
+    message: "",
+  };
+}
+
+function defaultResolveHostReq(): ResolveHostReq {
+  return {
+    host: "",
+  };
+}
+
+function defaultResolveHostRes(): ResolveHostRes {
+  return {
+    addresses: [],
+  };
+}
+
+function defaultResolveHostError(): ResolveHostError {
+  return {
+    type: "invalidHost",
     message: "",
   };
 }

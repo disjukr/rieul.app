@@ -7,6 +7,7 @@ mod process_icons;
 mod daemon_name_rpc;
 mod desktop_rpc;
 mod promotion_rpc;
+mod resolve_host;
 mod socket_proxy;
 mod udp_proxy;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1279,6 +1280,7 @@ fn build_rpc_handlers(
         .write_desktop_input(HostRpcHandler::write_desktop_input_rpc)
         .socket_proxy(HostRpcHandler::socket_proxy_rpc)
         .associate_udp_socket(HostRpcHandler::associate_udp_socket_rpc)
+        .resolve_host(HostRpcHandler::resolve_host_rpc)
         .check_for_updates(HostRpcHandler::check_for_updates_rpc)
         .install_update_confirmed(HostRpcHandler::install_update_confirmed_rpc)
         .subscribe_update_status(HostRpcHandler::subscribe_update_status_rpc)
@@ -1981,16 +1983,19 @@ async fn dispatch_bidi_rpc(
             .await?;
         return Ok(());
     }
-    if proc_id == ProcId::SocketProxy.as_u64()
-        && payload
-            .as_ref()
-            .is_some_and(|payload| payload.len() > socket_proxy::MAX_START)
-    {
+    let socket_start_limit = match ProcId::from_u64(proc_id) {
+        Some(ProcId::SocketProxy) => Some(socket_proxy::MAX_START),
+        Some(ProcId::AssociateUdpSocket) => Some(udp_proxy::MAX_START),
+        _ => None,
+    };
+    if socket_start_limit.is_some_and(|limit| {
+        payload.as_ref().is_some_and(|payload| payload.len() > limit)
+    }) {
         responses
             .send(stream_generic_error_message(
                 proc_id,
                 RpcErrorCode::BadMessage,
-                "SocketProxy target frame is too large",
+                "Socket opening frame is too large",
             ))
             .await?;
         return Ok(());
@@ -4598,6 +4603,17 @@ async fn dispatch_unary_rpc(
             proc_id,
             RpcErrorCode::BadMessage,
             "Process icon request exceeds size or nesting limits",
+        )]);
+    }
+    if ProcId::from_u64(proc_id) == Some(ProcId::ResolveHost)
+        && payload.as_deref().is_some_and(|bytes| {
+            bytes.len() > resolve_host::MAX_REQUEST || !cluster_rpc::bounded_payload(bytes)
+        })
+    {
+        return Ok(vec![generic_error_message(
+            proc_id,
+            RpcErrorCode::BadMessage,
+            "ResolveHost request exceeds size or nesting limits",
         )]);
     }
     let request = match RpcRequest::decode(proc_id, payload.as_deref()) {

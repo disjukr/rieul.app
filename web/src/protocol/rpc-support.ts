@@ -33,6 +33,7 @@ export const rpcCategoryById: Record<ProcId, RpcCategoryId> = {
   [ProcId.GetDaemonInfo]: "daemon",
   [ProcId.SocketProxy]: "sockets",
   [ProcId.AssociateUdpSocket]: "sockets",
+  [ProcId.ResolveHost]: "sockets",
   [ProcId.StartPairing]: "daemon",
   [ProcId.CompletePairing]: "daemon",
   [ProcId.RenewClientCredential]: "daemon",

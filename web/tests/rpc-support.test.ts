@@ -24,7 +24,7 @@ test("every current schema RPC belongs to exactly one stable category", () => {
       ["screen", 17],
       ["files", 10],
       ["apps", 4],
-      ["sockets", 2],
+      ["sockets", 3],
       ["terminal", 7],
       ["processes", 9],
       ["commands", 7],
@@ -40,6 +40,7 @@ test("every current schema RPC belongs to exactly one stable category", () => {
   assert.equal(rpcCategoryById[ProcId.ResolveAppLaunch], "apps");
   assert.equal(rpcCategoryById[ProcId.SocketProxy], "sockets");
   assert.equal(rpcCategoryById[ProcId.AssociateUdpSocket], "sockets");
+  assert.equal(rpcCategoryById[ProcId.ResolveHost], "sockets");
   assert.equal(rpcCategoryById[ProcId.WriteDesktopInput], "screen");
   assert.equal(rpcCategoryById[ProcId.SelectExistingDesktop], "screen");
 });

@@ -1,0 +1,55 @@
+# standard - rieul-rpc
+# description
+| Performs name resolution using the daemon's OS resolver, without opening a
+| socket. Requires paired authentication. Local names and hosts-file entries
+| are evaluated on the daemon, not in the browser.
+
+@ id - 125
+@ stream - unary
+proc ResolveHost = ResolveHostReq -> ResolveHostRes throws ResolveHostError
+
+enum ResolveHostFamily {
+  @ id - 4
+  Ipv4,
+  @ id - 6
+  Ipv6,
+}
+
+struct ResolveHostReq {
+  @ id - 1
+  host: string,
+  @ description - Match either family when omitted.
+  @ id - 2
+  family?: ResolveHostFamily,
+}
+
+struct ResolveHostRes {
+  @ description
+  | Up to 64 unique numeric addresses, in resolver order. IPv6 addresses may
+  | carry a numeric zone suffix. Empty when no address matches the family.
+  @ id - 1
+  addresses: string[],
+}
+
+union ResolveHostError {
+  @ id - 1
+  InvalidHost(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 2
+  LookupFailed(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 3
+  Busy(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 4
+  TimedOut(
+    @ id - 1
+    message: string,
+  ),
+}

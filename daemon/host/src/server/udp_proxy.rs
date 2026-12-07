@@ -1,8 +1,8 @@
 use super::*;
 use rieul_daemon_core::generated::rpc::{
-    UdpAddressFamily, UdpAssociationRequest, UdpAssociationResponse,
+    UdpAddressFamily, UdpAssociationRequest, UdpAssociationResponse, UdpSocketPacket,
 };
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV6};
 use std::sync::Mutex as SyncMutex;
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, Semaphore};
@@ -11,6 +11,8 @@ use tokio::sync::{mpsc, Semaphore};
 // A changing PMTU can reduce the actual limit: check the whole envelope again.
 const ENVELOPE_RESERVE: usize = 80;
 const MAX_PAYLOAD: usize = 1200;
+pub(super) const MAX_START: usize = 1024;
+const MAX_STREAM_REQUEST: usize = 65_527 + 128;
 const PER_SESSION: usize = 16;
 const SEND_QUEUE: usize = 16;
 static SLOTS: Semaphore = Semaphore::const_new(64);
@@ -23,6 +25,7 @@ pub(super) struct Associations(Arc<SyncMutex<Registry>>);
 #[derive(Default)]
 struct Registry {
     next_id: u64,
+    streams: usize,
     routes: HashMap<u64, Route>,
 }
 
@@ -48,6 +51,16 @@ impl Drop for Lease {
     }
 }
 
+struct StreamLease {
+    registry: Associations,
+}
+
+impl Drop for StreamLease {
+    fn drop(&mut self) {
+        self.registry.0.lock().expect("UDP registry").streams -= 1;
+    }
+}
+
 fn addr_allowed(family: UdpAddressFamily, ip: IpAddr) -> bool {
     match (family, ip) {
         (UdpAddressFamily::Ipv4, IpAddr::V4(ip)) => !ip.is_unspecified(),
@@ -59,13 +72,24 @@ fn addr_allowed(family: UdpAddressFamily, ip: IpAddr) -> bool {
 }
 
 impl Associations {
+    fn register_stream(&self) -> Option<StreamLease> {
+        let mut registry = self.0.lock().expect("UDP registry");
+        if registry.routes.len() + registry.streams >= PER_SESSION {
+            return None;
+        }
+        registry.streams += 1;
+        Some(StreamLease {
+            registry: self.clone(),
+        })
+    }
+
     fn register(
         &self,
         family: UdpAddressFamily,
         max_payload: usize,
     ) -> Option<(Lease, mpsc::Receiver<Packet>)> {
         let mut registry = self.0.lock().expect("UDP registry");
-        if registry.routes.len() >= PER_SESSION || registry.next_id >= MAX_U53 {
+        if registry.routes.len() + registry.streams >= PER_SESSION || registry.next_id >= MAX_U53 {
             return None;
         }
         registry.next_id += 1;
@@ -109,6 +133,35 @@ impl Associations {
     }
 }
 
+fn set_stream_socket_buffers(socket: &UdpSocket) -> std::io::Result<()> {
+    // macOS otherwise uses a 9 KiB send buffer, below the UDP payload limit.
+    let socket = socket2::SockRef::from(socket);
+    socket.set_send_buffer_size(128 * 1024)?;
+    socket.set_recv_buffer_size(128 * 1024)
+}
+
+fn stream_peer(packet: &UdpSocketPacket, family: UdpAddressFamily) -> Result<SocketAddr> {
+    let port = u16::try_from(packet.peer_port)?;
+    let peer = if let Some((ip, scope)) = packet.peer_address.split_once('%') {
+        SocketAddrV6::new(ip.parse()?, port, 0, scope.parse()?).into()
+    } else {
+        SocketAddr::new(packet.peer_address.parse()?, port)
+    };
+    if port == 0 || !addr_allowed(family, peer.ip()) {
+        bail!("UDP peer address is invalid for this socket");
+    }
+    Ok(peer)
+}
+
+fn stream_peer_address(peer: SocketAddr) -> String {
+    match peer {
+        SocketAddr::V6(address) if address.scope_id() != 0 => {
+            format!("{}%{}", address.ip(), address.scope_id())
+        }
+        _ => peer.ip().to_string(),
+    }
+}
+
 fn control_error(code: &str, message: &str) -> ReqResMessage {
     stream_error_message(ProcId::AssociateUdpSocket.as_u64(), code, message)
 }
@@ -121,8 +174,115 @@ impl HostRpcHandler {
         Box::pin(self.associate_udp_socket(request))
     }
 
+    async fn associate_udp_stream(&mut self, family: UdpAddressFamily) -> Result<()> {
+        let replies = self
+            .bidi_responses
+            .take()
+            .context("UDP association requires response stream")?;
+        let Some(RequestStreamSource::Live(reader)) = self.request_stream.as_mut() else {
+            bail!("UDP association requires a live request stream");
+        };
+        reader.max_buffer = MAX_STREAM_REQUEST;
+        reader.max_total = usize::MAX;
+        if reader.buffer.len() > MAX_STREAM_REQUEST {
+            bail!("UDP frame exceeds implementation limit");
+        }
+        let Ok(_slot) = SLOTS.try_acquire() else {
+            replies
+                .send(control_error("busy", "Too many open UDP associations"))
+                .await?;
+            return Ok(());
+        };
+        let registry = self.session_state.lock().await.udp.clone();
+        let Some(_lease) = registry.register_stream() else {
+            replies
+                .send(control_error(
+                    "busy",
+                    "Too many open UDP associations on this session",
+                ))
+                .await?;
+            return Ok(());
+        };
+        let (local, max_payload) = match family {
+            UdpAddressFamily::Ipv4 => (IpAddr::V4(Ipv4Addr::UNSPECIFIED), 65_507),
+            UdpAddressFamily::Ipv6 => (IpAddr::V6(Ipv6Addr::UNSPECIFIED), 65_527),
+        };
+        let socket = match UdpSocket::bind(SocketAddr::new(local, 0)).await {
+            Ok(socket) => socket,
+            Err(_) => {
+                replies
+                    .send(control_error("unavailable", "Could not bind UDP socket"))
+                    .await?;
+                return Ok(());
+            }
+        };
+        if set_stream_socket_buffers(&socket).is_err() {
+            replies
+                .send(control_error(
+                    "unavailable",
+                    "Could not configure UDP socket buffers",
+                ))
+                .await?;
+            return Ok(());
+        }
+        replies
+            .send(stream_start_payload_message(
+                UdpAssociationResponse::StreamOpened {
+                    max_payload: max_payload as u64,
+                }
+                .encode(),
+            ))
+            .await?;
+        let upload = async {
+            while let Some(payload) = self.next_request_stream_chunk().await? {
+                let UdpAssociationRequest::Packet { packet } =
+                    UdpAssociationRequest::decode(&payload)?
+                else {
+                    bail!("UDP stream accepts only Packet after OpenStream");
+                };
+                if packet.bytes.len() > max_payload {
+                    bail!("UDP packet exceeds maximum payload");
+                }
+                let peer = stream_peer(&packet, family)?;
+                let _ = socket.send_to(&packet.bytes, peer).await;
+            }
+            Ok(())
+        };
+        let download = async {
+            let mut buffer = vec![0; 65_536];
+            loop {
+                let (size, peer) = socket.recv_from(&mut buffer).await?;
+                if size > max_payload || !addr_allowed(family, peer.ip()) {
+                    continue;
+                }
+                replies
+                    .send(stream_chunk_payload_message(
+                        UdpAssociationResponse::Packet {
+                            packet: UdpSocketPacket {
+                                peer_address: stream_peer_address(peer),
+                                peer_port: u64::from(peer.port()),
+                                bytes: buffer[..size].to_vec(),
+                            },
+                        }
+                        .encode(),
+                    ))
+                    .await?;
+            }
+        };
+        tokio::select! {
+            result = upload => result,
+            result = download => result,
+        }
+    }
+
     async fn associate_udp_socket(&mut self, request: UdpAssociationRequest) -> Result<()> {
-        let UdpAssociationRequest::Open { family } = request;
+        let family = match request {
+            UdpAssociationRequest::Open { family } => family,
+            UdpAssociationRequest::OpenStream { family } => {
+                return self.associate_udp_stream(family).await;
+            }
+            _ => bail!("UDP association must start with Open or OpenStream"),
+        };
         let replies = self
             .bidi_responses
             .take()
@@ -248,12 +408,19 @@ mod tests {
         fixture: &Fixture,
         family: UdpAddressFamily,
     ) -> Result<(web_transport_quinn::SendStream, ReqResMessageReader)> {
+        open_request(fixture, UdpAssociationRequest::Open { family }).await
+    }
+
+    async fn open_request(
+        fixture: &Fixture,
+        request: UdpAssociationRequest,
+    ) -> Result<(web_transport_quinn::SendStream, ReqResMessageReader)> {
         let (mut send, recv) = fixture.session.open_bi().await?;
         write_reqres_message(
             &mut send,
             ReqResMessage::RequestStreamStart {
                 proc_id: ProcId::AssociateUdpSocket.as_u64(),
-                payload: Some(UdpAssociationRequest::Open { family }.encode()),
+                payload: Some(request.encode()),
             },
         )
         .await?;
@@ -282,7 +449,10 @@ mod tests {
         let UdpAssociationResponse::Opened {
             association_id,
             max_payload,
-        } = UdpAssociationResponse::decode(&hello)?;
+        } = UdpAssociationResponse::decode(&hello)?
+        else {
+            bail!("expected datagram association");
+        };
         assert!((1..=1200).contains(&max_payload));
         let first = UdpSocket::bind(addr).await?;
         let second = UdpSocket::bind(addr).await?;
@@ -339,6 +509,82 @@ mod tests {
     #[tokio::test]
     async fn route_ipv6_and_keep_ping_working() -> Result<()> {
         exchange(UdpAddressFamily::Ipv6, "[::1]:0").await
+    }
+
+    #[test]
+    fn stream_retains_numeric_ipv6_scope() -> Result<()> {
+        let mut packet = UdpSocketPacket {
+            peer_address: "fe80::1%12".into(),
+            peer_port: 42,
+            bytes: vec![],
+        };
+        let peer = stream_peer(&packet, UdpAddressFamily::Ipv6)?;
+        assert_eq!(peer.to_string(), "[fe80::1%12]:42");
+        assert_eq!(stream_peer_address(peer), packet.peer_address);
+        assert!(stream_peer(&packet, UdpAddressFamily::Ipv4).is_err());
+        packet.peer_address = "fe80::1%example".into();
+        assert!(stream_peer(&packet, UdpAddressFamily::Ipv6).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stream_preserves_large_and_empty_datagrams_and_one_source_port() -> Result<()> {
+        let fixture = Fixture::new().await;
+        fixture.authenticate().await;
+        let (mut send, mut replies) = open_request(
+            &fixture,
+            UdpAssociationRequest::OpenStream {
+                family: UdpAddressFamily::Ipv4,
+            },
+        )
+        .await?;
+        assert_eq!(
+            next(&mut replies).await?,
+            Some(stream_start_payload_message(
+                UdpAssociationResponse::StreamOpened {
+                    max_payload: 65_507
+                }
+                .encode(),
+            ))
+        );
+        let first = UdpSocket::bind("127.0.0.1:0").await?;
+        let second = UdpSocket::bind("127.0.0.1:0").await?;
+        set_stream_socket_buffers(&first)?;
+        set_stream_socket_buffers(&second)?;
+        let max = vec![0x5a; 65_507];
+        let mut source = None;
+        for (peer, expected) in [(&first, &max[..]), (&second, &b""[..])] {
+            let addr = peer.local_addr()?;
+            let packet = UdpSocketPacket {
+                peer_address: addr.ip().to_string(),
+                peer_port: addr.port().into(),
+                bytes: expected.to_vec(),
+            };
+            write_reqres_message(
+                &mut send,
+                ReqResMessage::RequestStreamChunk {
+                    payload: UdpAssociationRequest::Packet {
+                        packet: packet.clone(),
+                    }
+                    .encode(),
+                },
+            )
+            .await?;
+            let mut buffer = vec![0; 65_536];
+            let (size, from) = tokio::time::timeout(TIMEOUT, peer.recv_from(&mut buffer)).await??;
+            assert_eq!(&buffer[..size], expected);
+            assert_eq!(*source.get_or_insert(from), from);
+            peer.send_to(expected, from).await?;
+            assert_eq!(
+                next(&mut replies).await?,
+                Some(stream_chunk_payload_message(
+                    UdpAssociationResponse::Packet { packet }.encode(),
+                ))
+            );
+        }
+        send.finish()?;
+        assert!(next(&mut replies).await?.is_none());
+        Ok(())
     }
 
     #[tokio::test]

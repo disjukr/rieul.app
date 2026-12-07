@@ -91,7 +91,11 @@ export function createUdpAssociations(
       reader = leaseReader;
       const first = await Promise.race([leaseReader.read(), canceled]);
       abortSignal.throwIfAborted();
-      if (first.done) throw new Error("UDP association ended before opening");
+      if (first.done || first.value.type !== "opened") {
+        throw new Error(
+          "UDP association ended or returned the wrong mode before opening",
+        );
+      }
       const { associationId, maxPayload } = first.value;
       if (
         !Number.isSafeInteger(associationId) ||

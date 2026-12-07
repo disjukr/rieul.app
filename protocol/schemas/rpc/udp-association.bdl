@@ -2,7 +2,10 @@
 # description
 | Keeps one paired UDP socket open for a single WebTransport association.
 | The association ID is session-local. Send/receive packets via UDP datagrams,
-| not on the control stream. Closing the control stream closes the socket.
+| not on the control stream for Open mode. OpenStream instead uses one frame
+| per UDP packet on the bidi stream, avoiding the QUIC datagram size limit.
+| OpenStream's browser-to-daemon hop is reliable; the UDP hop is not.
+| Request EOF or cancellation closes the association in either mode.
 
 @ id - 112
 @ stream - bidi
@@ -15,11 +18,30 @@ enum UdpAddressFamily {
   Ipv6,
 }
 
+struct UdpSocketPacket {
+  @ id - 1
+  peerAddress: string,
+  @ id - 2
+  peerPort: u53,
+  @ id - 3
+  bytes: bytes,
+}
+
 union UdpAssociationRequest {
   @ id - 1
   Open(
     @ id - 1
     family: UdpAddressFamily,
+  ),
+  @ id - 2
+  OpenStream(
+    @ id - 1
+    family: UdpAddressFamily,
+  ),
+  @ id - 3
+  Packet(
+    @ id - 1
+    packet: UdpSocketPacket,
   ),
 }
 
@@ -30,6 +52,16 @@ union UdpAssociationResponse {
     associationId: u53,
     @ id - 2
     maxPayload: u53,
+  ),
+  @ id - 2
+  StreamOpened(
+    @ id - 1
+    maxPayload: u53,
+  ),
+  @ id - 3
+  Packet(
+    @ id - 1
+    packet: UdpSocketPacket,
   ),
 }
 

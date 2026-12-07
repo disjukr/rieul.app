@@ -103,7 +103,8 @@ const rustBaseline = {
   // Additive cluster client display-label procedure at ID 119.
   // Additive Apps catalog procedures at IDs 120–122.
   // Additive Apps launch resolver at ID 124 and verified system launcher metadata.
-  rpc: "7528ac89e0bef3af5b0e5ee897c3852c4cc9e4182ab2f3428cf4b5313daf1463",
+  // Additive ResolveHost at ID 125 and full-size UDP packet stream mode.
+  rpc: "3a9418602035ef1b2b495714353ae86e303b1c4c1334e49f154e936d059a5334",
   // Additive user-session Recycle Bin and Apps procedures at IDs 16 and 17.
   ipc: "d44ce04be10a5d9a44fa46a606fdd0e29f0d28fb9a041bc18d47b5c5d49c57e0",
 };
