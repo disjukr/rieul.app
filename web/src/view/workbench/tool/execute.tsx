@@ -6,6 +6,7 @@ export default function ExecuteTool(props: {
   path: string;
   args?: readonly string[];
   cwd?: string;
+  packageSearchPaths?: readonly string[];
 }) {
   const session = useBunja(rpcSessionBunja);
   const name = () => props.path.split(/[\\/]/).at(-1) || "app.exe";
@@ -15,6 +16,7 @@ export default function ExecuteTool(props: {
       name={name()}
       args={props.args}
       cwd={props.cwd}
+      packageSearchPaths={props.packageSearchPaths}
       transport={() => session().webTransport()}
     />
   );

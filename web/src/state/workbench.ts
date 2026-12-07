@@ -47,6 +47,7 @@ export interface WorkbenchTab {
   executePath?: string;
   executeArgs?: string[];
   executeCwd?: string;
+  executePackageSearchPaths?: string[];
   filesView?: WorkbenchFilesView;
   id: string;
   previousActiveTabId?: string;
@@ -346,7 +347,12 @@ export const workbenchBunja = bunja(() => {
   function addExecuteTab(
     paneId: string,
     title: string,
-    launch: { exe: string; args: string[]; cwd?: string },
+    launch: {
+      exe: string;
+      args: string[];
+      cwd?: string;
+      packageContext?: { searchPaths: readonly string[] };
+    },
   ) {
     const tab = {
       ...createWorkbenchTab("execute"),
@@ -354,6 +360,9 @@ export const workbenchBunja = bunja(() => {
       executePath: launch.exe,
       executeArgs: [...launch.args],
       executeCwd: launch.cwd,
+      executePackageSearchPaths: launch.packageContext
+        ? [...launch.packageContext.searchPaths]
+        : undefined,
     };
     updateState((current) => openTabInPane(current, paneId, tab));
   }

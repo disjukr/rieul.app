@@ -111,6 +111,37 @@ function fixture(t: TestContext) {
   };
 }
 
+test("Execute tabs keep ordered package roots when restored and omit them for legacy launches", (t) => {
+  const f = fixture(t);
+  const entry = f.store.get(workbenchBunja, f.read("A"));
+  entry.mount();
+  const searchPaths = [
+    String.raw`C:\Program Files\WindowsApps\App.1`,
+    String.raw`C:\Program Files\WindowsApps\Framework.2`,
+  ];
+  const exe = searchPaths[0] + "\\app.exe";
+  entry.value.addExecuteTab("p1", "Packaged", {
+    exe,
+    args: [],
+    packageContext: { searchPaths },
+  });
+  entry.value.addExecuteTab("p1", "Legacy", { exe, args: [] });
+  const restore = createBunjaStore({
+    wrapInstance: (init) => createRoot(init),
+  });
+  try {
+    const restored = restore.get(workbenchBunja, f.read("A"));
+    restored.mount();
+    const [packaged, legacy] = restored.value
+      .panes()[0]
+      .tabs.filter((tab) => tab.tool === "execute");
+    assert.deepEqual(packaged.executePackageSearchPaths, searchPaths);
+    assert.equal(legacy.executePackageSearchPaths, undefined);
+  } finally {
+    restore.dispose();
+  }
+});
+
 test("workbench commands compose queued writes and return results before the Solid UI commits", (t) => {
   const f = fixture(t);
   const entry = f.store.get(workbenchBunja, f.read("A"));

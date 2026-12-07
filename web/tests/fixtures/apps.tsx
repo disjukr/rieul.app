@@ -60,6 +60,19 @@ const sampleApps: AppEntry[] = new URLSearchParams(location.search).has("many")
   : [];
 const catalogBehavior = new URLSearchParams(location.search).get("catalog");
 const withLaunch = new URLSearchParams(location.search).has("launch");
+const withPackageContext = new URLSearchParams(location.search).has("package");
+const packageRoot = String.raw`C:\Program Files\WindowsApps\Example.Viewer_1.0.0.0_x64__publisher`;
+const frameworkRoot = String.raw`C:\Program Files\WindowsApps\Example.Framework_2.0.0.0_x64__publisher`;
+const packagedExe = packageRoot + "\\Viewer\\viewer.exe";
+const packagedLaunch = {
+  type: "windowsPe" as const,
+  exe: packagedExe,
+  args: [],
+  packageContext: {
+    packageFullName: "Example.Viewer_1.0.0.0_x64__publisher",
+    searchPaths: [packageRoot, frameworkRoot],
+  },
+};
 const customExe = String.raw`C:\Apps\Launch\app.exe`;
 const launchCwd = new URLSearchParams(location.search).has("nested")
   ? String.raw`c:\apps\launch\Data`
@@ -137,10 +150,12 @@ const transport = {
                 appId === system.id
                   ? { type: "windowsPe", exe: system.path!, args: [] }
                   : appId === packaged.id
-                    ? {
-                        type: "unsupported",
-                        reason: "Packaged apps are not supported.",
-                      }
+                    ? withPackageContext
+                      ? packagedLaunch
+                      : {
+                          type: "unsupported",
+                          reason: "Packaged apps are not supported.",
+                        }
                     : {
                         type: "windowsPe",
                         exe: customExe,
@@ -194,7 +209,7 @@ const transport = {
               length,
             } = decodeReadFileReqValue(decodeCbor(request.payload));
             const content =
-              path === system.path
+              path === system.path || path === packagedExe
                 ? executable
                 : path === customExe
                   ? launchExecutable

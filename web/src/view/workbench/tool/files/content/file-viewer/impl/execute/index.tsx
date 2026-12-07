@@ -12,10 +12,12 @@ import { ProcId } from "../../../../../../../../protocol/generated/rpc.ts";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
 import {
+  createPackageMounts,
   daemonFileSystem,
   guestAppDirectory,
   guestWorkingDirectory,
   mapWorkingDirectory,
+  packageDllSearch,
 } from "./daemon-file-system.ts";
 import { daemonRegistry } from "./daemon-registry.ts";
 import { readExecutable } from "./read-executable.ts";
@@ -28,6 +30,7 @@ type ExecutableState =
       fileSystem: ExecuteFileSystem;
       shortcut: DesktopShortcut;
       registry?: ExecuteRegistry;
+      options: { dllSearch?: ReturnType<typeof packageDllSearch> };
     };
 
 export default function ExecuteFileViewer() {
@@ -48,6 +51,7 @@ export function ExecuteViewer(props: {
   size?: number;
   args?: readonly string[];
   cwd?: string;
+  packageSearchPaths?: readonly string[];
   transport: () => Promise<WebTransport>;
 }) {
   const [state, setState] = createSignal<ExecutableState>({ phase: "loading" });
@@ -62,8 +66,16 @@ export function ExecuteViewer(props: {
       size: props.size,
       args: props.args,
       cwd: props.cwd,
+      packageSearchPaths: props.packageSearchPaths,
     }),
-    ({ path: daemonPath, name: fileName, size, args, cwd }) => {
+    ({
+      path: daemonPath,
+      name: fileName,
+      size,
+      args,
+      cwd,
+      packageSearchPaths,
+    }) => {
       setState({ phase: "loading" });
       setLaunchError("");
       setOutput("");
@@ -93,6 +105,8 @@ export function ExecuteViewer(props: {
         const guestName = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
         const path = `${guestAppDirectory}${guestName}`;
         const workingDirectory = mapWorkingDirectory(daemonPath, cwd);
+        const packageMounts = createPackageMounts(packageSearchPaths);
+        const dllSearch = packageDllSearch(packageMounts);
         setState({
           phase: "ready",
           fileSystem: daemonFileSystem({
@@ -100,11 +114,14 @@ export function ExecuteViewer(props: {
             guestPath: path,
             workingDirectory:
               workingDirectory === guestWorkingDirectory ? cwd : undefined,
+            packageMounts,
             file,
             webTransport: props.transport,
             signal,
           }),
           shortcut: { path, label: name, args, cwd: workingDirectory },
+          // Older Execute versions ignore the optional hook.
+          options: dllSearch ? { dllSearch } : {},
           registry: info?.supportedProcIds.includes(
             ProcId.ReadWindowsRegistryValue,
           )
@@ -152,6 +169,7 @@ export function ExecuteViewer(props: {
         <>
           <div {...styles.desktop()}>
             <ExecuteDesktop
+              {...ready()!.options}
               assetsURL={`${import.meta.env.BASE_URL}execute-runtime/`}
               fileSystem={ready()!.fileSystem}
               registry={ready()!.registry}

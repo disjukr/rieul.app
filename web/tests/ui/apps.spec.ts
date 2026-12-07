@@ -231,6 +231,43 @@ test("resolves and runs a supported app in a new Execute tab", async ({
   expect(await calls()).toEqual([]);
 });
 
+test("restores Apps launch package paths returned by ResolveAppLaunch", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/apps.html?launch&package");
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await page.getByRole("button", { name: "Run Packaged viewer" }).click();
+  const output = page.getByLabel("Program output");
+  const packagePaths = () =>
+    page.evaluate(() => {
+      const stored = JSON.parse(
+        localStorage.getItem("rieul.workbench.fixture.v1")!,
+      );
+      return stored.panes.flatMap(
+        (pane: { tabs: { executePackageSearchPaths?: string[] }[] }) =>
+          pane.tabs.flatMap(
+            ({ executePackageSearchPaths }) => executePackageSearchPaths ?? [],
+          ),
+      );
+    });
+  const expectedPaths = [
+    String.raw`C:\Program Files\WindowsApps\Example.Viewer_1.0.0.0_x64__publisher`,
+    String.raw`C:\Program Files\WindowsApps\Example.Framework_2.0.0.0_x64__publisher`,
+  ];
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
+  expect(await packagePaths()).toEqual(expectedPaths);
+  await page.reload();
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
+  expect(await packagePaths()).toEqual(expectedPaths);
+  expect(
+    await page.evaluate(
+      () =>
+        (window as Window & { fixtureAppLaunches?: string[] })
+          .fixtureAppLaunches,
+    ),
+  ).toEqual([]);
+});
+
 for (const nested of [false, true]) {
   test(`runs configured arguments and ${nested ? "nested" : "external"} cwd, even after reload`, async ({
     page,

@@ -11,13 +11,49 @@ import { executableLimit, readDaemonFile } from "./read-executable.ts";
 
 export const guestAppDirectory = "C:\\Rieul\\";
 export const guestWorkingDirectory = "C:\\RieulCwd\\";
+const guestPackageDirectory = "C:\\RieulPackages\\";
 const cacheLimit = 2 * executableLimit;
 const cacheEntries = 128;
+
+type PackageMount = { guest: string; daemon: string };
+
+export function createPackageMounts(
+  searchPaths?: readonly string[],
+): PackageMount[] {
+  const mounts: PackageMount[] = [];
+  const seen = new Set<string>();
+  for (const path of Array.isArray(searchPaths) ? searchPaths : []) {
+    if (typeof path !== "string") continue;
+    const daemon = path.replaceAll("/", "\\").replace(/\\+$/, "");
+    if (!/^[A-Za-z]:\\/.test(daemon)) continue;
+    if (!daemon.slice(3).split("\\").every(isGuestPathPart)) continue;
+    const key = daemon.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mounts.push({
+      guest: guestPackageDirectory + mounts.length + "\\",
+      daemon,
+    });
+  }
+  return mounts;
+}
+
+export function packageDllSearch(mounts: readonly PackageMount[]) {
+  return mounts.length
+    ? {
+        packageCandidates({ name }: { name: string }): readonly string[] {
+          if (!isGuestPathPart(name) || /[\\/]/.test(name)) return [];
+          return mounts.map(({ guest }) => guest + name);
+        },
+      }
+    : undefined;
+}
 
 export function daemonFileSystem({
   daemonPath,
   guestPath,
   workingDirectory,
+  packageMounts = [],
   file,
   webTransport,
   signal,
@@ -25,6 +61,7 @@ export function daemonFileSystem({
   daemonPath: string;
   guestPath: string;
   workingDirectory?: string;
+  packageMounts?: readonly PackageMount[];
   file: Blob;
   webTransport: () => Promise<WebTransport>;
   signal: AbortSignal;
@@ -33,6 +70,7 @@ export function daemonFileSystem({
   const mounts = [
     { guest: guestAppDirectory, daemon: daemonParent(daemonPath) },
     { guest: guestWorkingDirectory, daemon: workingDirectory },
+    ...packageMounts,
   ];
   const pending = new Map<string, Promise<Blob | undefined>>();
   const cached = new Map<string, Blob>();
@@ -136,6 +174,15 @@ export function daemonFileSystem({
     },
     writeFile(path, contents) {
       signal.throwIfAborted();
+      if (
+        packageMounts.length &&
+        path
+          .replaceAll("/", "\\")
+          .toLowerCase()
+          .startsWith(guestPackageDirectory.toLowerCase())
+      ) {
+        throw new Error("The package file system is read-only.");
+      }
       overlay.writeFile(path, contents);
     },
   };
