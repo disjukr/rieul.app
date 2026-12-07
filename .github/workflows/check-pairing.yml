@@ -15,8 +15,43 @@ concurrency:
   group: native-pairing-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.scope.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect native build inputs
+        id: scope
+        if: github.event_name != 'workflow_dispatch'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            range="$BASE_SHA...$HEAD_SHA"
+          else
+            range="$BASE_SHA..$HEAD_SHA"
+          fi
+
+          # These web files are also inputs to native tests and packaging checks.
+          # An unknown range must not skip native checks.
+          if [[ -n "$BASE_SHA" && -n "$HEAD_SHA" ]] &&
+             git diff --quiet --no-renames "$range" -- . ':(exclude,glob)web/**' &&
+             git diff --quiet --no-renames "$range" -- web/src/protocol/                web/tests/fixtures/desktop-hardware-groups.json                ':(glob)web/public/install.*'; then
+            echo 'native=false' >> "$GITHUB_OUTPUT"
+          fi
+
   macos:
-    if: ${{ !inputs.windows_only }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && !inputs.windows_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -108,6 +143,8 @@ jobs:
           path: pairing/artifacts/
           retention-days: 3
   windows:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
