@@ -2,8 +2,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::generated::rpc::{
-    ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsRegistryError,
-    WriteWindowsRegistryValueReq,
+    ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsPackageContext,
+    WindowsRegistryError, WriteWindowsRegistryValueReq,
 };
 use crate::rpc::{
     CreateNodeOp, DeleteMode, FsEntry, ProcessModuleInfo, ProcessResourceInUseInfo,
@@ -55,6 +55,15 @@ pub trait FileService: Send + Sync {
         _user: String,
     ) -> BoxFutureResult<'_, Vec<crate::generated::rpc::AppEntry>> {
         Box::pin(async { Err(ServiceError::Unsupported) })
+    }
+    /// Returns the registered Windows package graph for a validated system launcher.
+    fn windows_package_context(
+        &self,
+        _user: String,
+        _family_name: String,
+        _executable_path: String,
+    ) -> BoxFutureResult<'_, Option<WindowsPackageContext>> {
+        Box::pin(async { Ok(None) })
     }
     /// Returns whether the accessible native path is a directory.
     fn inspect_app_path(&self, _user: String, _path: String) -> BoxFutureResult<'_, bool> {

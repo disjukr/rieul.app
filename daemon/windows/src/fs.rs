@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use rieul_daemon_core::generated::ipc::{
-    ReadUserAppsReq, ReadUserAppsRes, UserTrashRequest, UserTrashResponse,
-    UserWindowsRegistryReq, UserWindowsRegistryRes,
+    ReadUserAppsReq, ReadUserAppsRes, UserTrashRequest, UserTrashResponse, UserWindowsRegistryReq,
+    UserWindowsRegistryRes,
 };
 use rieul_daemon_core::generated::rpc::{
     AppEntry, AppsList, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
-    WindowsRegistryError, WriteWindowsRegistryValueReq,
+    WindowsPackageContext, WindowsRegistryError, WriteWindowsRegistryValueReq,
 };
 use rieul_daemon_core::rpc::{
     CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, TrashItem as RpcTrashItem,
@@ -111,6 +111,34 @@ impl FileService for WindowsFileService {
                 ReadUserAppsRes::Items { user, snapshot } if user == expected_user => {
                     AppsList::decode(&snapshot)
                         .map(|value| value.apps)
+                        .map_err(|error| ServiceError::OperationFailed(error.to_string()))
+                }
+                _ => Err(ServiceError::PermissionDenied),
+            }
+        })
+    }
+
+    fn windows_package_context(
+        &self,
+        expected_user: String,
+        family_name: String,
+        executable_path: String,
+    ) -> BoxFutureResult<'_, Option<WindowsPackageContext>> {
+        Box::pin(async move {
+            if !rieul_daemon_host::apps::windows::is_package_family_name(&family_name) {
+                return Ok(None);
+            }
+            match self
+                .apps(ReadUserAppsReq::PackageContext {
+                    family_name,
+                    executable_path,
+                })
+                .await?
+            {
+                ReadUserAppsRes::PackageContext { user, context } if user == expected_user => {
+                    context
+                        .map(|bytes| WindowsPackageContext::decode(&bytes))
+                        .transpose()
                         .map_err(|error| ServiceError::OperationFailed(error.to_string()))
                 }
                 _ => Err(ServiceError::PermissionDenied),
@@ -365,6 +393,23 @@ pub(crate) async fn read_user_apps(
             Ok(ReadUserAppsRes::Items {
                 user,
                 snapshot: AppsList { apps }.encode(),
+            })
+        }
+        ReadUserAppsReq::PackageContext {
+            family_name,
+            executable_path,
+        } => {
+            let context = tokio::task::spawn_blocking(move || {
+                rieul_daemon_host::apps::windows::read_package_context(
+                    &family_name,
+                    &executable_path,
+                )
+            })
+            .await
+            .map_err(|error| home_lookup_error(error.into()))??;
+            Ok(ReadUserAppsRes::PackageContext {
+                user,
+                context: context.map(|value| value.encode()),
             })
         }
         ReadUserAppsReq::InspectPath { path } => {
@@ -888,6 +933,57 @@ mod tests {
                 Path::new(&profile).canonicalize().unwrap()
             );
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires modern Notepad installed for the interactive Windows test user"]
+    async fn packaged_notepad_launch_context_can_read_runtime_dll() {
+        let files = WindowsFileService::default();
+        let user = files.app_user_scope().await.unwrap();
+        let family = "Microsoft.WindowsNotepad_8wekyb3d8bbwe";
+        let catalog = files.system_apps(user.clone()).await.unwrap();
+        let exe = catalog
+            .into_iter()
+            .find_map(|app| match app {
+                AppEntry::System {
+                    os_app_id: Some(id),
+                    windows_executable_path,
+                    ..
+                } if id.eq_ignore_ascii_case(family) => windows_executable_path,
+                _ => None,
+            })
+            .expect("installed Notepad launcher");
+        let package = files
+            .windows_package_context(user, family.into(), exe.clone())
+            .await
+            .unwrap()
+            .expect("registered Notepad package graph");
+        assert!(package
+            .package_full_name
+            .starts_with("Microsoft.WindowsNotepad_"));
+        assert!(Path::new(&exe).starts_with(&package.search_paths[0]));
+        eprintln!("Notepad package roots: {:?}", package.search_paths);
+        let runtime = package
+            .search_paths
+            .iter()
+            .find(|path| {
+                Path::new(path)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("Microsoft.WindowsAppRuntime.")
+            })
+            .expect("specific registered Windows App Runtime");
+        let dll = Path::new(runtime).join("Microsoft.UI.Windowing.Core.dll");
+        let rows = files.list_directory(runtime.clone()).await.unwrap();
+        assert!(rows.iter().any(|row| Path::new(&row.path) == dll));
+        let mut file = files
+            .open_file_reader(dll.to_str().unwrap().into(), 0)
+            .await
+            .unwrap();
+        let mut magic = [0; 2];
+        assert_eq!(file.read_chunk(&mut magic).await.unwrap(), 2);
+        assert_eq!(&magic, b"MZ");
     }
 
     #[tokio::test]

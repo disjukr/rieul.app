@@ -538,14 +538,41 @@ pub(crate) async fn resolve_launch(
             "This app is no longer in the catalog.",
         ));
     };
-    let plan = launch_plan(entry, open_files.clone(), cfg!(windows))?;
-    if let AppLaunchResult::WindowsPe { exe, cwd, .. } = &plan {
+    let family_name = match &entry {
+        AppEntry::System { os_app_id, .. } => os_app_id.clone(),
+        AppEntry::Custom { .. } => None,
+    };
+    let mut plan = launch_plan(entry, open_files.clone(), cfg!(windows))?;
+    if let AppLaunchResult::WindowsPe {
+        exe,
+        cwd,
+        package_context,
+        ..
+    } = &mut plan
+    {
         inspect(files, &user, exe, Some(false)).await?;
         if let Some(directory) = cwd {
             inspect(files, &user, directory, Some(true)).await?;
         }
         for path in &open_files {
             inspect(files, &user, path, Some(false)).await?;
+        }
+        if let Some(family_name) = family_name {
+            *package_context = match files
+                .windows_package_context(user.clone(), family_name, exe.clone())
+                .await
+            {
+                Ok(context) => context,
+                Err(ServiceError::PermissionDenied) => {
+                    return Err(AppsFailure::Invalid("The active user changed; try again."));
+                }
+                Err(error) => {
+                    // A registration may change during resolution, or an older
+                    // helper may be running. Do not lose a valid EXE plan.
+                    tracing::warn!(%error, "Windows launch package context unavailable");
+                    None
+                }
+            };
         }
         if user_scope(files).await? != user {
             return Err(AppsFailure::Invalid("The active user changed; try again."));
@@ -614,7 +641,12 @@ fn launch_plan(
     if args.iter().map(String::len).sum::<usize>() > 8192 {
         return Err(AppsFailure::Invalid("Application arguments are too large."));
     }
-    Ok(AppLaunchResult::WindowsPe { exe, args, cwd })
+    Ok(AppLaunchResult::WindowsPe {
+        exe,
+        args,
+        cwd,
+        package_context: None,
+    })
 }
 
 pub(crate) async fn add(
@@ -797,6 +829,7 @@ mod tests {
                 exe: exe.into(),
                 args: vec![],
                 cwd: None,
+                package_context: None,
             }
         );
         assert!(matches!(
@@ -823,6 +856,7 @@ mod tests {
                 exe: exe.into(),
                 args: vec![],
                 cwd: None,
+                package_context: None,
             }
         );
     }
@@ -864,6 +898,7 @@ mod tests {
                     b.into()
                 ],
                 cwd: Some(cwd.into()),
+                package_context: None,
             }
         );
         assert_eq!(
@@ -872,6 +907,7 @@ mod tests {
                 exe: exe.into(),
                 args: vec!["--read only".into(), "--label=foo & bar".into()],
                 cwd: Some(cwd.into()),
+                package_context: None,
             }
         );
     }

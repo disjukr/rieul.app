@@ -21,7 +21,7 @@ import rieul.rpc.window {
 proc OperateUserTrash = UserTrashRequest -> UserTrashResponse throws IpcProcError
 
 @ description
-| Reads installed app metadata or inspects a custom app path in the active user's context.
+| Reads installed app or package metadata, or inspects an app path, in the active user's context.
 @ id - 17
 @ stream - unary
 @ server - user
@@ -35,6 +35,13 @@ union ReadUserAppsReq {
   InspectPath(
     @ id - 1
     path: string,
+  ),
+  @ id - 3
+  PackageContext(
+    @ id - 1
+    familyName: string,
+    @ id - 2
+    executablePath: string,
   ),
 }
 
@@ -56,6 +63,14 @@ union ReadUserAppsRes {
   ),
   @ id - 3
   NotFound(),
+  @ id - 4
+  PackageContext(
+    @ id - 1
+    user: string,
+    @ id - 2
+    @ description - Encoded public WindowsPackageContext; absent for an unpackaged launch.
+    context?: bytes,
+  ),
 }
 
 union UserTrashRequest {

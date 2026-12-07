@@ -13,6 +13,9 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_ATTRIBUTE_REPARSE_POINT};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
+mod package_context;
+pub use package_context::{is_package_family_name, read_package_context};
+
 use super::{system_entry_by_identity, validate_local_platform_path, MAX_SYSTEM_APPS};
 
 pub fn inspect_path(path: &str) -> Result<bool, ServiceError> {

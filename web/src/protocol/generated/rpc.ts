@@ -1979,9 +1979,14 @@ export interface ResolveAppLaunchReq {
 }
 
 export type AppLaunchResult =
-  | { type: "windowsPe"; exe: string; args: string[]; cwd?: string }
+  | { type: "windowsPe"; exe: string; args: string[]; cwd?: string; packageContext?: WindowsPackageContext }
   | { type: "unsupported"; reason: string }
 ;
+
+export interface WindowsPackageContext {
+  packageFullName: string;
+  searchPaths: string[];
+}
 
 export interface AppsList {
   apps: AppEntry[];
@@ -12265,6 +12270,7 @@ export function encodeAppLaunchResultValue(value: AppLaunchResult): CborValue {
       fields.set(1, text(required(value.exe, "AppLaunchResult.WindowsPe.exe")));
       fields.set(2, required(value.args, "AppLaunchResult.WindowsPe.args").map((item) => text(item)));
       if (value.cwd !== undefined) fields.set(3, text(value.cwd));
+      if (value.packageContext !== undefined) fields.set(4, encodeWindowsPackageContextValue(value.packageContext));
       return [1, fields];
     }
     case "unsupported": {
@@ -12284,6 +12290,7 @@ export function decodeAppLaunchResultValue(value: CborValue): AppLaunchResult {
         exe: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
         args: fieldOrDefault(fields.get(2), (value) => array(value).map((item) => textValue(item)), () => []),
         cwd: optionalField(fields.get(3), (value) => textValue(value)),
+        packageContext: optionalField(fields.get(4), (value) => decodeWindowsPackageContextValue(value)),
       };
     case 2:
       return {
@@ -12292,6 +12299,21 @@ export function decodeAppLaunchResultValue(value: CborValue): AppLaunchResult {
       };
   }
   throw new Error(`unknown AppLaunchResult variant ${variantId}`);
+}
+
+export function encodeWindowsPackageContextValue(value: WindowsPackageContext): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.packageFullName, "WindowsPackageContext.packageFullName")));
+  fields.set(2, required(value.searchPaths, "WindowsPackageContext.searchPaths").map((item) => text(item)));
+  return fields;
+}
+
+export function decodeWindowsPackageContextValue(value: CborValue): WindowsPackageContext {
+  const fields = expectMap(value);
+  return {
+    packageFullName: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    searchPaths: fieldOrDefault(fields.get(2), (value) => array(value).map((item) => textValue(item)), () => []),
+  };
 }
 
 export function encodeAppsListValue(value: AppsList): CborValue {
@@ -16988,6 +17010,13 @@ function defaultAppLaunchResult(): AppLaunchResult {
     type: "windowsPe",
     exe: "",
     args: [],
+  };
+}
+
+function defaultWindowsPackageContext(): WindowsPackageContext {
+  return {
+    packageFullName: "",
+    searchPaths: [],
   };
 }
 

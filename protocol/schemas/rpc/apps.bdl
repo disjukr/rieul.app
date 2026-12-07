@@ -52,12 +52,25 @@ union AppLaunchResult {
     @ description - Defaults to the executable's containing directory when omitted.
     @ id - 3
     cwd?: string,
+    @ id - 4
+    @ description - Registered Windows package context for the active user, when available.
+    packageContext?: WindowsPackageContext,
   ),
   @ id - 2
   Unsupported(
     @ id - 1
     reason: string,
   ),
+}
+
+@ description
+| Static package launch metadata; no application is run on the daemon.
+struct WindowsPackageContext {
+  @ id - 1
+  packageFullName: string,
+  @ id - 2
+  @ description - Native Files directories in package DLL lookup order, including the app package root.
+  searchPaths: string[],
 }
 
 struct AppsList {
