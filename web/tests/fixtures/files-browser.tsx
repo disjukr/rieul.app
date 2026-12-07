@@ -10,9 +10,15 @@ import type { FileViewerImplId } from "../../src/view/workbench/tool/files/conte
 import { WorkbenchTabIdScope } from "../../src/state/workbench-scopes.ts";
 import { FsEntryKind } from "../../src/protocol/generated/rpc.ts";
 import { executable } from "./execute-program.ts";
-const withExecute = new URLSearchParams(location.search).has("execute");
-const home =
-  "/Users/fixture/deeply-nested-project-directory/another-long-directory";
+import { sidecarProgram, sidecarLibrary } from "./execute-sidecar.ts";
+const query = new URLSearchParams(location.search);
+const withExecute = query.has("execute");
+const windowsPaths = query.has("windows");
+const home = windowsPaths
+  ? "C:\\Users\\fixture\\another-long-directory"
+  : "/Users/fixture/deeply-nested-project-directory/another-long-directory";
+const daemonPath = (relative: string) =>
+  [home, ...relative.split("/")].join(windowsPaths ? "\\" : "/");
 const text = new TextEncoder().encode("Synthetic file contents\n");
 const png = Uint8Array.from(
   atob(
@@ -23,7 +29,7 @@ const png = Uint8Array.from(
 const entries: FsEntry[] = [
   {
     name: "nested-folder-with-a-long-name",
-    path: `${home}/nested-folder-with-a-long-name`,
+    path: daemonPath("nested-folder-with-a-long-name"),
     kind: FsEntryKind.Directory,
     readonly: false,
   },
@@ -31,20 +37,24 @@ const entries: FsEntry[] = [
     "a-very-long-synthetic-filename-for-mobile-layout.txt",
     "fixture.png",
     "binary.bin",
-    ...(withExecute ? ["HELLO.EXE", "invalid.exe", "oversized.exe"] : []),
+    ...(withExecute
+      ? ["HELLO.EXE", "sidecar.exe", "invalid.exe", "oversized.exe"]
+      : []),
   ].map((name) => ({
     name,
-    path: `${home}/${name}`,
+    path: daemonPath(name),
     kind: FsEntryKind.File,
     readonly: false,
     size:
       name === "HELLO.EXE"
         ? executable.length
-        : name === "oversized.exe"
-          ? 65 * 1024 * 1024
-          : name.endsWith(".png")
-            ? png.length
-            : text.length,
+        : name === "sidecar.exe"
+          ? sidecarProgram.length
+          : name === "oversized.exe"
+            ? 65 * 1024 * 1024
+            : name.endsWith(".png")
+              ? png.length
+              : text.length,
     modifiedAtMs: 1_700_000_000_000,
   })),
 ];
@@ -91,6 +101,8 @@ import { decodeCbor, encodeCbor } from "../../src/protocol/cbor.ts";
 import {
   ProcId,
   decodeReadFileReqValue,
+  decodeSubscribeDirectoryReqValue,
+  encodeDirectoryTableEventValue,
   encodeDaemonEnvironmentValue,
   encodeReadFileChunkValue,
 } from "../../src/protocol/generated/rpc.ts";
@@ -99,6 +111,35 @@ import {
   encodeReqResMessageSequence,
   ReqResMessageKind,
 } from "../../src/protocol/wire.ts";
+const sidecarData = Uint8Array.of(90);
+const sidecarFiles = new Map([
+  [daemonPath("sidecar.exe"), sidecarProgram],
+  [daemonPath("Fixture-Helper.DLL"), sidecarLibrary],
+  [daemonPath("Data/Config.INI"), sidecarData],
+]);
+const sidecarRows = [
+  {
+    name: "Fixture-Helper.DLL",
+    path: daemonPath("Fixture-Helper.DLL"),
+    kind: FsEntryKind.File,
+    size: sidecarLibrary.length,
+    readonly: false,
+  },
+  {
+    name: "Data",
+    path: daemonPath("Data"),
+    kind: FsEntryKind.Directory,
+    readonly: false,
+  },
+  {
+    name: "alias.ini",
+    path: daemonPath("alias.ini"),
+    kind: FsEntryKind.Symlink,
+    readonly: false,
+  },
+];
+const readPaths: string[] = [];
+if (withExecute) Object.assign(window, { executeFixtureReads: readPaths });
 const transport = {
   async createBidirectionalStream() {
     let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -119,15 +160,43 @@ const transport = {
             payload = encodeCbor(
               encodeDaemonEnvironmentValue({ homeDirectory: home }),
             );
+          } else if (
+            message.procId === ProcId.SubscribeDirectory &&
+            withExecute
+          ) {
+            const { path } = decodeSubscribeDirectoryReqValue(
+              decodeCbor(message.payload!),
+            );
+            const rows =
+              path === home
+                ? [...entries, ...sidecarRows]
+                : path === daemonPath("Data")
+                  ? [
+                      {
+                        name: "Config.INI",
+                        path: daemonPath("Data/Config.INI"),
+                        kind: FsEntryKind.File,
+                        size: sidecarData.length,
+                        readonly: false,
+                      },
+                    ]
+                  : [];
+            kind = ReqResMessageKind.ResponseStreamStart;
+            payload = encodeCbor(
+              encodeDirectoryTableEventValue({ type: "snapshot", rows }),
+            );
           } else if (message.procId === ProcId.ReadFile) {
             kind = ReqResMessageKind.ResponseStreamStart;
             const request = decodeReadFileReqValue(
               decodeCbor(message.payload!),
             );
-            const content = request.path.endsWith("/HELLO.EXE")
-              ? executable
-              : text;
-            if (request.path.endsWith("/oversized.exe"))
+            readPaths.push(
+              request.path.slice(home.length + 1).replaceAll("\\", "/"),
+            );
+            const content =
+              sidecarFiles.get(request.path) ??
+              (request.path === daemonPath("HELLO.EXE") ? executable : text);
+            if (request.path === daemonPath("oversized.exe"))
               throw new Error("Oversized executables must not be downloaded.");
             const slice = content.subarray(
               request.offset ?? 0,

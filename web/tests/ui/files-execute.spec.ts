@@ -103,3 +103,33 @@ test.describe("touch layout", () => {
     );
   });
 });
+
+for (const platform of ["macOS", "Windows"]) {
+  test(`Execute loads DLLs and nested data from ${platform} paths without daemon writes`, async ({
+    page,
+  }) => {
+    await page.goto(platform === "Windows" ? fixture + "&windows" : fixture);
+    await page.getByRole("row", { name: /sidecar\.exe/ }).dblclick();
+    const viewer = page.getByRole("region", { name: "Execute viewer" });
+    const shortcut = viewer.getByRole("button", {
+      name: "sidecar.exe",
+      exact: true,
+    });
+    await expect(shortcut).toBeVisible();
+    await shortcut.press("Enter");
+    await expect(viewer.getByLabel("Program output")).toContainText(
+      "Sidecar DLL returned 42!",
+    );
+    await expect(viewer.getByLabel("Program output")).toContainText(
+      "Daemon data read, mount confined, and temporary write verified!",
+    );
+    await expect(viewer.getByRole("alert")).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        () =>
+          (window as Window & { executeFixtureReads?: string[] })
+            .executeFixtureReads,
+      ),
+    ).toEqual(["sidecar.exe", "Fixture-Helper.DLL", "Data/Config.INI"]);
+  });
+}

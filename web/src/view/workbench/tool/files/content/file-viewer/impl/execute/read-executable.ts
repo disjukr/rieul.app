@@ -4,13 +4,15 @@ import { readFileProc } from "../../../../../../../../protocol/generated/rpc.ts"
 export const executableLimit = 64 * 1024 * 1024;
 const sizeError = "Execute can open Windows executables up to 64 MiB.";
 
-export async function readExecutable(
+export async function readDaemonFile(
   transport: WebTransport,
   path: string,
   size: number | undefined,
   signal: AbortSignal,
 ): Promise<Blob> {
-  if (size !== undefined && size > executableLimit) throw new Error(sizeError);
+  const fileSizeError = "Execute can read files up to 64 MiB.";
+  if (size !== undefined && size > executableLimit)
+    throw new Error(fileSizeError);
 
   signal.throwIfAborted();
   const parts: Uint8Array<ArrayBuffer>[] = [];
@@ -24,12 +26,23 @@ export async function readExecutable(
     if (offset !== total)
       throw new Error("The executable download was incomplete.");
     total += bytes.length;
-    if (total > executableLimit) throw new Error(sizeError);
+    if (total > executableLimit) throw new Error(fileSizeError);
     parts.push(new Uint8Array(bytes));
   }
 
   signal.throwIfAborted();
-  const file = new Blob(parts);
+  return new Blob(parts);
+}
+
+export async function readExecutable(
+  transport: WebTransport,
+  path: string,
+  size: number | undefined,
+  signal: AbortSignal,
+): Promise<Blob> {
+  if (size !== undefined && size > executableLimit) throw new Error(sizeError);
+  const file = await readDaemonFile(transport, path, size, signal);
+
   const header = new DataView(await file.slice(0, 64).arrayBuffer());
   if (header.byteLength === 64 && header.getUint16(0, true) === 0x5a4d) {
     const peOffset = header.getUint32(60, true);

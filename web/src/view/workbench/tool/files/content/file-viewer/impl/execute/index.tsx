@@ -1,9 +1,10 @@
-import { ExecuteDesktop, memoryFileSystem } from "@disjukr/execute";
+import { ExecuteDesktop, type ExecuteFileSystem } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import { useBunja } from "bunja/solid";
 import { createEffect, createSignal } from "solid-js";
 import { style, theme } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
+import { daemonFileSystem, guestAppDirectory } from "./daemon-file-system.ts";
 import { readExecutable } from "./read-executable.ts";
 
 type ExecutableState =
@@ -11,7 +12,7 @@ type ExecutableState =
   | { phase: "error"; message: string }
   | {
       phase: "ready";
-      fileSystem: ReturnType<typeof memoryFileSystem>;
+      fileSystem: ExecuteFileSystem;
       shortcuts: { path: string; label: string }[];
     };
 
@@ -48,10 +49,16 @@ export default function ExecuteFileViewer() {
       const name = fsEntry.name || "app.exe";
       // Use a private guest path, not the daemon's absolute path.
       const guestName = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
-      const path = `C:\\Rieul\\${guestName}`;
+      const path = `${guestAppDirectory}${guestName}`;
       setState({
         phase: "ready",
-        fileSystem: memoryFileSystem({ [path]: file }),
+        fileSystem: daemonFileSystem({
+          daemonPath: fsEntry.path,
+          guestPath: path,
+          file,
+          webTransport,
+          signal,
+        }),
         shortcuts: [{ path, label: name }],
       });
     })().catch((error: unknown) => {
@@ -89,9 +96,9 @@ export default function ExecuteFileViewer() {
       {ready() ? (
         <>
           <p {...styles.notice()}>
-            Double-click the shortcut or press Enter to run in this browser.
-            Only this EXE is copied from the daemon. In-app file changes are
-            temporary.
+            Double-click the shortcut or press Enter to run in this browser. The
+            executable’s folder is available to read. In-app file changes stay
+            in this tab and are not written to the daemon.
           </p>
           <div {...styles.desktop()}>
             <ExecuteDesktop
