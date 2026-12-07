@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 const fixture = "/tests/fixtures/files-browser.html?execute";
@@ -76,7 +77,23 @@ test("the production build is isolated and serves Execute WASM, workers, and not
   expect(notice.ok()).toBe(true);
   expect(await notice.text()).toContain("MIT License");
   const source = await request.get(`${base}/execute-source.txt`);
-  expect(await source.text()).toContain("lib-v0.1.4");
+  const { dependencies } = JSON.parse(
+    readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
+  );
+  const version = dependencies["@disjukr/execute"];
+  const text = await source.text();
+  expect(text).toContain(`Version: @disjukr/execute ${version} (unmodified)`);
+  const tree = "https://github.com/disjukr/execute/tree/";
+  if (version.includes("-")) {
+    const sha = text
+      .split("\n")
+      .find((line) => line.startsWith(tree))
+      ?.slice(tree.length);
+    expect(sha).toMatch(/^[a-f0-9]{40}$/);
+    expect(text).toContain(`git -C execute checkout --detach ${sha}`);
+  } else {
+    expect(text).toContain(`${tree}lib-v${version}`);
+  }
 });
 
 test.describe("touch layout", () => {

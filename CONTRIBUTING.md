@@ -375,3 +375,28 @@ See [Thinking in Zyzz](https://zyzz.style/docs/introduction/thinking-in-zyzz)
 and [Vite integration](https://zyzz.style/docs/api/vite) for authoring and compiler
 constraints. `web/tests/ui/styling.spec.ts` checks live style values, compound
 variants, disabled controls, hover, and keyboard focus with the real compiler.
+
+## Execute prerelease previews
+
+After publishing a new `@disjukr/execute` nightly to npm's `next` tag, the
+Execute repository calls Rieul's **Update Execute preview** workflow on
+`main` with an exact `version` such as `0.1.6-dev.120`. You can also run it
+manually with the same input. It only updates `automation/execute-next` and
+opens or refreshes a review PR; it does not merge or push to `main`.
+The preview and any later builds use the exact locked npm version, not the
+moving `next` tag.
+
+Configure these GitHub Actions repository secrets to enable the automation:
+
+- In `disjukr/execute`, `RIEUL_WORKFLOW_DISPATCH_TOKEN`: access to
+  `disjukr/rieul.app` with **Actions: Read and write**, to request the workflow.
+- In `disjukr/rieul.app`, `RIEUL_EXECUTE_PR_TOKEN`: a fine-grained personal
+  access token restricted to this repository with **Contents: Read and write**
+  and **Pull requests: Read and write**. Use a GitHub user connected to and
+  permitted by the Rieul Vercel project, so their authored branch commits can
+  produce previews. The default `GITHUB_TOKEN` is not a substitute here:
+  it can require manual approval to start checks on an automation-created PR.
+
+Do not commit to the dedicated automation branch. The receiver refuses to
+replace a branch tip that is not its own generated dependency-update commit,
+and skips requests older than the existing pin.
