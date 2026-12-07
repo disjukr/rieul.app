@@ -17,6 +17,7 @@ import {
   mapWorkingDirectory,
   packageDllSearch,
 } from "./daemon-file-system.ts";
+import { daemonApiSetSchema } from "./daemon-api-set.ts";
 import { daemonRegistry } from "./daemon-registry.ts";
 import { readExecutable } from "./read-executable.ts";
 
@@ -28,7 +29,10 @@ type ExecutableState =
       fileSystem: ExecuteFileSystem;
       shortcut: DesktopShortcut;
       registry?: ExecuteRegistry;
-      options: { dllSearch?: ReturnType<typeof packageDllSearch> };
+      options: {
+        dllSearch?: ReturnType<typeof packageDllSearch>;
+        apiSetSchema?: Uint8Array;
+      };
     };
 
 export default function ExecuteFileViewer() {
@@ -93,10 +97,12 @@ export function ExecuteViewer(props: {
         signal.throwIfAborted();
         // Probe the same authenticated connection serving the PE, without
         // delaying the file download or requiring a registry RPC on older daemons.
-        const [file, info] = await Promise.all([
+        const [{ file, machine }, info] = await Promise.all([
           readExecutable(transport, daemonPath, size, signal),
           getDaemonInfo(transport).catch(() => undefined),
         ]);
+        signal.throwIfAborted();
+        const apiSetSchema = await daemonApiSetSchema(transport, info, machine);
         signal.throwIfAborted();
         const name = fileName || "app.exe";
         const path = executeGuestPath(daemonPath, name);
@@ -113,8 +119,8 @@ export function ExecuteViewer(props: {
             signal,
           }),
           shortcut: { path, label: name, args, cwd: workingDirectory },
-          // Older Execute versions ignore the optional hook.
-          options: dllSearch ? { dllSearch } : {},
+          // Older Execute versions ignore the optional overrides.
+          options: { dllSearch, apiSetSchema },
           registry: info?.supportedProcIds.includes(
             ProcId.ReadWindowsRegistryValue,
           )

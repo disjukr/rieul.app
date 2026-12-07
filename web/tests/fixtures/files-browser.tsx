@@ -22,6 +22,17 @@ const windowsPaths = query.has("windows");
 const withRegistry = query.has("registry");
 const supportsRegistry = withRegistry && !query.has("without-registry-support");
 const infoUnavailable = query.has("without-daemon-info");
+const withApiSet = query.has("api-set");
+const supportsApiSet = withApiSet && !query.has("without-api-set-support");
+const apiSetBehavior = query.get("api-set");
+// Synthetic v6 table for api-ms-win-test-rieul-fixture-l1-1-0 → kernel32.dll.
+const apiSetSchema = Uint8Array.from(
+  atob(
+    "BgAAALAAAAAAAAAAAQAAABwAAACoAAAAHwAAAAEAAABIAAAASAAAAEQAAAA0AAAAAQAAAAAAAAAAAAAAAAAAAJAAAAAYAAAAYQBwAGkALQBtAHMALQB3AGkAbgAtAHQAZQBzAHQALQByAGkAZQB1AGwALQBmAGkAeAB0AHUAcgBlAC0AbAAxAC0AMQAtADAAawBlAHIAbgBlAGwAMwAyAC4AZABsAGwAK6TlUwAAAAA=",
+  ),
+  (char) => char.charCodeAt(0),
+);
+
 const home = windowsPaths
   ? "C:\\Users\\fixture\\another-long-directory"
   : "/Users/fixture/deeply-nested-project-directory/another-long-directory";
@@ -121,6 +132,8 @@ import {
   encodeWindowsRegistryErrorValue,
   encodeWindowsRegistryValueValue,
   encodeDaemonInfoValue,
+  encodeGetWindowsApiSetSchemaResValue,
+  encodeWindowsApiSetSchemaErrorValue,
   decodeSubscribeDirectoryReqValue,
   encodeDirectoryTableEventValue,
   encodeDaemonEnvironmentValue,
@@ -180,12 +193,17 @@ const daemonInfo = {
   instanceId: "fixture",
   version: "fixture",
   os: windowsPaths ? "windows" : "macos",
-  supportedProcIds: supportsRegistry ? [ProcId.ReadWindowsRegistryValue] : [],
+  supportedProcIds: [
+    ...(supportsRegistry ? [ProcId.ReadWindowsRegistryValue] : []),
+    ...(supportsApiSet ? [ProcId.GetWindowsApiSetSchema] : []),
+  ],
   startedAtMs: 0,
   serverTimeMs: 0,
 };
 const registryReads: unknown[] = [];
 const daemonInfoQueries: number[] = [];
+const apiSetQueries: number[] = [];
+if (withApiSet) Object.assign(window, { executeApiSetQueries: apiSetQueries });
 if (withRegistry) {
   Object.assign(window, {
     executeRegistryReads: registryReads,
@@ -228,6 +246,35 @@ const transport = {
             daemonInfoQueries.push(message.procId);
             if (infoUnavailable) throw new Error("Daemon info unavailable");
             payload = encodeCbor(encodeDaemonInfoValue(daemonInfo));
+          } else if (message.procId === ProcId.GetWindowsApiSetSchema) {
+            apiSetQueries.push(message.procId);
+            if (apiSetBehavior === "slow") return;
+            if (apiSetBehavior === "unavailable") {
+              controller.enqueue(
+                encodeReqResMessageSequence([
+                  {
+                    kind: ReqResMessageKind.ResponseUnaryError,
+                    errorKind: RpcErrorKind.Method,
+                    error: encodeCbor(
+                      encodeWindowsApiSetSchemaErrorValue({
+                        type: "unavailable",
+                        message: "Fixture Windows API Set schema unavailable",
+                      }),
+                    ),
+                  },
+                ]),
+              );
+              controller.close();
+              return;
+            }
+            payload = encodeCbor(
+              encodeGetWindowsApiSetSchemaResValue({
+                schema:
+                  apiSetBehavior === "malformed"
+                    ? Uint8Array.of(6)
+                    : apiSetSchema,
+              }),
+            );
           } else if (
             withRegistry &&
             message.procId === ProcId.ReadWindowsRegistryValue

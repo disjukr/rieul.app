@@ -267,3 +267,50 @@ function registryRequests(page: Page) {
     };
   });
 }
+
+test("Execute reads the native API Set once per connection and again after reload", async ({
+  page,
+}) => {
+  await page.goto(fixture + "&windows&api-set");
+  const output = page.getByLabel("Program output");
+  await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
+  expect(await apiSetRequestCount(page)).toBe(1);
+
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
+  expect(await apiSetRequestCount(page)).toBe(1);
+
+  await page.reload();
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
+  expect(await apiSetRequestCount(page)).toBe(1);
+});
+
+for (const [suffix, requests] of [
+  ["&windows&api-set&without-api-set-support", 0],
+  ["&api-set", 0],
+  ["&windows&api-set=unavailable", 1],
+  ["&windows&api-set=slow", 1],
+  ["&windows&api-set=malformed", 1],
+] as const) {
+  test(`Execute launches using its defaults when native API Set is not available (${suffix})`, async ({
+    page,
+  }) => {
+    await page.goto(fixture + suffix);
+    await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
+    await expect(page.getByLabel("Program output")).toHaveText(
+      "Hello from the Rieul Execute fixture!",
+      { timeout: 15_000 },
+    );
+    expect(await apiSetRequestCount(page)).toBe(requests);
+  });
+}
+
+function apiSetRequestCount(page: Page) {
+  return page.evaluate(
+    () =>
+      (window as Window & { executeApiSetQueries?: number[] })
+        .executeApiSetQueries?.length,
+  );
+}

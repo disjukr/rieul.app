@@ -1,6 +1,7 @@
 import { callServerStream } from "../../../../../../../../protocol/client.ts";
 import { readFileProc } from "../../../../../../../../protocol/generated/rpc.ts";
 
+export const peMachineAmd64 = 0x8664;
 export const executableLimit = 64 * 1024 * 1024;
 const sizeError = "Execute can open Windows executables up to 64 MiB.";
 
@@ -40,7 +41,7 @@ export async function readExecutable(
   path: string,
   size: number | undefined,
   signal: AbortSignal,
-): Promise<Blob> {
+): Promise<{ file: Blob; machine: number }> {
   if (size !== undefined && size > executableLimit) throw new Error(sizeError);
   const file = await readDaemonFile(transport, path, size, signal);
 
@@ -53,7 +54,8 @@ export async function readExecutable(
       );
       if (pe.getUint32(0, true) === 0x4550) {
         const machine = pe.getUint16(4, true);
-        if (machine === 0x14c || machine === 0x8664) return file;
+        if (machine === 0x14c || machine === peMachineAmd64)
+          return { file, machine };
         throw new Error("Execute supports x86 and x86-64 Windows executables.");
       }
     }
