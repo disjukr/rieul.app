@@ -1,4 +1,4 @@
-import { style, theme } from "../../../../../../../zyzz.config.ts";
+import { style } from "../../../../../../../zyzz.config.ts";
 import { createMemo } from "solid-js";
 import { useBunja } from "bunja/solid";
 
@@ -11,10 +11,7 @@ export function FileViewerFooter() {
   const impl = () => viewer().impl();
   const disabled = createMemo(() => impl() === undefined);
   return (
-    <div
-      {...styles.fileViewerFooter()}
-      data-dark={impl() === "execute" ? "" : undefined}
-    >
+    <div {...styles.fileViewerFooter()}>
       <label {...styles.fileViewerImplControl()}>
         <span>View</span>
         <select
@@ -55,19 +52,6 @@ namespace styles {
     paddingRight: "8px",
     color: "rgb(102 112 133 / 1)",
     lineHeight: 1.6,
-    selectors: {
-      "&[data-dark]": {
-        borderTopColor: "rgb(255 255 255 / 0.16)",
-        backgroundColor: theme.bgInverse,
-        color: "rgb(216 222 233 / 1)",
-      },
-      "&[data-dark] select": {
-        colorScheme: "dark",
-        color: "inherit",
-        borderColor: "rgb(255 255 255 / 0.16)",
-        backgroundColor: "rgb(17 24 39 / 1)",
-      },
-    },
   });
   export const fileViewerImplControl = style({
     minWidth: "0",

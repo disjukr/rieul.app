@@ -160,7 +160,7 @@ test("Execute shows the sharp wallpaper inside the Files pane without a banner",
 
   const picker = page.getByRole("combobox", { name: "File viewer" });
   const footer = picker.locator("xpath=../..");
-  await expect(footer).toHaveCSS("background-color", "rgb(16, 24, 40)");
+  await expect(footer).toHaveCSS("background-color", "rgb(251, 252, 254)");
 
   await picker.selectOption("hex");
   await expect(footer).toHaveCSS("background-color", "rgb(251, 252, 254)");
