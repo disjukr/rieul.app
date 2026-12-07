@@ -13,11 +13,13 @@ import type { FileViewerImplId } from "../../src/view/workbench/tool/files/conte
 import { WorkbenchTabIdScope } from "../../src/state/workbench-scopes.ts";
 import { FsEntryKind } from "../../src/protocol/generated/rpc.ts";
 import { executable } from "./execute-program.ts";
+import { registryProgram } from "./execute-registry-program.ts";
 import { sidecarProgram, sidecarLibrary } from "./execute-sidecar.ts";
 const query = new URLSearchParams(location.search);
 const withExecute = query.has("execute");
 const withGlass = query.has("glass");
 const windowsPaths = query.has("windows");
+const withRegistry = query.has("registry");
 const home = windowsPaths
   ? "C:\\Users\\fixture\\another-long-directory"
   : "/Users/fixture/deeply-nested-project-directory/another-long-directory";
@@ -42,7 +44,13 @@ const entries: FsEntry[] = [
     "fixture.png",
     "binary.bin",
     ...(withExecute
-      ? ["HELLO.EXE", "sidecar.exe", "invalid.exe", "oversized.exe"]
+      ? [
+          "HELLO.EXE",
+          "sidecar.exe",
+          "invalid.exe",
+          "oversized.exe",
+          ...(withRegistry ? ["registry.exe"] : []),
+        ]
       : []),
   ].map((name) => ({
     name,
@@ -54,11 +62,13 @@ const entries: FsEntry[] = [
         ? executable.length
         : name === "sidecar.exe"
           ? sidecarProgram.length
-          : name === "oversized.exe"
-            ? 65 * 1024 * 1024
-            : name.endsWith(".png")
-              ? png.length
-              : text.length,
+          : name === "registry.exe"
+            ? registryProgram.length
+            : name === "oversized.exe"
+              ? 65 * 1024 * 1024
+              : name.endsWith(".png")
+                ? png.length
+                : text.length,
     modifiedAtMs: 1_700_000_000_000,
   })),
 ];
@@ -105,6 +115,10 @@ import { decodeCbor, encodeCbor } from "../../src/protocol/cbor.ts";
 import {
   ProcId,
   decodeReadFileReqValue,
+  decodeWindowsRegistryValueRefValue,
+  encodeWindowsRegistryErrorValue,
+  encodeWindowsRegistryValueValue,
+  encodeDaemonInfoValue,
   decodeSubscribeDirectoryReqValue,
   encodeDirectoryTableEventValue,
   encodeDaemonEnvironmentValue,
@@ -115,9 +129,11 @@ import {
   encodeReqResMessageSequence,
   ReqResMessageKind,
 } from "../../src/protocol/wire.ts";
+import { RpcErrorKind } from "../../src/protocol/generated/wire.ts";
 const sidecarData = Uint8Array.of(90);
 const sidecarFiles = new Map([
   [daemonPath("sidecar.exe"), sidecarProgram],
+  [daemonPath("registry.exe"), registryProgram],
   [daemonPath("Fixture-Helper.DLL"), sidecarLibrary],
   [daemonPath("Data/Config.INI"), sidecarData],
 ]);
@@ -144,6 +160,17 @@ const sidecarRows = [
 ];
 const readPaths: string[] = [];
 if (withExecute) Object.assign(window, { executeFixtureReads: readPaths });
+const daemonInfo = {
+  instanceId: "fixture",
+  version: "fixture",
+  os: windowsPaths ? "windows" : "macos",
+  supportedProcIds: withRegistry ? [ProcId.ReadWindowsRegistryValue] : [],
+  startedAtMs: 0,
+  serverTimeMs: 0,
+};
+const registryReads: unknown[] = [];
+if (withRegistry)
+  Object.assign(window, { executeRegistryReads: registryReads });
 const transport = {
   async createBidirectionalStream() {
     let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -163,6 +190,42 @@ const transport = {
           if (message.procId === ProcId.GetDaemonEnvironment) {
             payload = encodeCbor(
               encodeDaemonEnvironmentValue({ homeDirectory: home }),
+            );
+          } else if (message.procId === ProcId.GetDaemonInfo) {
+            payload = encodeCbor(encodeDaemonInfoValue(daemonInfo));
+          } else if (
+            withRegistry &&
+            message.procId === ProcId.ReadWindowsRegistryValue
+          ) {
+            const target = decodeWindowsRegistryValueRefValue(
+              decodeCbor(message.payload!),
+            );
+            registryReads.push(target);
+            if (target.name === "DllPath") {
+              controller.enqueue(
+                encodeReqResMessageSequence([
+                  {
+                    kind: ReqResMessageKind.ResponseUnaryError,
+                    errorKind: RpcErrorKind.Method,
+                    error: encodeCbor(
+                      encodeWindowsRegistryErrorValue({
+                        type: "missingValue",
+                        message: "Synthetic key has no DllPath value",
+                      }),
+                    ),
+                  },
+                ]),
+              );
+              controller.close();
+              return;
+            }
+            if (target.name !== "Threading")
+              throw new Error("Unexpected registry value");
+            payload = encodeCbor(
+              encodeWindowsRegistryValueValue({
+                type: 4,
+                bytes: Uint8Array.of(42, 0, 0, 0),
+              }),
             );
           } else if (
             message.procId === ProcId.SubscribeDirectory &&
@@ -275,6 +338,11 @@ const overrides = [
   override(rpcSessionBunja, () =>
     rpcSessionStub({
       connection: createSignal({ phase: "reachable" as const })[0],
+      daemonInfo: createSignal({
+        phase: "ready" as const,
+        receivedAtMs: 0,
+        daemonInfo,
+      })[0],
       webTransport: async () => transport,
     }),
   ),

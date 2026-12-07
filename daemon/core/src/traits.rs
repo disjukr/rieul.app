@@ -7,7 +7,7 @@ use crate::generated::rpc::{
 };
 use crate::rpc::{
     CreateNodeOp, DeleteMode, FsEntry, ProcessModuleInfo, ProcessResourceInUseInfo,
-    ProcessSocketInUseInfo, ReadFileReq, TrashItem, WindowDetail, WriteFileChunk, WriteFileResult,
+    ProcessSocketInUseInfo, TrashItem, WindowDetail, WriteFileChunk, WriteFileResult,
     WriteFileStart,
 };
 
@@ -19,6 +19,11 @@ pub type WindowsRegistryFuture<'a, T> =
 
 pub trait WriteFileChunkSource: Send {
     fn next_chunk(&mut self) -> BoxFutureResult<'_, Option<WriteFileChunk>>;
+}
+
+/// A single open regular file with a cursor, where a zero-byte read means EOF.
+pub trait ReadFileSource: Send {
+    fn read_chunk<'a>(&'a mut self, buffer: &'a mut [u8]) -> BoxFutureResult<'a, usize>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -72,7 +77,11 @@ pub trait FileService: Send + Sync {
     }
     fn roots(&self) -> BoxFutureResult<'_, Vec<FsEntry>>;
     fn list_directory(&self, path: String) -> BoxFutureResult<'_, Vec<FsEntry>>;
-    fn read_file(&self, request: ReadFileReq) -> BoxFutureResult<'_, Vec<u8>>;
+    fn open_file_reader(
+        &self,
+        path: String,
+        offset: u64,
+    ) -> BoxFutureResult<'_, Box<dyn ReadFileSource>>;
     fn write_file<'a>(
         &'a self,
         start: WriteFileStart,

@@ -38,13 +38,12 @@ proc SubscribeDirectory = SubscribeDirectoryReq -> DirectoryTableEvent throws Su
 proc ReadFile = ReadFileReq -> ReadFileChunk throws ReadFileError
 
 @ description
-| Reads 1 to 64 explicit file ranges using the same access rules as ReadFile.
-| Items are processed in request order. Every item yields zero or more chunks
-| and exactly one Complete or Failed event on a normally finished stream.
-| Indices are zero based. A failed item does not abort the other items.
-| At most 16 MiB of file data is returned per call. An item that would exceed
-| the remaining budget fails without emitting partial bytes. Use ReadFile for
-| larger transfers. This is not an atomic snapshot of the requested files.
+| Streams a nonempty list of file ranges using the same access rules as ReadFile.
+| Files are opened and streamed one at a time in request order; an omitted
+| length reads to EOF. Each item yields zero or more chunks with its zero-based
+| request index and absolute file offsets, followed by Complete or Failed.
+| If an item fails after emitting chunks, those bytes are only a partial read.
+| Other items are still read. This is not an atomic snapshot of the files.
 @ id - 129
 @ stream - server
 proc ReadFiles = ReadFilesReq -> ReadFilesEvent throws ReadFilesError
@@ -133,7 +132,7 @@ struct ReadFileReq {
   length?: u53,
 }
 
-@ description - Explicit file ranges to read in one bounded request.
+@ description - Explicit file ranges to read in one request.
 struct ReadFilesReq {
   @ id - 1
   items: ReadFileReq[],
@@ -173,9 +172,6 @@ union ReadFilesItemError {
     @ id - 1
     error: ReadFileError,
   ),
-
-  @ id - 2
-  BudgetExceeded(),
 
   @ id - 3
   InvalidRange(),

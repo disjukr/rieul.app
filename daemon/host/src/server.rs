@@ -55,7 +55,7 @@ use rieul_daemon_core::rpc::{
     ProcessDetailEvent, ProcessInfo, ProcessIoUsage, ProcessMetadata, ProcessModuleInfo,
     ProcessModulesTableEvent, ProcessResourceInUseInfo, ProcessResourceUsage,
     ProcessResourcesInUseTableEvent, ProcessSocketInUseInfo, ProcessSocketsInUseTableEvent,
-    ProcessStatus, ProcessesTableEvent, PurgeTrashItemsReq, ReadFileChunk, ReadFileReq,
+    ProcessStatus, ProcessesTableEvent, PurgeTrashItemsReq, ReadFileReq,
     RemoveClientReq, RenamePathsReq, RenewClientCredentialResponse, RestoreTrashItemsReq,
     RootEntryKey, RootsSubscriptionCloseReason, RootsTableEvent, RpcErrorCode, RpcErrorPayload,
     RpcHandlerFuture, RpcHandlers, RpcRequest, RpcRequestDecodeError, RpcResponse, RunCommandReq,
@@ -2217,7 +2217,7 @@ impl HostRpcHandler {
         let files = self.files.clone();
         let send = self.response_stream();
         let mut send = send.lock().await;
-        stream_read_file(&mut send, files, ProcId::ReadFile.as_u64(), request).await
+        read_files::stream_read_file(&mut send, files, ProcId::ReadFile.as_u64(), request).await
     }
 
     async fn subscribe_terminal_sessions(&mut self, _: ()) -> Result<()> {
@@ -2742,37 +2742,6 @@ async fn handle_write_terminal_input_stream(
     }
 
     Ok(vec![ok_void_message(proc_id)])
-}
-
-async fn stream_read_file(
-    send: &mut web_transport_quinn::SendStream,
-    files: SharedFileService,
-    proc_id: u64,
-    request: ReadFileReq,
-) -> Result<()> {
-    let start_offset = request.offset.unwrap_or(0);
-    let bytes = match files.read_file(request).await {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            write_reqres_message(send, stream_service_error_message(proc_id, err)).await?;
-            return Ok(());
-        }
-    };
-    for (index, bytes) in bytes.chunks(READ_FILE_CHUNK_SIZE).enumerate() {
-        let offset = start_offset + (index * READ_FILE_CHUNK_SIZE) as u64;
-        let chunk = ReadFileChunk {
-            offset,
-            bytes: bytes.to_vec(),
-        }
-        .encode();
-        let message = if index == 0 {
-            stream_start_payload_message(chunk)
-        } else {
-            stream_chunk_payload_message(chunk)
-        };
-        write_reqres_message(send, message).await?;
-    }
-    Ok(())
 }
 
 async fn stream_terminal_sessions_subscription(
@@ -6282,9 +6251,10 @@ mod tests {
         CLIENT_CREDENTIAL_TTL_SECONDS, PAIRING_TTL_SECONDS,
     };
     use rieul_daemon_core::rpc::{
-        CompletePairingRequest, CreateNodeOp, DeleteMode, FsEntryKind, ReadFileReq,
-        StartPairingRequest, WriteFileResult, WriteFileStart,
+        CompletePairingRequest, CreateNodeOp, DeleteMode, FsEntryKind, StartPairingRequest,
+        WriteFileResult, WriteFileStart,
     };
+    use rieul_daemon_core::traits::{BoxFutureResult, ReadFileSource};
 
     struct TestWindowService {
         scans: AtomicU64,
@@ -7834,7 +7804,7 @@ mod tests {
     }
 
     pub(super) fn test_files() -> SharedFileService {
-        Arc::new(TestFileService)
+        Arc::new(TestFileService { native_root: None })
     }
 
     pub(super) fn test_terminals() -> SharedTerminalManager {
@@ -7843,8 +7813,15 @@ mod tests {
         ))
     }
 
-    #[derive(Debug)]
-    struct TestFileService;
+    pub(super) fn native_read_fixture_files(root: PathBuf) -> SharedFileService {
+        Arc::new(TestFileService {
+            native_root: Some(root),
+        })
+    }
+
+    struct TestFileService {
+        native_root: Option<PathBuf>,
+    }
 
     impl FileService for TestFileService {
         fn home_directory(&self) -> rieul_daemon_core::traits::BoxFutureResult<'_, String> {
@@ -7861,11 +7838,24 @@ mod tests {
             Box::pin(async { Err(ServiceError::Unsupported) })
         }
 
-        fn read_file(
+        fn open_file_reader(
             &self,
-            _request: ReadFileReq,
-        ) -> rieul_daemon_core::traits::BoxFutureResult<'_, Vec<u8>> {
-            Box::pin(async { Err(ServiceError::Unsupported) })
+            path: String,
+            offset: u64,
+        ) -> BoxFutureResult<'_, Box<dyn ReadFileSource>> {
+            Box::pin(async move {
+                let Some(root) = &self.native_root else {
+                    return Err(ServiceError::Unsupported);
+                };
+                let mut components = Path::new(&path).components();
+                if !matches!(components.next(), Some(std::path::Component::Normal(_)))
+                    || components.next().is_some()
+                {
+                    return Err(ServiceError::InvalidPath);
+                }
+                crate::file_reader::open(root.join(path).to_string_lossy().into_owned(), offset)
+                    .await
+            })
         }
 
         fn write_file<'a>(

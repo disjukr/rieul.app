@@ -2,10 +2,14 @@ import {
   ExecuteDesktop,
   type DesktopShortcut,
   type ExecuteFileSystem,
+  type ExecuteRegistry,
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import { useBunja } from "bunja/solid";
 import { createEffect, createSignal } from "solid-js";
+import { getDaemonInfo } from "../../../../../../../../protocol/generated/client.ts";
+import { ProcId } from "../../../../../../../../protocol/generated/rpc.ts";
+import { rpcSessionBunja } from "../../../../../../../../state/rpc-session.ts";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
 import {
@@ -14,6 +18,7 @@ import {
   guestWorkingDirectory,
   mapWorkingDirectory,
 } from "./daemon-file-system.ts";
+import { daemonRegistry } from "./daemon-registry.ts";
 import { readExecutable } from "./read-executable.ts";
 
 type ExecutableState =
@@ -23,6 +28,7 @@ type ExecutableState =
       phase: "ready";
       fileSystem: ExecuteFileSystem;
       shortcut: DesktopShortcut;
+      registry?: ExecuteRegistry;
     };
 
 export default function ExecuteFileViewer() {
@@ -48,6 +54,17 @@ export function ExecuteViewer(props: {
   const [state, setState] = createSignal<ExecutableState>({ phase: "loading" });
   const [launchError, setLaunchError] = createSignal("");
   const [output, setOutput] = createSignal("");
+  const session = useBunja(rpcSessionBunja);
+  const [registryRequest, setRegistryRequest] = createSignal<{
+    path: string;
+  }>();
+  const supportsRegistry = () => {
+    const info = session().daemonInfo();
+    return (
+      info.phase === "ready" &&
+      info.daemonInfo.supportedProcIds.includes(ProcId.ReadWindowsRegistryValue)
+    );
+  };
   const decoder = new TextDecoder();
 
   createEffect(
@@ -57,8 +74,9 @@ export function ExecuteViewer(props: {
       size: props.size,
       args: props.args,
       cwd: props.cwd,
+      withRegistry: registryRequest()?.path === props.path,
     }),
-    ({ path: daemonPath, name: fileName, size, args, cwd }) => {
+    ({ path: daemonPath, name: fileName, size, args, cwd, withRegistry }) => {
       setState({ phase: "loading" });
       setLaunchError("");
       setOutput("");
@@ -74,12 +92,13 @@ export function ExecuteViewer(props: {
       const controller = new AbortController();
       const { signal } = controller;
       void (async () => {
-        const file = await readExecutable(
-          await props.transport(),
-          daemonPath,
-          size,
-          signal,
-        );
+        const transport = await props.transport();
+        const file = await readExecutable(transport, daemonPath, size, signal);
+        // Recheck the opt-in against the exact connection serving this executable.
+        // Failure to discover the optional capability still allows normal launch.
+        const info = withRegistry
+          ? await getDaemonInfo(transport).catch(() => undefined)
+          : undefined;
         signal.throwIfAborted();
         const name = fileName || "app.exe";
         // Use a private guest path, not the daemon's absolute path.
@@ -98,6 +117,11 @@ export function ExecuteViewer(props: {
             signal,
           }),
           shortcut: { path, label: name, args, cwd: workingDirectory },
+          registry: info?.supportedProcIds.includes(
+            ProcId.ReadWindowsRegistryValue,
+          )
+            ? daemonRegistry(transport, signal)
+            : undefined,
         });
       })().catch((error: unknown) => {
         if (!signal.aborted) {
@@ -142,6 +166,7 @@ export function ExecuteViewer(props: {
             <ExecuteDesktop
               assetsURL={`${import.meta.env.BASE_URL}execute-runtime/`}
               fileSystem={ready()!.fileSystem}
+              registry={ready()!.registry}
               shortcuts={[ready()!.shortcut]}
               autoRun={ready()!.shortcut}
               onError={(error) => setLaunchError(error.message)}
@@ -155,6 +180,24 @@ export function ExecuteViewer(props: {
             <pre aria-label="Program output" {...styles.output()}>
               {output()}
             </pre>
+          ) : null}
+          {supportsRegistry() ? (
+            <div {...styles.controls()}>
+              <button
+                type="button"
+                title="Only Windows Runtime class mappings are shared, read-only"
+                onClick={() =>
+                  setRegistryRequest(
+                    ready()?.registry ? undefined : { path: props.path },
+                  )
+                }
+                {...styles.registryButton()}
+              >
+                {ready()!.registry
+                  ? "Restart without registry access"
+                  : "Restart with read-only registry access"}
+              </button>
+            </div>
           ) : null}
         </>
       ) : null}
@@ -181,6 +224,21 @@ namespace styles {
   export const desktop = style({
     flexGrow: 1,
     minHeight: "0",
+  });
+  export const controls = style({
+    display: "flex",
+    justifyContent: "end",
+    padding: "4px 8px",
+  });
+  export const registryButton = style({
+    font: "inherit",
+    fontSize: "12px",
+    color: "inherit",
+    background: "transparent",
+    border: "1px solid rgb(216 222 233 / 0.35)",
+    borderRadius: "4px",
+    padding: "4px 8px",
+    cursor: "pointer",
   });
   export const output = style({
     margin: "0",

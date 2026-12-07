@@ -76,7 +76,7 @@ test("the production build is isolated and serves Execute WASM, workers, and not
   expect(notice.ok()).toBe(true);
   expect(await notice.text()).toContain("MIT License");
   const source = await request.get(`${base}/execute-source.txt`);
-  expect(await source.text()).toContain("lib-v0.1.3");
+  expect(await source.text()).toContain("lib-v0.1.4");
 });
 
 test.describe("touch layout", () => {
@@ -157,4 +157,47 @@ test("Execute shows the sharp wallpaper inside the Files pane without a banner",
   await expect(viewer).toHaveCount(0);
   await expect(pane).toHaveCSS("background-color", "rgb(248, 250, 252)");
   await expect(glass).toHaveCSS("clip-path", "none");
+});
+
+test("Execute reads only opted-in Windows Runtime class mappings from the selected daemon", async ({
+  page,
+}) => {
+  await page.goto(fixture + "&windows&registry");
+  await page.getByRole("row", { name: /registry\.exe/ }).dblclick();
+  const viewer = page.getByRole("region", { name: "Execute viewer" });
+  const enable = viewer.getByRole("button", {
+    name: "Restart with read-only registry access",
+  });
+  const reads = () =>
+    page.evaluate(
+      () =>
+        (window as Window & { executeRegistryReads?: unknown[] })
+          .executeRegistryReads,
+    );
+  await expect(enable).toBeVisible();
+  expect(await reads()).toEqual([]);
+
+  await enable.click();
+  await expect(viewer.getByLabel("Program output")).toContainText(
+    "Scoped registry connected",
+  );
+  await expect(viewer.getByRole("alert")).toHaveCount(0);
+
+  const target = {
+    hive: 3,
+    key: "Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\Rieul.Fixture",
+    view: 32,
+  };
+  expect(await reads()).toEqual([
+    { ...target, name: "DllPath" },
+    { ...target, name: "Threading" },
+  ]);
+
+  const disable = viewer.getByRole("button", {
+    name: "Restart without registry access",
+  });
+  await disable.click();
+  await expect(enable).toBeVisible();
+  await expect(viewer.getByLabel("Program output")).toHaveCount(0);
+  expect(await reads()).toHaveLength(2);
 });

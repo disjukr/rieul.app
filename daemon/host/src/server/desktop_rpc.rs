@@ -1615,19 +1615,23 @@ pub(super) mod tests {
             updates: SharedUpdater,
             pairing_notifier: Option<SharedPairingNotifier>,
         ) -> Self {
-            Self::with_storage(use_ipc, updates, pairing_notifier, None).await
+            Self::with_storage(use_ipc, updates, pairing_notifier, None, test_files()).await
         }
         pub(in crate::server) async fn persistent(
             path: PathBuf,
             notifier: SharedPairingNotifier,
         ) -> Self {
-            Self::with_storage(false, None, Some(notifier), Some(path)).await
+            Self::with_storage(false, None, Some(notifier), Some(path), test_files()).await
+        }
+        pub(in crate::server) async fn with_files(files: super::super::SharedFileService) -> Self {
+            Self::with_storage(false, None, None, None, files).await
         }
         async fn with_storage(
             use_ipc: bool,
             updates: SharedUpdater,
             pairing_notifier: Option<SharedPairingNotifier>,
             persistent: Option<PathBuf>,
+            files: super::super::SharedFileService,
         ) -> Self {
             let dir = if let Some(path) = persistent {
                 std::fs::create_dir_all(&path).unwrap();
@@ -1747,6 +1751,7 @@ pub(super) mod tests {
                     let credentials = credentials.clone();
                     let events = events.clone();
                     let updates = updates.clone();
+                    let files = files.clone();
                     let admission = admission.clone();
                     let rt = rt.clone();
                     let disconnect = disconnect.clone();
@@ -1760,7 +1765,7 @@ pub(super) mod tests {
                             credentials,
                             events,
                             Arc::new(Mutex::new(PairingState::default())),
-                            test_files(),
+                            files,
                             None,
                             None,
                             None,

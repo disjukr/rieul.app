@@ -7,14 +7,11 @@ use rieul_daemon_core::{
     generated::rpc::{
         ReadFileError, ReadFilesError, ReadFilesEvent, ReadFilesItemError, ReadFilesReq,
     },
-    rpc::{ReadFileReq, RpcHandlerFuture, MAX_U53},
-    traits::ServiceError,
+    rpc::{ReadFileChunk, ReadFileReq, RpcHandlerFuture, MAX_U53},
+    traits::{FileService, ReadFileSource, ServiceError},
     wire::{ReqResMessage, RpcErrorKind},
 };
 use std::future::Future;
-
-const MAX_ITEMS: usize = 64;
-const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 impl HostRpcHandler {
     pub(super) fn read_files_rpc(
@@ -25,9 +22,9 @@ impl HostRpcHandler {
             let files = self.files.clone();
             let send = self.response_stream();
             let mut send = send.lock().await;
-            if !valid_batch(&request) {
+            if request.items.is_empty() {
                 let error = ReadFilesError::InvalidBatch {
-                    message: "ReadFiles requires between 1 and 64 file ranges.".into(),
+                    message: "ReadFiles requires at least one file range.".into(),
                 };
                 write_reqres_message(
                     &mut send,
@@ -40,40 +37,98 @@ impl HostRpcHandler {
                 return Ok(());
             }
 
-            let mut remaining = MAX_BYTES;
             let mut started = false;
             for (index, request) in request.items.into_iter().enumerate() {
-                let offset = request.offset.unwrap_or(0);
-                let Some(result) = until_stopped(
-                    send.stopped(),
-                    read_item(request, remaining, |request| async {
-                        files.read_file(request).await
-                    }),
-                )
-                .await
+                let index = index as u64;
+                let Some(opened) =
+                    until_stopped(send.stopped(), FileRange::open(files.as_ref(), request)).await
                 else {
                     return Ok(());
                 };
-                if let Ok(bytes) = &result {
-                    remaining -= bytes.len();
-                }
-                for event in item_events(index as u64, offset, &result) {
-                    let message = if started {
-                        stream_chunk_payload_message(event.encode())
-                    } else {
-                        started = true;
-                        stream_start_payload_message(event.encode())
-                    };
-                    write_reqres_message(&mut send, message).await?;
-                }
+                let terminal = match opened {
+                    Err(error) => ReadFilesEvent::Failed {
+                        index,
+                        error: item_error(error),
+                    },
+                    Ok(mut range) => loop {
+                        let Some(next) = until_stopped(send.stopped(), range.next()).await else {
+                            return Ok(());
+                        };
+                        match next {
+                            Ok(Some(ReadFileChunk { offset, bytes })) => {
+                                let chunk = ReadFilesEvent::Chunk {
+                                    index,
+                                    offset,
+                                    bytes,
+                                };
+                                send_payload(&mut send, &mut started, chunk.encode()).await?;
+                            }
+                            Ok(None) => break ReadFilesEvent::Complete { index },
+                            Err(error) => {
+                                break ReadFilesEvent::Failed {
+                                    index,
+                                    error: item_error(error),
+                                };
+                            }
+                        }
+                    },
+                };
+                send_payload(&mut send, &mut started, terminal.encode()).await?;
             }
             Ok(())
         })
     }
 }
 
-fn valid_batch(request: &ReadFilesReq) -> bool {
-    (1..=MAX_ITEMS).contains(&request.items.len())
+pub(super) async fn stream_read_file(
+    send: &mut web_transport_quinn::SendStream,
+    files: super::SharedFileService,
+    proc_id: u64,
+    request: ReadFileReq,
+) -> Result<()> {
+    let Some(range) = until_stopped(send.stopped(), FileRange::open(files.as_ref(), request)).await
+    else {
+        return Ok(());
+    };
+    let mut range = match range {
+        Ok(range) => range,
+        Err(error) => {
+            write_reqres_message(send, super::stream_service_error_message(proc_id, error)).await?;
+            return Ok(());
+        }
+    };
+    let mut started = false;
+    loop {
+        match until_stopped(send.stopped(), range.next()).await {
+            Some(Ok(Some(chunk))) => send_payload(send, &mut started, chunk.encode()).await?,
+            Some(Err(error)) => {
+                let error = match error {
+                    RangeReadError::Io(error) => error,
+                    RangeReadError::InvalidOffset => {
+                        ServiceError::OperationFailed("file offset exceeds u53".into())
+                    }
+                };
+                write_reqres_message(send, super::stream_service_error_message(proc_id, error))
+                    .await?;
+                return Ok(());
+            }
+            None | Some(Ok(None)) => return Ok(()),
+        }
+    }
+}
+
+async fn send_payload(
+    send: &mut web_transport_quinn::SendStream,
+    started: &mut bool,
+    payload: Vec<u8>,
+) -> Result<()> {
+    let message = if *started {
+        stream_chunk_payload_message(payload)
+    } else {
+        *started = true;
+        stream_start_payload_message(payload)
+    };
+    write_reqres_message(send, message).await
 }
 
 async fn until_stopped<T>(stopped: impl Future, operation: impl Future<Output = T>) -> Option<T> {
@@ -84,28 +139,69 @@ async fn until_stopped<T>(stopped: impl Future, operation: impl Future<Output = 
     }
 }
 
-async fn read_item(
-    mut request: ReadFileReq,
-    remaining: usize,
-    read: impl AsyncFnOnce(ReadFileReq) -> Result<Vec<u8>, ServiceError>,
-) -> Result<Vec<u8>, ReadFilesItemError> {
-    let offset = request.offset.unwrap_or(0);
-    // Read one sentinel byte at most past the budget to distinguish a complete
-    // file at EOF from an oversized file, without leaking a partial item.
-    let cap = remaining as u64 + 1;
-    request.length = Some(request.length.unwrap_or(cap).min(cap));
-    let bytes = read(request).await.map_err(item_error)?;
-    if bytes.len() > remaining {
-        return Err(ReadFilesItemError::BudgetExceeded {});
-    }
-    // Every byte offset must still fit the protocol's safe integer range.
-    if !bytes.is_empty() && (bytes.len() - 1) as u64 > MAX_U53.saturating_sub(offset) {
-        return Err(ReadFilesItemError::InvalidRange {});
-    }
-    Ok(bytes)
+#[derive(Debug)]
+enum RangeReadError {
+    Io(ServiceError),
+    InvalidOffset,
 }
 
-fn item_error(err: ServiceError) -> ReadFilesItemError {
+struct FileRange {
+    source: Box<dyn ReadFileSource>,
+    offset: u64,
+    remaining: Option<u64>,
+}
+
+impl FileRange {
+    async fn open(files: &dyn FileService, request: ReadFileReq) -> Result<Self, ServiceError> {
+        let offset = request.offset.unwrap_or(0);
+        let source = files.open_file_reader(request.path, offset).await?;
+        Ok(Self {
+            source,
+            offset,
+            remaining: request.length,
+        })
+    }
+
+    async fn next(&mut self) -> Result<Option<ReadFileChunk>, RangeReadError> {
+        let remaining = self.remaining.unwrap_or(u64::MAX);
+        if remaining == 0 {
+            return Ok(None);
+        }
+        // Read at most one byte after the wire offset range to tell EOF
+        // from an unreadable remainder, without reporting an invalid offset.
+        let addressable = (MAX_U53 + 1).saturating_sub(self.offset);
+        let count = remaining
+            .min(addressable.max(1))
+            .min(READ_FILE_CHUNK_SIZE as u64);
+        let mut bytes = vec![0; count as usize];
+        let count = self
+            .source
+            .read_chunk(&mut bytes)
+            .await
+            .map_err(RangeReadError::Io)?;
+        if count == 0 {
+            return Ok(None);
+        }
+        if addressable == 0 {
+            return Err(RangeReadError::InvalidOffset);
+        }
+        bytes.truncate(count);
+        let chunk = ReadFileChunk {
+            offset: self.offset,
+            bytes,
+        };
+        self.offset += count as u64;
+        if let Some(remaining) = &mut self.remaining {
+            *remaining -= count as u64;
+        }
+        Ok(Some(chunk))
+    }
+}
+
+fn item_error(error: impl Into<RangeReadError>) -> ReadFilesItemError {
+    let RangeReadError::Io(err) = error.into() else {
+        return ReadFilesItemError::InvalidRange {};
+    };
     let message = err.to_string();
     let error = match err {
         ServiceError::NotFound => ReadFileError::NotFound { message },
@@ -117,187 +213,237 @@ fn item_error(err: ServiceError) -> ReadFilesItemError {
     ReadFilesItemError::ReadError { error }
 }
 
-fn item_events(
-    index: u64,
-    offset: u64,
-    result: &Result<Vec<u8>, ReadFilesItemError>,
-) -> impl Iterator<Item = ReadFilesEvent> + '_ {
-    let data = result.as_deref().unwrap_or(&[]);
-    let chunks = data
-        .chunks(READ_FILE_CHUNK_SIZE)
-        .enumerate()
-        .map(move |(chunk, bytes)| ReadFilesEvent::Chunk {
-            index,
-            offset: offset + (chunk * READ_FILE_CHUNK_SIZE) as u64,
-            bytes: bytes.to_vec(),
-        });
-    chunks.chain(std::iter::once_with(move || match result {
-        Ok(_) => ReadFilesEvent::Complete { index },
-        Err(error) => ReadFilesEvent::Failed {
-            index,
-            error: error.clone(),
-        },
-    }))
+impl From<ServiceError> for RangeReadError {
+    fn from(error: ServiceError) -> Self {
+        Self::Io(error)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        desktop_rpc::tests::Fixture, tests::native_read_fixture_files, ReqResMessageReader,
+        RpcErrorCode, RpcErrorPayload,
+    };
     use super::*;
-    use rieul_daemon_core::rpc::ProcId;
-    use std::future::{pending, ready};
+    use rieul_daemon_core::{rpc::ProcId, traits::BoxFutureResult};
+    use std::{
+        future::{pending, ready},
+        time::Duration,
+    };
 
-    fn range(offset: Option<u64>, length: Option<u64>) -> ReadFileReq {
+    async fn request(
+        fixture: &Fixture,
+        proc_id: ProcId,
+        payload: Vec<u8>,
+    ) -> Result<ReqResMessageReader> {
+        let (mut send, recv) = fixture.session.open_bi().await?;
+        write_reqres_message(
+            &mut send,
+            ReqResMessage::RequestUnary {
+                proc_id: proc_id.as_u64(),
+                payload: Some(payload),
+            },
+        )
+        .await?;
+        send.finish()?;
+        Ok(ReqResMessageReader::new(recv))
+    }
+
+    async fn next(reader: &mut ReqResMessageReader) -> Result<Option<ReqResMessage>> {
+        Ok(tokio::time::timeout(Duration::from_secs(10), reader.next()).await??)
+    }
+
+    fn file(path: &str, offset: Option<u64>, length: Option<u64>) -> ReadFileReq {
         ReadFileReq {
-            path: "fixture".into(),
+            path: path.into(),
             offset,
             length,
         }
     }
 
-    #[test]
-    fn requires_pairing_and_limits_item_count() {
-        assert!(super::super::requires_authentication(
-            ProcId::ReadFiles.as_u64()
-        ));
-        assert!(!valid_batch(&ReadFilesReq { items: vec![] }));
-        assert!(valid_batch(&ReadFilesReq {
-            items: vec![range(None, None); MAX_ITEMS],
-        }));
-        assert!(!valid_batch(&ReadFilesReq {
-            items: vec![range(None, None); MAX_ITEMS + 1],
-        }));
-    }
-
     #[tokio::test]
-    async fn batch_dispatch_authorizes_and_frames_each_item_on_webtransport() -> Result<()> {
-        use super::super::{
-            desktop_rpc::tests::Fixture, ReqResMessageReader, RpcErrorCode, RpcErrorPayload,
-        };
-        use std::time::Duration;
-
-        async fn request(fixture: &Fixture, items: Vec<ReadFileReq>) -> Result<Vec<ReqResMessage>> {
-            let (mut send, recv) = fixture.session.open_bi().await?;
-            write_reqres_message(
-                &mut send,
-                ReqResMessage::RequestUnary {
-                    proc_id: ProcId::ReadFiles.as_u64(),
-                    payload: Some(ReadFilesReq { items }.encode()),
-                },
-            )
-            .await?;
-            send.finish()?;
-            let mut recv = ReqResMessageReader::new(recv);
-            let mut messages = Vec::new();
-            while let Some(message) =
-                tokio::time::timeout(Duration::from_secs(5), recv.next()).await??
-            {
-                messages.push(message);
-            }
-            Ok(messages)
-        }
-
+    async fn batch_dispatch_requires_pairing_and_rejects_an_empty_request() -> Result<()> {
         let fixture = Fixture::new().await;
-        let denied = request(&fixture, vec![range(None, None)]).await?;
+        let mut denied = request(
+            &fixture,
+            ProcId::ReadFiles,
+            ReadFilesReq {
+                items: vec![file("missing", None, None)],
+            }
+            .encode(),
+        )
+        .await?;
         assert!(matches!(
-            denied.as_slice(),
-            [ReqResMessage::ResponseStreamErrorEnd {
+            next(&mut denied).await?,
+            Some(ReqResMessage::ResponseStreamErrorEnd {
                 error_kind: RpcErrorKind::System,
                 error,
-            }] if RpcErrorPayload::decode(error).unwrap().code == RpcErrorCode::Unauthorized
+            }) if RpcErrorPayload::decode(&error).unwrap().code == RpcErrorCode::Unauthorized
         ));
 
         fixture.authenticate().await;
-        let invalid = request(&fixture, vec![]).await?;
+        let mut invalid = request(
+            &fixture,
+            ProcId::ReadFiles,
+            ReadFilesReq { items: vec![] }.encode(),
+        )
+        .await?;
         assert!(matches!(
-            invalid.as_slice(),
-            [ReqResMessage::ResponseStreamErrorEnd {
+            next(&mut invalid).await?,
+            Some(ReqResMessage::ResponseStreamErrorEnd {
                 error_kind: RpcErrorKind::Method,
                 error,
-            }] if matches!(ReadFilesError::decode(error).unwrap(), ReadFilesError::InvalidBatch { .. })
-        ));
-
-        // The shared WebTransport fixture uses a file service that returns
-        // Unsupported. Each item must still receive its own terminal event.
-        let items = request(&fixture, vec![range(None, None), range(None, None)]).await?;
-        assert!(matches!(
-            items.as_slice(),
-            [
-                ReqResMessage::ResponseStreamStart { payload: Some(first) },
-                ReqResMessage::ResponseStreamChunk { payload: second },
-            ] if matches!(ReadFilesEvent::decode(first).unwrap(), ReadFilesEvent::Failed { index: 0, .. })
-                && matches!(ReadFilesEvent::decode(second).unwrap(), ReadFilesEvent::Failed { index: 1, .. })
+            }) if matches!(ReadFilesError::decode(&error).unwrap(), ReadFilesError::InvalidBatch { .. })
         ));
         Ok(())
     }
 
     #[tokio::test]
-    async fn chunks_preserve_indices_and_absolute_offsets() {
-        let result = read_item(
-            range(Some(7), Some(1 + READ_FILE_CHUNK_SIZE as u64)),
-            MAX_BYTES,
-            async |request| {
-                assert_eq!(request.offset, Some(7));
-                assert_eq!(request.length, Some(1 + READ_FILE_CHUNK_SIZE as u64));
-                Ok(vec![1; READ_FILE_CHUNK_SIZE + 1])
-            },
-        )
-        .await;
-        let events: Vec<_> = item_events(1, 7, &result).collect();
-        assert!(matches!(
-            &events[..],
-            [
-                ReadFilesEvent::Chunk { index: 1, offset: 7, bytes },
-                ReadFilesEvent::Chunk { index: 1, offset, bytes: end },
-                ReadFilesEvent::Complete { index: 1 },
-            ] if bytes.len() == READ_FILE_CHUNK_SIZE &&
-                *offset == 7 + READ_FILE_CHUNK_SIZE as u64 && end == &[1]
-        ));
-    }
+    async fn batch_streams_native_unknown_length_large_file_and_more_than_64_items() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let fixture = Fixture::with_files(native_read_fixture_files(dir.path().to_owned())).await;
+        fixture.authenticate().await;
 
-    #[tokio::test]
-    async fn budget_failure_does_not_emit_partial_bytes_or_consume_budget() {
-        let failure = read_item(range(None, None), 4, async |request| {
-            assert_eq!(request.length, Some(5));
-            Ok(vec![1; 5])
-        })
-        .await;
-        assert!(matches!(
-            item_events(0, 0, &failure).collect::<Vec<_>>().as_slice(),
-            [ReadFilesEvent::Failed {
-                index: 0,
-                error: ReadFilesItemError::BudgetExceeded { .. }
-            }]
-        ));
-        let fits = read_item(range(None, None), 4, async |request| {
-            assert_eq!(request.length, Some(5));
-            Ok(vec![1; 4])
-        })
-        .await;
-        assert_eq!(fits.unwrap().len(), 4);
-    }
-
-    #[tokio::test]
-    async fn empty_items_complete_and_io_errors_are_per_item() {
-        let empty = read_item(range(None, Some(0)), 0, async |request| {
-            assert_eq!(request.length, Some(0));
-            Ok(vec![])
-        })
-        .await;
-        let missing = read_item(range(None, None), 8, async |_| Err(ServiceError::NotFound)).await;
-        assert!(matches!(
-            item_events(0, 0, &missing)
-                .chain(item_events(1, 0, &empty))
-                .collect::<Vec<_>>()
-                .as_slice(),
-            [
+        const SIZE: usize = 17 * 1024 * 1024 + 11;
+        let contents: Vec<u8> = (0..SIZE).map(|i| (i % 251) as u8).collect();
+        tokio::fs::write(dir.path().join("large"), &contents).await?;
+        tokio::fs::write(dir.path().join("empty"), []).await?;
+        let mut items = vec![
+            file("missing", None, None),
+            file("large", Some(7), None),
+            file("large", Some(13), Some(9)),
+            file("empty", None, None),
+        ];
+        items.extend((0..65).map(|_| file("large", Some(7), Some(0))));
+        let count = items.len();
+        let mut reader =
+            request(&fixture, ProcId::ReadFiles, ReadFilesReq { items }.encode()).await?;
+        let mut terminals = 0;
+        let mut large_offset = 7;
+        let mut range_offset = 13;
+        let mut packets = 0;
+        while let Some(message) = next(&mut reader).await? {
+            let data = match message {
+                ReqResMessage::ResponseStreamStart {
+                    payload: Some(bytes),
+                } if packets == 0 => bytes,
+                ReqResMessage::ResponseStreamChunk { payload } if packets != 0 => payload,
+                other => panic!("unexpected wire event: {other:?}"),
+            };
+            packets += 1;
+            match ReadFilesEvent::decode(&data)? {
+                ReadFilesEvent::Chunk {
+                    index,
+                    offset,
+                    bytes,
+                } => {
+                    let expected = match index {
+                        1 => &mut large_offset,
+                        2 => &mut range_offset,
+                        _ => panic!("unexpected data at index {index}"),
+                    };
+                    assert_eq!(index as usize, terminals);
+                    assert_eq!(offset as usize, *expected);
+                    assert!(!bytes.is_empty() && bytes.len() <= READ_FILE_CHUNK_SIZE);
+                    assert_eq!(&bytes[..], &contents[*expected..*expected + bytes.len()]);
+                    *expected += bytes.len();
+                }
+                ReadFilesEvent::Complete { index } => {
+                    assert_eq!(index as usize, terminals);
+                    assert_ne!(index, 0);
+                    if index == 1 {
+                        assert_eq!(large_offset, SIZE);
+                    }
+                    if index == 2 {
+                        assert_eq!(range_offset, 22);
+                    }
+                    terminals += 1;
+                }
                 ReadFilesEvent::Failed {
                     index: 0,
-                    error: ReadFilesItemError::ReadError {
-                        error: ReadFileError::NotFound { .. }
-                    }
-                },
-                ReadFilesEvent::Complete { index: 1 }
-            ]
+                    error:
+                        ReadFilesItemError::ReadError {
+                            error: ReadFileError::NotFound { .. },
+                        },
+                } if terminals == 0 => terminals += 1,
+                other => panic!("unexpected item event: {other:?}"),
+            }
+        }
+        assert_eq!(terminals, count);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ordinary_read_file_preserves_range_and_wire_shape() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        tokio::fs::write(dir.path().join("file"), b"012345").await?;
+        let fixture = Fixture::with_files(native_read_fixture_files(dir.path().to_owned())).await;
+        fixture.authenticate().await;
+        let mut reader = request(
+            &fixture,
+            ProcId::ReadFile,
+            file("file", Some(2), Some(3)).encode(),
+        )
+        .await?;
+        let Some(ReqResMessage::ResponseStreamStart {
+            payload: Some(bytes),
+        }) = next(&mut reader).await?
+        else {
+            panic!("expected a ReadFile chunk")
+        };
+        let chunk = ReadFileChunk::decode(&bytes)?;
+        assert_eq!(chunk.offset, 2);
+        assert_eq!(chunk.bytes, b"234");
+        assert!(next(&mut reader).await?.is_none());
+        Ok(())
+    }
+
+    struct MemorySource {
+        bytes: std::io::Cursor<Vec<u8>>,
+        fail_next: bool,
+    }
+
+    impl ReadFileSource for MemorySource {
+        fn read_chunk<'a>(&'a mut self, buffer: &'a mut [u8]) -> BoxFutureResult<'a, usize> {
+            Box::pin(async move {
+                if self.fail_next {
+                    return Err(ServiceError::PermissionDenied);
+                }
+                self.fail_next = true;
+                Ok(std::io::Read::read(&mut self.bytes, buffer).unwrap())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn errors_after_a_chunk_stay_visible_and_offsets_remain_representable() {
+        let mut source = FileRange {
+            source: Box::new(MemorySource {
+                bytes: std::io::Cursor::new(vec![88]),
+                fail_next: false,
+            }),
+            offset: 2,
+            remaining: None,
+        };
+        assert_eq!(source.next().await.unwrap().unwrap().bytes, [88]);
+        assert!(matches!(
+            item_error(source.next().await.unwrap_err()),
+            ReadFilesItemError::ReadError {
+                error: ReadFileError::PermissionDenied { .. }
+            }
+        ));
+        let mut source = FileRange {
+            source: Box::new(MemorySource {
+                bytes: std::io::Cursor::new(vec![7]),
+                fail_next: false,
+            }),
+            offset: MAX_U53 + 1,
+            remaining: None,
+        };
+        assert!(matches!(
+            item_error(source.next().await.unwrap_err()),
+            ReadFilesItemError::InvalidRange {}
         ));
     }
 
@@ -309,14 +455,5 @@ mod tests {
         .await
         .is_none());
         assert_eq!(until_stopped(pending::<()>(), ready(123)).await, Some(123));
-    }
-
-    #[tokio::test]
-    async fn byte_offsets_must_fit_a_safe_integer() {
-        let result = read_item(range(Some(MAX_U53), None), 8, async |_| Ok(vec![1, 2])).await;
-        assert!(matches!(
-            result,
-            Err(ReadFilesItemError::InvalidRange { .. })
-        ));
     }
 }

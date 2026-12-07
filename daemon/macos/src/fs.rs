@@ -1,13 +1,15 @@
 use std::fs::{self, FileTimes, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use rieul_daemon_core::rpc::{
-    CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, ReadFileReq, TrashItem,
-    WriteFileChunk, WriteFileMode, WriteFileResult, WriteFileStart, MAX_U53,
+    CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, TrashItem, WriteFileChunk,
+    WriteFileMode, WriteFileResult, WriteFileStart, MAX_U53,
 };
-use rieul_daemon_core::traits::{BoxFutureResult, FileService, ServiceError, WriteFileChunkSource};
+use rieul_daemon_core::traits::{
+    BoxFutureResult, FileService, ReadFileSource, ServiceError, WriteFileChunkSource,
+};
 
 #[derive(Debug, Default, Clone)]
 pub struct MacFileService;
@@ -61,28 +63,12 @@ impl FileService for MacFileService {
         Box::pin(async move { list_directory_entries(&path) })
     }
 
-    fn read_file(&self, request: ReadFileReq) -> BoxFutureResult<'_, Vec<u8>> {
-        Box::pin(async move {
-            let metadata = fs::symlink_metadata(&request.path).map_err(map_io_error)?;
-            if !metadata.is_file() {
-                return Err(ServiceError::NotFile);
-            }
-            let mut file = fs::File::open(&request.path).map_err(map_io_error)?;
-            file.seek(SeekFrom::Start(request.offset.unwrap_or(0)))
-                .map_err(map_io_error)?;
-            let mut bytes = Vec::new();
-            match request.length {
-                Some(length) => {
-                    file.take(length)
-                        .read_to_end(&mut bytes)
-                        .map_err(map_io_error)?;
-                }
-                None => {
-                    file.read_to_end(&mut bytes).map_err(map_io_error)?;
-                }
-            }
-            Ok(bytes)
-        })
+    fn open_file_reader(
+        &self,
+        path: String,
+        offset: u64,
+    ) -> BoxFutureResult<'_, Box<dyn ReadFileSource>> {
+        Box::pin(rieul_daemon_host::file_reader::open(path, offset))
     }
 
     fn write_file<'a>(

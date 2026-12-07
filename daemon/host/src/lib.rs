@@ -3,6 +3,7 @@ pub mod apps;
 pub mod agent_runtime;
 pub mod cert;
 pub mod command;
+pub mod file_reader;
 pub mod server;
 pub mod state_db;
 pub mod terminal;

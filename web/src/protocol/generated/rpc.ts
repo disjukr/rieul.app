@@ -784,7 +784,6 @@ export type ReadFilesEvent =
 
 export type ReadFilesItemError =
   | { type: "readError"; error: ReadFileError }
-  | { type: "budgetExceeded" }
   | { type: "invalidRange" }
 ;
 
@@ -7386,10 +7385,6 @@ export function encodeReadFilesItemErrorValue(value: ReadFilesItemError): CborVa
       fields.set(1, encodeReadFileErrorValue(required(value.error, "ReadFilesItemError.ReadError.error")));
       return [1, fields];
     }
-    case "budgetExceeded": {
-      const fields = new Map<number, CborValue>();
-      return [2, fields];
-    }
     case "invalidRange": {
       const fields = new Map<number, CborValue>();
       return [3, fields];
@@ -7404,10 +7399,6 @@ export function decodeReadFilesItemErrorValue(value: CborValue): ReadFilesItemEr
       return {
         type: "readError",
         error: fieldOrDefault(fields.get(1), (value) => decodeReadFileErrorValue(value), () => defaultReadFileError()),
-      };
-    case 2:
-      return {
-        type: "budgetExceeded",
       };
     case 3:
       return {
