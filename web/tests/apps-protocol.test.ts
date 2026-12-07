@@ -26,6 +26,7 @@ test("Apps snapshots preserve system and custom metadata across CBOR", () => {
         iconPng: Uint8Array.of(0x89, 0x50, 0x4e, 0x47),
         extensions: [".txt"],
         windowsExecutablePath: undefined,
+        windowsPackageActivationRequired: undefined,
       },
       {
         type: "custom",
@@ -52,7 +53,8 @@ test("Apps snapshots preserve system and custom metadata across CBOR", () => {
         iconPng: undefined,
         osAppId: "Example.Editor_publisher",
         extensions: [],
-        windowsExecutablePath: undefined,
+        windowsExecutablePath: String.raw`C:\Program Files\WindowsApps\Editor\Editor.exe`,
+        windowsPackageActivationRequired: true,
       },
     ],
   };

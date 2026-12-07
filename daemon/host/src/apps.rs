@@ -148,6 +148,7 @@ fn system_entry_by_identity(
         os_app_id: os_app_id.filter(|id| !id.is_empty() && id.len() <= MAX_APP_NAME),
         extensions,
         windows_executable_path: None,
+        windows_package_activation_required: None,
     })
 }
 
@@ -572,6 +573,14 @@ fn launch_plan(
     }
     let (exe, cwd, templates) = match entry {
         AppEntry::System {
+            windows_package_activation_required: Some(true),
+            ..
+        } => {
+            return Ok(unsupported(
+                "The executable was found, but this app needs Windows package activation or a package framework that Execute does not support.",
+            ));
+        }
+        AppEntry::System {
             windows_executable_path: Some(exe),
             ..
         } => (exe, None, Vec::new()),
@@ -777,22 +786,24 @@ mod tests {
     #[test]
     fn windows_launch_uses_verified_entrypoint_not_the_install_path() {
         let id = format!("system:{}", digest_id("fixture"));
-        let entry = |windows_executable_path| AppEntry::System {
-            id: id.clone(),
-            name: "Fixture".into(),
-            path: Some(r"C:\Apps\Uninstall.exe".into()),
-            icon_png: None,
-            os_app_id: None,
-            extensions: vec![],
-            windows_executable_path,
-        };
+        let entry =
+            |windows_executable_path, windows_package_activation_required| AppEntry::System {
+                id: id.clone(),
+                name: "Fixture".into(),
+                path: Some(r"C:\Apps\Uninstall.exe".into()),
+                icon_png: None,
+                os_app_id: None,
+                extensions: vec![],
+                windows_executable_path,
+                windows_package_activation_required,
+            };
         assert!(matches!(
-            launch_plan(entry(None), vec![], true).unwrap(),
+            launch_plan(entry(None, None), vec![], true).unwrap(),
             AppLaunchResult::Unsupported { .. }
         ));
         let exe = r"C:\Apps\Fixture.EXE";
         assert_eq!(
-            launch_plan(entry(Some(exe.into())), vec![], true).unwrap(),
+            launch_plan(entry(Some(exe.into()), None), vec![], true).unwrap(),
             AppLaunchResult::WindowsPe {
                 exe: exe.into(),
                 args: vec![],
@@ -800,8 +811,28 @@ mod tests {
             }
         );
         assert!(matches!(
-            launch_plan(entry(Some(exe.into())), vec![], false).unwrap(),
+            launch_plan(entry(Some(exe.into()), None), vec![], false).unwrap(),
             AppLaunchResult::Unsupported { .. }
+        ));
+    }
+
+    #[test]
+    fn packaged_app_reports_runtime_requirement_even_when_pe_was_found() {
+        let app = AppEntry::System {
+            id: "system:calculator".into(),
+            name: "Calculator".into(),
+            path: Some(r"C:\Program Files\WindowsApps\Calculator".into()),
+            icon_png: None,
+            os_app_id: Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe".into()),
+            extensions: vec![],
+            windows_executable_path: Some(
+                r"C:\Program Files\WindowsApps\Calculator\CalculatorApp.exe".into(),
+            ),
+            windows_package_activation_required: Some(true),
+        };
+        assert!(matches!(
+            launch_plan(app, vec![], true).unwrap(),
+            AppLaunchResult::Unsupported { reason } if reason.contains("executable was found") && reason.contains("package")
         ));
     }
 

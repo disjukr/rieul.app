@@ -165,6 +165,29 @@ foreach ($root in $uninstallRoots) {
     }
 }
 
+# A package manifest describes the entry point; an execution alias or the
+# WindowsApps directory alone does not. Fail closed on ambiguous applications.
+function PackageLaunch([string] $root, $manifest) {
+    if (!$root -or !$manifest) { return }
+    $root = LocalPath $root
+    if (!$root) { return }
+    $applications = @($manifest.SelectNodes("/*[local-name()='Package']/*[local-name()='Applications']/*[local-name()='Application']"))
+    if ($applications.Count -ne 1) { return }
+    $app = $applications[0]
+    $relative = $app.GetAttribute('Executable')
+    if ($relative -notmatch '^[^\\/:*?"<>|]+(?:\\[^\\/:*?"<>|]+)*\.exe$' -or
+        $relative -match '(?:^|\\)\.\.?(?:\\|$)') { return }
+    $target = LocalPath ([IO.Path]::Combine($root, $relative))
+    if (!$target -or ![IO.File]::Exists($target)) { return }
+    $uap10 = 'http://schemas.microsoft.com/appx/manifest/uap/windows10/10'
+    $runtime = $app.GetAttribute('RuntimeBehavior', $uap10)
+    $trust = $app.GetAttribute('TrustLevel', $uap10)
+    $classic = $app.GetAttribute('EntryPoint') -ieq 'Windows.FullTrustApplication' -or
+        ($runtime -in @('win32App','packagedClassicApp') -and $trust -eq 'mediumIL')
+    $needsFramework = @($manifest.SelectNodes("/*[local-name()='Package']/*[local-name()='Dependencies']/*[local-name()='PackageDependency']") |
+        Where-Object { $_.GetAttribute('Name') -match '^Microsoft\.(?:WindowsAppRuntime|WinAppRuntime|UI\.Xaml|NET\.Native)(?:\.|$)' }).Count -gt 0
+    return @{ executable = $target; needsActivation = !$classic -or $needsFramework }
+}
 # PackageManager reads installed packages for the helper's active user without
 # enumerating other users or depending on winget or a network catalog.
 # On current Windows 11, Settings moves these inbox registrations into
@@ -199,7 +222,11 @@ try {
             try { $location = [string] $package.InstalledPath } catch {}
             $logo = $null
             try { $logo = $package.Logo } catch {}
+            $index = $catalog.Count
             AddApp $name ('package:' + $id) $location '' $id $logo
+            if ($catalog.Count -gt $index) {
+                $catalog[$index].packageFullName = [string]$package.Id.FullName
+            }
         } catch { continue }
     }
 } catch {
@@ -209,11 +236,19 @@ try {
 
 # Start Menu links enrich existing Win32 registrations only. DisplayIcon,
 # UninstallString and package directories are not executable entrypoints.
+function LauncherName([string] $name) {
+    $name = $name.Trim() -replace '\s+\((?:User|System|(?:x86|x64|arm64)|(?:32|64)[ -]bit)\)$',''
+    return ($name -replace '\s+(?:version\s+)?v?\d+(?:\.\d+){1,5}\s*$','').Trim()
+}
+
 function ReadStartLaunchers([string[]] $roots) {
     $launchers = @{}
     $wanted = @{}
     foreach ($item in $catalog) {
-        if ($item.identity.StartsWith('arp:') -and $item.location) { $wanted[$item.name] = $true }
+        if ($item.identity.StartsWith('arp:')) {
+            $name = LauncherName $item.name
+            if ($name) { $wanted[$name] = $true }
+        }
     }
     if ($wanted.Count -eq 0) { return $launchers }
 
@@ -237,19 +272,21 @@ function ReadStartLaunchers([string[]] $roots) {
                     if ($safeDirectory) { $pending.Enqueue($safeDirectory) }
                     continue
                 }
-                if ($entry.Extension -ine '.lnk' -or !$wanted.ContainsKey($entry.BaseName)) { continue }
+                if ($entry.Extension -ine '.lnk') { continue }
+                $name = LauncherName $entry.BaseName
+                if (!$wanted.ContainsKey($name)) { continue }
                 $safeLink = LocalPath $entry.FullName
                 if (!$safeLink) { continue }
                 try {
                     $link = $shell.CreateShortcut($safeLink)
                     $target = LocalPath ([string]$link.TargetPath)
-                    if (!$target -or [IO.Path]::GetExtension($target) -ine '.exe') { continue }
+                    if (!$target -or [IO.Path]::GetExtension($target) -ine '.exe' -or ![IO.File]::Exists($target)) { continue }
                     $defaultCwd = [IO.Path]::GetDirectoryName($target)
                     $supported = !$link.Arguments -and (!$link.WorkingDirectory -or (LocalPath $link.WorkingDirectory) -ieq $defaultCwd)
-                    if (!$launchers.ContainsKey($entry.BaseName)) {
-                        $launchers[$entry.BaseName] = New-Object 'System.Collections.Generic.List[object]'
+                    if (!$launchers.ContainsKey($name)) {
+                        $launchers[$name] = New-Object 'System.Collections.Generic.List[object]'
                     }
-                    $launchers[$entry.BaseName].Add(@{ target = $target; supported = $supported })
+                    $launchers[$name].Add(@{ target = $target; supported = $supported })
                 } catch {
                     # Ignore links whose metadata cannot be read without launching.
                 } finally {
@@ -262,21 +299,36 @@ function ReadStartLaunchers([string[]] $roots) {
     }
     return $launchers
 }
-function AppLaunchPath($item, [string] $location, $links) {
-    if (!$location -or !$item.identity.StartsWith('arp:')) { return }
-    $directoryPrefix = $location.TrimEnd([char]'\') + '\'
+function RegisteredAppPath([string] $exe) {
+    if (!$exe) { return }
+    $base = [IO.Path]::GetFileName($exe)
+    foreach ($prefix in @('HKCU:\Software','HKLM:\Software','HKLM:\Software\WOW6432Node')) {
+        $target = LocalPath ([string](DefaultValue "$prefix\Microsoft\Windows\CurrentVersion\App Paths\$base"))
+        if ($target -and $target -ieq $exe -and [IO.File]::Exists($target)) { return $target }
+    }
+}
+function AppLaunchPath($item, [string] $location, [string] $iconExe, $links) {
+    if (!$item.identity.StartsWith('arp:')) { return }
+    $prefix = if ($location) { $location.TrimEnd([char]'\') + '\' }
+    $name = LauncherName $item.name
     $matches = @(
-        foreach ($link in $links[$item.name]) {
-            if ($link.target -ieq $location -or $link.target.StartsWith($directoryPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        foreach ($link in $links[$name]) {
+            if (($location -and ($link.target -ieq $location -or $link.target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) -or
+                ($iconExe -and $link.target -ieq $iconExe)) {
                 $link
             }
         }
     )
-    if ($matches.Count -eq 0 -or ($matches | Where-Object { !$_.supported })) { return }
-    $distinct = @($matches.target | Sort-Object -Unique)
-    if ($distinct.Count -eq 1) { return $distinct[0] }
+    if ($matches.Count -gt 0) {
+        if ($matches | Where-Object { !$_.supported }) { return }
+        $distinct = @($matches.target | Sort-Object -Unique)
+        if ($distinct.Count -eq 1) { return $distinct[0] }
+        return
+    }
+    # DisplayIcon is not a launch instruction. Accept it only when Windows
+    # also registered that exact executable as an App Paths entry.
+    return RegisteredAppPath $iconExe
 }
-
 $startLaunchers = ReadStartLaunchers @(
     [Environment]::GetFolderPath('Programs'),
     [Environment]::GetFolderPath('CommonPrograms')
@@ -287,12 +339,26 @@ for ($index = 0; $index -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -l
     $exe = ExeFrom $item.iconSource
     $item.exe = $exe
     $location = LocalPath $item.location
-    $launch = AppLaunchPath $item $location $startLaunchers
+    $launch = AppLaunchPath $item $location $exe $startLaunchers
+    $package = $null
+    if ($location -and $item.packageFullName) {
+        # Read only the installed manifest, never invoke activation.
+        try {
+            $manifest = Get-AppxPackageManifest -Package $item.packageFullName -ErrorAction Stop
+            $package = PackageLaunch $location $manifest
+        } catch {}
+    }
     if (-not $location) { $location = $exe }
     $types = @(ExeTypes $exe)
     if ($exe -and $registered.ContainsKey($exe)) { $types += @($registered[$exe]) }
-    if ($location -or $types.Count -gt 0 -or $launch) {
-        WriteRow @{ index = $index; installPath = $location; extensions = @($types | Select-Object -First 32); launchExecutable = $launch }
+    if ($location -or $types.Count -gt 0 -or $launch -or $package) {
+        $metadata = @{ index = $index; installPath = $location; extensions = @($types | Select-Object -First 32) }
+        if ($launch) { $metadata.launchExecutable = $launch }
+        if ($package) {
+            $metadata.launchExecutable = $package.executable
+            $metadata.packageActivationRequired = $package.needsActivation
+        }
+        WriteRow $metadata
     }
 }
 for ($index = 0; $index -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -lt 29; $index++) {

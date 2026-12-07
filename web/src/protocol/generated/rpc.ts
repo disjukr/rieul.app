@@ -1907,7 +1907,7 @@ export interface AppsList {
 }
 
 export type AppEntry =
-  | { type: "system"; id: string; name: string; path?: string; iconPng?: Uint8Array; osAppId?: string; extensions: string[]; windowsExecutablePath?: string }
+  | { type: "system"; id: string; name: string; path?: string; iconPng?: Uint8Array; osAppId?: string; extensions: string[]; windowsExecutablePath?: string; windowsPackageActivationRequired?: boolean }
   | { type: "custom"; id: string; name: string; path: string; iconPng?: Uint8Array; launch?: CustomAppLaunch; extensions: string[] }
 ;
 
@@ -11848,6 +11848,7 @@ export function encodeAppEntryValue(value: AppEntry): CborValue {
       if (value.osAppId !== undefined) fields.set(5, text(value.osAppId));
       fields.set(6, required(value.extensions, "AppEntry.System.extensions").map((item) => text(item)));
       if (value.windowsExecutablePath !== undefined) fields.set(7, text(value.windowsExecutablePath));
+      if (value.windowsPackageActivationRequired !== undefined) fields.set(8, bool(value.windowsPackageActivationRequired));
       return [1, fields];
     }
     case "custom": {
@@ -11876,6 +11877,7 @@ export function decodeAppEntryValue(value: CborValue): AppEntry {
         osAppId: optionalField(fields.get(5), (value) => textValue(value)),
         extensions: fieldOrDefault(fields.get(6), (value) => array(value).map((item) => textValue(item)), () => []),
         windowsExecutablePath: optionalField(fields.get(7), (value) => textValue(value)),
+        windowsPackageActivationRequired: optionalField(fields.get(8), (value) => boolValue(value)),
       };
     case 2:
       return {

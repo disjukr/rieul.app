@@ -85,8 +85,7 @@ fn powershell() -> Result<Command, ServiceError> {
 pub async fn list() -> Result<Vec<AppEntry>, ServiceError> {
     // A fixed bootstrap reads the bundled script from stdin, not a file or
     // caller-provided data. This avoids Windows' 32k command-line limit.
-    const BOOTSTRAP: &str =
-        "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))))";
+    const BOOTSTRAP: &str = "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))))";
     let mut command = tokio::process::Command::from(powershell()?);
     command.args([
         "-NoLogo",
@@ -170,7 +169,12 @@ async fn read_inventory(
             Some(index) if index == rows.len() && index < MAX_SYSTEM_APPS => rows.push(value),
             Some(index) if index < rows.len() => {
                 // Enrichment can update just these optional fields, not identity.
-                for key in ["icon", "extensions", "launchExecutable"] {
+                for key in [
+                    "icon",
+                    "extensions",
+                    "launchExecutable",
+                    "packageActivationRequired",
+                ] {
                     if let Some(field) = value.get(key) {
                         rows[index][key] = field.clone();
                     }
@@ -214,10 +218,14 @@ fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
             let mut entry = system_entry_by_identity(name, path, &identity, id, icon, extensions)?;
             if let AppEntry::System {
                 windows_executable_path,
+                windows_package_activation_required,
                 ..
             } = &mut entry
             {
-                if identity.starts_with("arp:") {
+                if identity.starts_with("arp:")
+                    || (identity.starts_with("package:")
+                        && row["packageActivationRequired"].is_boolean())
+                {
                     *windows_executable_path = row["launchExecutable"]
                         .as_str()
                         .filter(|path| validate_local_platform_path(path).is_ok())
@@ -228,6 +236,11 @@ fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
                                 .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
                         })
                         .map(ToOwned::to_owned);
+                }
+                if identity.starts_with("package:") && windows_executable_path.is_some() {
+                    *windows_package_activation_required = row["packageActivationRequired"]
+                        .as_bool()
+                        .filter(|required| *required);
                 }
             }
             Some(entry)
@@ -258,10 +271,12 @@ mod tests {
     }
 
     #[test]
-    fn decodes_only_native_win32_launch_metadata() {
+    fn decodes_only_verified_local_launch_metadata() {
         let rows = decode_rows(vec![
             json!({"name":"Good","identity":"arp:good","path":r"C:\Apps\Good","launchExecutable":r"C:\Apps\Good\Good.exe"}),
             json!({"name":"Package","identity":"package:bad","launchExecutable":r"C:\Apps\Package.exe"}),
+            json!({"name":"Packaged","identity":"package:packaged","launchExecutable":r"C:\Apps\Packaged.exe","packageActivationRequired":true}),
+            json!({"name":"Desktop package","identity":"package:desktop","launchExecutable":r"C:\Apps\Desktop.exe","packageActivationRequired":false}),
             json!({"name":"Remote","identity":"arp:remote","launchExecutable":r"\\remote\share\App.exe"}),
             json!({"name":"Document","identity":"arp:doc","launchExecutable":r"C:\Document.docx"}),
         ]);
@@ -270,13 +285,52 @@ mod tests {
             AppEntry::System { path: Some(path), windows_executable_path: Some(exe), .. }
                 if path == r"C:\Apps\Good" && exe == r"C:\Apps\Good\Good.exe"
         ));
-        assert!(rows[1..].iter().all(|row| matches!(
+        assert!(matches!(
+            (&rows[2], &rows[3]),
+            (
+                AppEntry::System {
+                    windows_executable_path: Some(_),
+                    windows_package_activation_required: Some(true),
+                    ..
+                },
+                AppEntry::System {
+                    windows_executable_path: Some(_),
+                    windows_package_activation_required: None,
+                    ..
+                },
+            )
+        ));
+        assert!(rows[1..2].iter().chain(&rows[4..]).all(|row| matches!(
             row,
             AppEntry::System {
                 windows_executable_path: None,
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn native_launcher_matching_handles_package_activation_and_ambiguous_paths() {
+        let fixture = tempfile::tempdir().unwrap();
+        std::fs::write(fixture.path().join("Editor.exe"), []).unwrap();
+        let result = powershell()
+            .unwrap()
+            .env("RIEUL_APP_DISCOVERY_SOURCE", include_str!("windows.ps1"))
+            .env("RIEUL_APP_DISCOVERY_ROOT", fixture.path())
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                include_str!("windows-launch-fixture.ps1"),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
     }
 
     #[tokio::test]
