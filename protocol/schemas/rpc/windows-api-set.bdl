@@ -1,0 +1,24 @@
+# standard - rieul-rpc
+# description
+| Read-only host API Set metadata for Windows executable loaders.
+
+@ description
+| Reads the validated v6 API Set namespace from the Windows system directory's
+| apisetschema.dll. Requires paired authentication. Only supported on Windows.
+@ id - 130
+@ stream - unary
+proc GetWindowsApiSetSchema = void -> GetWindowsApiSetSchemaRes throws WindowsApiSetSchemaError
+
+struct GetWindowsApiSetSchemaRes {
+  @ id - 1
+  @ description - Raw .apiset namespace bytes, without the PE container or alignment padding.
+  schema: bytes,
+}
+
+union WindowsApiSetSchemaError {
+  @ id - 1
+  Unavailable(
+    @ id - 1
+    message: string,
+  ),
+}

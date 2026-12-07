@@ -105,7 +105,8 @@ const rustBaseline = {
   // Additive Apps launch resolver at ID 124 and verified system launcher metadata.
   // Additive ResolveHost at ID 125 and full-size UDP packet stream mode.
   // Additive Windows registry access and streaming file range batches.
-  rpc: "b15adee983277e5cf47cc06da33a12fac1c325106a1e67b6800ce55503fe7b48",
+  // Additive Windows API Set schema read at ID 130.
+  rpc: "b5da7823cdb5bf87c18ea80a618a83ead96de831c210ce96563f40200027b081",
   // Additive user-session Recycle Bin and Apps procedures at IDs 16 and 17.
   // Additive active-user Windows registry operation at ID 18.
   ipc: "c342a19b3cd5ceb86dc32606a95f4562e84b304f4051f218b658a9c757fca8ed",

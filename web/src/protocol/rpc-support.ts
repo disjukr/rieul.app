@@ -23,6 +23,7 @@ export const rpcCategoryById: Record<ProcId, RpcCategoryId> = {
   [ProcId.AddCustomApp]: "apps",
   [ProcId.RemoveCustomApp]: "apps",
   [ProcId.ResolveAppLaunch]: "apps",
+  [ProcId.GetWindowsApiSetSchema]: "apps",
   [ProcId.AuthenticateClusterClient]: "daemon",
   [ProcId.SetDaemonName]: "daemon",
   [ProcId.FinalizeClusterClientPromotion]: "daemon",

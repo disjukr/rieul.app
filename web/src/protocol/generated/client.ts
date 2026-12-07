@@ -136,6 +136,7 @@ import {
   writeWindowsRegistryValueProc,
   readWindowsRegistryValuesProc,
   readFilesProc,
+  getWindowsApiSetSchemaProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -225,6 +226,7 @@ import type {
   GetProcessIconsReq,
   GetScheduleNextRunsReq,
   GetScheduleNextRunsRes,
+  GetWindowsApiSetSchemaRes,
   JobInfo,
   JobOutputEvent,
   JobsTableEvent,
@@ -821,4 +823,8 @@ export function readWindowsRegistryValues(transport: WebTransport, request: Read
 
 export function readFiles(transport: WebTransport, request: ReadFilesReq): AsyncGenerator<ReadFilesEvent> {
   return callServerStream(transport, readFilesProc, request);
+}
+
+export function getWindowsApiSetSchema(transport: WebTransport): Promise<GetWindowsApiSetSchemaRes> {
+  return callUnary(transport, getWindowsApiSetSchemaProc, undefined);
 }

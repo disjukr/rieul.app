@@ -130,6 +130,7 @@ export enum ProcId {
   WriteWindowsRegistryValue = 127,
   ReadWindowsRegistryValues = 128,
   ReadFiles = 129,
+  GetWindowsApiSetSchema = 130,
 }
 
 export enum WindowsRegistryHive {
@@ -188,6 +189,14 @@ export type WindowsRegistryError =
   | { type: "limitExceeded"; message: string }
   | { type: "unavailable"; message: string }
   | { type: "failed"; message: string }
+;
+
+export interface GetWindowsApiSetSchemaRes {
+  schema: Uint8Array;
+}
+
+export type WindowsApiSetSchemaError =
+  | { type: "unavailable"; message: string }
 ;
 
 export interface SubscribeWindowDetailReq {
@@ -4166,6 +4175,18 @@ export const readFilesProc: ProcCodec<ReadFilesReq, ReadFilesEvent, ReadFilesErr
   decodeError: decodeReadFilesErrorValue,
 };
 
+export const getWindowsApiSetSchemaProc: ProcCodec<undefined, GetWindowsApiSetSchemaRes, WindowsApiSetSchemaError> = {
+  id: ProcId.GetWindowsApiSetSchema,
+  name: "GetWindowsApiSetSchema",
+  stream: "unary",
+  requestType: "void",
+  responseType: "GetWindowsApiSetSchemaRes",
+  errorType: "WindowsApiSetSchemaError",
+  encodeRequest: encodeVoidValue,
+  decodeResponse: decodeGetWindowsApiSetSchemaResValue,
+  decodeError: decodeWindowsApiSetSchemaErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4294,6 +4315,7 @@ export const procs = {
   [ProcId.WriteWindowsRegistryValue]: writeWindowsRegistryValueProc,
   [ProcId.ReadWindowsRegistryValues]: readWindowsRegistryValuesProc,
   [ProcId.ReadFiles]: readFilesProc,
+  [ProcId.GetWindowsApiSetSchema]: getWindowsApiSetSchemaProc,
 } as const;
 
 export function encodeWindowsRegistryHiveValue(value: WindowsRegistryHive): CborValue {
@@ -4518,6 +4540,41 @@ export function decodeWindowsRegistryErrorValue(value: CborValue): WindowsRegist
       };
   }
   throw new Error(`unknown WindowsRegistryError variant ${variantId}`);
+}
+
+export function encodeGetWindowsApiSetSchemaResValue(value: GetWindowsApiSetSchemaRes): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, bytes(required(value.schema, "GetWindowsApiSetSchemaRes.schema")));
+  return fields;
+}
+
+export function decodeGetWindowsApiSetSchemaResValue(value: CborValue): GetWindowsApiSetSchemaRes {
+  const fields = expectMap(value);
+  return {
+    schema: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+  };
+}
+
+export function encodeWindowsApiSetSchemaErrorValue(value: WindowsApiSetSchemaError): CborValue {
+  switch (value.type) {
+    case "unavailable": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsApiSetSchemaError.Unavailable.message")));
+      return [1, fields];
+    }
+  }
+}
+
+export function decodeWindowsApiSetSchemaErrorValue(value: CborValue): WindowsApiSetSchemaError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "unavailable",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown WindowsApiSetSchemaError variant ${variantId}`);
 }
 
 export function encodeSubscribeWindowDetailReqValue(value: SubscribeWindowDetailReq): CborValue {
@@ -15035,6 +15092,19 @@ function defaultWindowsRegistryReadResult(): WindowsRegistryReadResult {
 function defaultWindowsRegistryError(): WindowsRegistryError {
   return {
     type: "invalid",
+    message: "",
+  };
+}
+
+function defaultGetWindowsApiSetSchemaRes(): GetWindowsApiSetSchemaRes {
+  return {
+    schema: new Uint8Array(),
+  };
+}
+
+function defaultWindowsApiSetSchemaError(): WindowsApiSetSchemaError {
+  return {
+    type: "unavailable",
     message: "",
   };
 }

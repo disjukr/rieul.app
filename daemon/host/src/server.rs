@@ -3,6 +3,8 @@ mod cluster_rpc;
 #[cfg(any(windows, target_os = "macos"))]
 mod apps_rpc;
 #[cfg(any(windows, test))]
+mod windows_api_set;
+#[cfg(any(windows, test))]
 mod windows_registry_rpc;
 #[cfg(any(windows, target_os = "macos"))]
 mod process_icons;
@@ -1352,6 +1354,7 @@ fn build_rpc_handlers(
     #[cfg(windows)]
     {
         handlers = handlers
+            .get_windows_api_set_schema(HostRpcHandler::get_windows_api_set_schema_rpc)
             .read_windows_registry_value(HostRpcHandler::read_windows_registry_value_rpc)
             .write_windows_registry_value(HostRpcHandler::write_windows_registry_value_rpc)
             .read_windows_registry_values(HostRpcHandler::read_windows_registry_values_rpc);
