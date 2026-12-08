@@ -228,6 +228,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn directory_subscription_stop_releases_idle_watcher_without_closing_session(
+    ) -> Result<()> {
+        use crate::server::{stream_directory_subscription, DirectoryTableEvent, ProcId};
+        let (_listener, _connector, client, server) = pair().await?;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().to_owned();
+        let path = root.to_str().expect("UTF-8 fixture directory").to_owned();
+        let files = crate::server::tests::native_read_fixture_files(root);
+        // Reuse the loopback transport fixture, but run the actual
+        // server-stream directory handler rather than the bidi pump.
+        let (mut send, recv, mut server_send, server_recv) = open(&client, &server).await;
+        send.finish()?;
+        let task = tokio::spawn(async move {
+            let _request = server_recv;
+            stream_directory_subscription(
+                &mut server_send,
+                files,
+                ProcId::SubscribeDirectory.as_u64(),
+                path,
+            )
+            .await
+        });
+        let mut reader = ReqResMessageReader::new(recv);
+        let initial = next(&mut reader).await;
+        assert!(matches!(initial, ReqResMessage::ResponseStreamStart { .. }));
+        assert_eq!(
+            DirectoryTableEvent::decode(initial.payload().unwrap()).unwrap(),
+            DirectoryTableEvent::Snapshot { rows: Vec::new() }
+        );
+        assert!(!task.is_finished(), "the watcher is still listening");
+        reader.recv.stop(42)?;
+        // There is no mutation during this wait. Returning from the real
+        // handler drops its local OS watcher without any further notification.
+        tokio::time::timeout(Duration::from_secs(3), task).await???;
+        // STOP_SENDING must not require closing the WebTransport session.
+        let _another = tokio::time::timeout(Duration::from_secs(3), open(&client, &server)).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn session_disconnect_drops_handler_waiting_for_request() -> Result<()> {
         let (_server, _client, client, server) = pair().await?;
         let (_send, _recv, server_send, server_recv) = open(&client, &server).await;

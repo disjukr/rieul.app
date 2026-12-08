@@ -3546,7 +3546,7 @@ async fn stream_process_modules_subscription(
 
 // Poll cancellation first, including when a timer or native scan is already ready.
 // Keep service calls inside the operation future so an already-stopped peer does not start a scan.
-async fn window_subscription_step<T>(
+async fn response_subscription_step<T>(
     stopped: impl Future,
     operation: impl Future<Output = T>,
 ) -> Option<T> {
@@ -3563,7 +3563,7 @@ async fn stream_windows_subscription(
     proc_id: u64,
 ) -> Result<()> {
     let Some(snapshot) =
-        window_subscription_step(send.stopped(), async { windows.windows().await }).await
+        response_subscription_step(send.stopped(), async { windows.windows().await }).await
     else {
         return Ok(());
     };
@@ -3583,7 +3583,7 @@ async fn stream_windows_subscription(
 
     let mut interval = tokio::time::interval(WINDOWS_SUBSCRIPTION_POLL_INTERVAL);
     loop {
-        let Some(snapshot) = window_subscription_step(send.stopped(), async {
+        let Some(snapshot) = response_subscription_step(send.stopped(), async {
             interval.tick().await;
             windows.windows().await
         })
@@ -3612,7 +3612,7 @@ async fn stream_window_detail_subscription(
     proc_id: u64,
     window_id: String,
 ) -> Result<()> {
-    let Some(snapshot) = window_subscription_step(send.stopped(), async {
+    let Some(snapshot) = response_subscription_step(send.stopped(), async {
         window_detail_snapshot(&windows, &window_id).await
     })
     .await
@@ -3648,7 +3648,7 @@ async fn stream_window_detail_subscription(
 
     let mut interval = tokio::time::interval(WINDOWS_SUBSCRIPTION_POLL_INTERVAL);
     loop {
-        let Some(snapshot) = window_subscription_step(send.stopped(), async {
+        let Some(snapshot) = response_subscription_step(send.stopped(), async {
             interval.tick().await;
             window_detail_snapshot(&windows, &window_id).await
         })
@@ -3817,7 +3817,14 @@ async fn stream_directory_subscription(
     proc_id: u64,
     path: String,
 ) -> Result<()> {
-    if let Err(err) = files.list_directory(path.clone()).await {
+    let Some(preflight) = response_subscription_step(send.stopped(), async {
+        files.list_directory(path.clone()).await
+    })
+    .await
+    else {
+        return Ok(());
+    };
+    if let Err(err) = preflight {
         write_reqres_message(send, stream_service_error_message(proc_id, err)).await?;
         return Ok(());
     }
@@ -3834,7 +3841,14 @@ async fn stream_directory_subscription(
         }
     };
 
-    let mut rows = match files.list_directory(path.clone()).await {
+    let Some(baseline) = response_subscription_step(send.stopped(), async {
+        files.list_directory(path.clone()).await
+    })
+    .await
+    else {
+        return Ok(());
+    };
+    let mut rows = match baseline {
         Ok(rows) => rows,
         Err(err) => {
             write_reqres_message(send, stream_service_error_message(proc_id, err)).await?;
@@ -3848,7 +3862,12 @@ async fn stream_directory_subscription(
     .await?;
 
     loop {
-        match events.recv().await {
+        // Request FIN only finishes the request. STOP_SENDING on the reply
+        // must release the watcher even when the directory never changes.
+        let Some(event) = response_subscription_step(send.stopped(), events.recv()).await else {
+            return Ok(());
+        };
+        match event {
             Some(Ok(_)) => {}
             Some(Err(err)) => {
                 warn!(?err, path, "filesystem subscription watcher failed");
@@ -3879,17 +3898,27 @@ async fn stream_directory_subscription(
             }
         }
 
-        tokio::time::sleep(SUBSCRIPTION_DEBOUNCE).await;
-        while let Ok(event) = events.try_recv() {
-            if let Err(err) = event {
-                warn!(
-                    ?err,
-                    path, "filesystem subscription watcher failed during debounce"
-                );
+        let Some(next) = response_subscription_step(send.stopped(), async {
+            tokio::time::sleep(SUBSCRIPTION_DEBOUNCE).await;
+            while let Ok(event) = events.try_recv() {
+                if let Err(err) = event {
+                    warn!(
+                        ?err,
+                        path, "filesystem subscription watcher failed during debounce"
+                    );
+                }
+                // A producer may keep the queue nonempty. Return to select
+                // so a cancelled subscriber does not drain it forever.
+                tokio::task::consume_budget().await;
             }
-        }
+            files.list_directory(path.clone()).await
+        })
+        .await
+        else {
+            return Ok(());
+        };
 
-        match files.list_directory(path.clone()).await {
+        match next {
             Ok(next_rows) => {
                 if let Some(event) = directory_patch(&rows, &next_rows) {
                     write_reqres_message(send, stream_chunk_payload_message(event.encode()))
@@ -6283,7 +6312,7 @@ mod tests {
             scans: AtomicU64::new(0),
             unavailable: false,
         };
-        let snapshot = window_subscription_step(std::future::ready(()), async {
+        let snapshot = response_subscription_step(std::future::ready(()), async {
             service.windows().await
         })
         .await;
@@ -6299,7 +6328,7 @@ mod tests {
         };
         let first = service.windows().await.unwrap();
         assert!(windows_patch(&window_info_rows(&first), &window_info_rows(&first)).is_none());
-        let snapshot = window_subscription_step(async { tokio::task::yield_now().await }, async {
+        let snapshot = response_subscription_step(async { tokio::task::yield_now().await }, async {
             tokio::time::sleep(Duration::from_secs(60)).await;
             service.windows().await
         })
@@ -6311,7 +6340,7 @@ mod tests {
     #[tokio::test]
     async fn window_subscription_cancels_an_in_flight_operation() {
         let started = tokio::sync::Notify::new();
-        let snapshot = window_subscription_step(started.notified(), async {
+        let snapshot = response_subscription_step(started.notified(), async {
             started.notify_one();
             std::future::pending::<()>().await
         })
@@ -7836,9 +7865,28 @@ mod tests {
 
         fn list_directory(
             &self,
-            _path: String,
+            path: String,
         ) -> rieul_daemon_core::traits::BoxFutureResult<'_, Vec<FsEntry>> {
-            Box::pin(async { Err(ServiceError::Unsupported) })
+            Box::pin(async move {
+                // The loopback subscription test uses a real, isolated empty
+                // directory and an OS watcher without depending on a platform
+                // desktop FileService. Leave other paths unsupported.
+                let Some(root) = self
+                    .native_root
+                    .as_ref()
+                    .filter(|root| root.as_path() == Path::new(&path))
+                else {
+                    return Err(ServiceError::Unsupported);
+                };
+                let mut entries = std::fs::read_dir(root)
+                    .map_err(|error| ServiceError::OperationFailed(error.to_string()))?;
+                if entries.next().is_some() {
+                    return Err(ServiceError::OperationFailed(
+                        "loopback subscription test directory unexpectedly contains entries".into(),
+                    ));
+                }
+                Ok(Vec::new())
+            })
         }
 
         fn open_file_reader(
