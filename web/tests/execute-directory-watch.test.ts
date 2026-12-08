@@ -1,0 +1,402 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { decodeCbor, encodeCbor } from "../src/protocol/cbor.ts";
+import {
+  decodeSubscribeDirectoryReqValue,
+  type DirectoryTableEvent,
+  encodeDirectoryTableEventValue,
+  encodeSubscribeDirectoryErrorValue,
+  FsEntryKind,
+  ProcId,
+} from "../src/protocol/generated/rpc.ts";
+import { RpcErrorKind } from "../src/protocol/generated/wire.ts";
+import {
+  decodeReqResMessageSequence,
+  encodeReqResMessageSequence,
+  ReqResMessageKind,
+} from "../src/protocol/wire.ts";
+import {
+  daemonFileSystem,
+  executeGuestPath,
+} from "../src/view/workbench/tool/files/content/file-viewer/impl/execute/daemon-file-system.ts";
+
+function mockTransport() {
+  let nextRequest: ((stream: WatchStream) => void) | undefined;
+  const streams: WatchStream[] = [];
+  let seen = 0;
+  type WatchStream = {
+    path: string;
+    emit(event: DirectoryTableEvent): void;
+    reject(): void;
+    end(): void;
+    disconnect(reason: Error): void;
+    readonly canceled: boolean;
+    readonly released: boolean;
+  };
+  const transport = {
+    async createBidirectionalStream() {
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      let canceled = false;
+      const readable = new ReadableStream<Uint8Array>({
+        start(value) {
+          controller = value;
+        },
+        cancel() {
+          canceled = true;
+        },
+      });
+      let first = true;
+      const writable = new WritableStream<Uint8Array>({
+        write(bytes) {
+          const [request] = decodeReqResMessageSequence(bytes);
+          assert.equal(request.kind, ReqResMessageKind.RequestUnary);
+          assert.equal(request.procId, ProcId.SubscribeDirectory);
+          const { path } = decodeSubscribeDirectoryReqValue(
+            decodeCbor(request.payload!),
+          );
+          const stream: WatchStream = {
+            path,
+            emit(event) {
+              controller.enqueue(
+                encodeReqResMessageSequence([
+                  {
+                    kind: first
+                      ? ReqResMessageKind.ResponseStreamStart
+                      : ReqResMessageKind.ResponseStreamChunk,
+                    payload: encodeCbor(encodeDirectoryTableEventValue(event)),
+                  },
+                ]),
+              );
+              first = false;
+            },
+            reject() {
+              controller.enqueue(
+                encodeReqResMessageSequence([
+                  {
+                    kind: ReqResMessageKind.ResponseStreamErrorEnd,
+                    errorKind: RpcErrorKind.Method,
+                    error: encodeCbor(
+                      encodeSubscribeDirectoryErrorValue({
+                        type: "permissionDenied",
+                        message: "watch denied",
+                      }),
+                    ),
+                  },
+                ]),
+              );
+              controller.close();
+            },
+            end() {
+              controller.close();
+            },
+            disconnect(reason) {
+              controller.error(reason);
+            },
+            get canceled() {
+              return canceled;
+            },
+            get released() {
+              return !readable.locked && !writable.locked;
+            },
+          };
+          streams.push(stream);
+          if (nextRequest) {
+            const resolve = nextRequest;
+            nextRequest = undefined;
+            ++seen;
+            resolve(stream);
+          }
+        },
+      });
+      return { readable, writable };
+    },
+  } as unknown as WebTransport;
+  return {
+    transport,
+    streams,
+    nextRequest: () =>
+      seen < streams.length
+        ? Promise.resolve(streams[seen++])
+        : new Promise<WatchStream>((resolve) => {
+            assert.equal(nextRequest, undefined);
+            nextRequest = resolve;
+          }),
+  };
+}
+
+function filesystem(
+  transport: WebTransport | (() => Promise<WebTransport>),
+  daemonPath = "C:\\Game\\app.exe",
+) {
+  const session = new AbortController();
+  return {
+    session,
+    fs: daemonFileSystem({
+      daemonPath,
+      guestPath: executeGuestPath(daemonPath, "app.exe"),
+      workingDirectory: "/usr/work",
+      file: new Blob([]),
+      webTransport:
+        typeof transport === "function" ? transport : async () => transport,
+      signal: session.signal,
+    }),
+  };
+}
+const snapshot: DirectoryTableEvent = { type: "snapshot", rows: [] };
+const patch: DirectoryTableEvent = {
+  type: "patch",
+  removes: [{ name: "old.txt" }],
+  upserts: [
+    {
+      name: "new.txt",
+      path: "C:\\Game\\new.txt",
+      kind: FsEntryKind.File,
+      readonly: false,
+    },
+  ],
+};
+
+test(
+  "existing RPC 6 stays live after authoritative baseline; patch bursts and resync produce only a rescan",
+  { timeout: 2500 },
+  async () => {
+    const mock = mockTransport();
+    const { fs } = filesystem(mock.transport);
+    const caller = new AbortController();
+    let ready = false;
+    const opening = fs
+      .watchDirectory("c:/Game/", { signal: caller.signal })
+      .then((stream) => {
+        ready = true;
+        return stream;
+      });
+    const wire = await mock.nextRequest();
+    assert.equal(wire.path, "C:\\Game");
+    assert.equal(ready, false);
+    wire.emit(snapshot);
+    const watch = await opening;
+    assert.equal(ready, true);
+    const itr = watch[Symbol.asyncIterator]();
+    let received = false;
+    const pending = itr.next().then((result) => {
+      received = true;
+      return result;
+    });
+    await setImmediate();
+    assert.equal(received, false, "the opening snapshot is not a change");
+    wire.emit(patch);
+    assert.deepEqual(await pending, { value: { kind: "rescan" }, done: false });
+    for (let index = 0; index < 16; ++index) wire.emit(patch);
+    wire.emit(snapshot); // Existing daemon overflow recovery replaces the table.
+    await setImmediate();
+    assert.deepEqual(await itr.next(), {
+      value: { kind: "rescan" },
+      done: false,
+    });
+    received = false;
+    const noBacklog = itr.next().then((value) => {
+      received = true;
+      return value;
+    });
+    await setImmediate();
+    assert.equal(received, false, "backlog is O(1), not an event queue");
+    await itr.return!();
+    assert.equal((await noBacklog).done, true);
+    assert.equal(wire.canceled, true);
+    assert.equal(wire.released, true);
+    assert.equal(mock.streams.length, 1);
+  },
+);
+
+test(
+  "watches dynamic Windows paths separately, including drive root and updates arriving before first iteration",
+  { timeout: 2500 },
+  async () => {
+    const mock = mockTransport();
+    const { fs } = filesystem(mock.transport);
+    const signal = new AbortController().signal;
+    const one = fs.watchDirectory("C:\\", { signal });
+    const wire1 = await mock.nextRequest();
+    const two = fs.watchDirectory("D:\\Family", { signal });
+    const wire2 = await mock.nextRequest();
+    assert.deepEqual(
+      mock.streams.map((item) => item.path),
+      ["C:\\", "D:\\Family"],
+    );
+    wire1.emit(snapshot);
+    wire1.emit(patch);
+    wire2.emit(snapshot);
+    const first = (await one)[Symbol.asyncIterator]();
+    const second = (await two)[Symbol.asyncIterator]();
+    assert.deepEqual(await first.next(), {
+      value: { kind: "rescan" },
+      done: false,
+    });
+    await first.return!();
+    assert.equal(wire1.released, true);
+    assert.equal(wire2.canceled, false);
+    wire2.emit(snapshot);
+    assert.deepEqual(await second.next(), {
+      value: { kind: "rescan" },
+      done: false,
+    });
+    await second.return!();
+  },
+);
+
+test(
+  "maps POSIX mounts and nested names but watches only the resolved directory",
+  { timeout: 2500 },
+  async () => {
+    const mock = mockTransport();
+    const { fs } = filesystem(mock.transport, "/home/guest/app.exe");
+    const signal = new AbortController().signal;
+    const openMount = fs.watchDirectory("C:\\Rieul\\", { signal });
+    const root = await mock.nextRequest();
+    assert.equal(root.path, "/home/guest");
+    root.emit(snapshot);
+    const mount = await openMount;
+    await mount[Symbol.asyncIterator]().return!();
+    const openNested = fs.watchDirectory("C:\\RieulCwd\\assets", { signal });
+    const parent = await mock.nextRequest();
+    assert.equal(parent.path, "/usr/work");
+    parent.emit({
+      type: "snapshot",
+      rows: [
+        {
+          name: "Assets",
+          path: "/usr/work/Assets",
+          kind: FsEntryKind.Directory,
+          readonly: false,
+        },
+      ],
+    });
+    const nested = await mock.nextRequest();
+    assert.equal(parent.canceled, true);
+    assert.equal(parent.released, true);
+    assert.equal(nested.path, "/usr/work/Assets");
+    nested.emit(snapshot);
+    const stream = await openNested;
+    await stream[Symbol.asyncIterator]().return!();
+  },
+);
+
+test("recursive and invalid paths reject without opening a stream", async () => {
+  let acquired = 0;
+  const { fs } = filesystem(async () => {
+    ++acquired;
+    throw new Error("must not open");
+  });
+  const signal = new AbortController().signal;
+  await assert.rejects(
+    fs.watchDirectory("C:\\Game", { signal, recursive: true }),
+    /subtrees/,
+  );
+  await assert.rejects(
+    fs.watchDirectory("C:relative", { signal }),
+    /unsupported/i,
+  );
+  assert.equal(acquired, 0);
+});
+
+test(
+  "abort while acquiring a session, while waiting for first snapshot, and with no consumer",
+  { timeout: 2500 },
+  async () => {
+    const mock = mockTransport();
+    let supplyTransport!: (transport: WebTransport) => void;
+    const acquisition = new Promise<WebTransport>((resolve) => {
+      supplyTransport = resolve;
+    });
+    const delayed = filesystem(() => acquisition);
+    const stop = new AbortController();
+    const abortReason = new Error("guest canceled");
+    const pending = delayed.fs.watchDirectory("C:\\Game", {
+      signal: stop.signal,
+    });
+    stop.abort(abortReason);
+    await assert.rejects(pending, { message: "guest canceled" });
+    supplyTransport(mock.transport);
+    await setImmediate();
+    assert.equal(mock.streams.length, 0, "a late session must not open an RPC");
+
+    const { fs, session } = filesystem(mock.transport);
+    const caller = new AbortController();
+    const open = fs.watchDirectory("C:\\Game", { signal: caller.signal });
+    const beforeReady = await mock.nextRequest();
+    caller.abort(abortReason);
+    await assert.rejects(open, { message: "guest canceled" });
+    await setImmediate();
+    assert.equal(beforeReady.canceled, true);
+    assert.equal(beforeReady.released, true);
+
+    const noConsumer = fs.watchDirectory("C:\\Other", {
+      signal: new AbortController().signal,
+    });
+    const live = await mock.nextRequest();
+    live.emit(snapshot);
+    const watch = await noConsumer;
+    session.abort();
+    await setImmediate();
+    assert.equal(live.canceled, true);
+    assert.equal(live.released, true);
+    assert.equal((await watch[Symbol.asyncIterator]().next()).done, true);
+  },
+);
+
+test(
+  "bad start, rejected open, protocol closure and transport loss do not pretend success",
+  { timeout: 2500 },
+  async () => {
+    const mock = mockTransport();
+    const { fs } = filesystem(mock.transport);
+    const signal = new AbortController().signal;
+
+    const malformed = fs.watchDirectory("C:\\Game", { signal });
+    const earlyPatch = await mock.nextRequest();
+    earlyPatch.emit(patch);
+    await assert.rejects(malformed, /did not start with a snapshot/);
+    assert.equal(earlyPatch.released, true);
+
+    const denied = fs.watchDirectory("C:\\Denied", { signal });
+    const notOpened = await mock.nextRequest();
+    notOpened.reject();
+    await assert.rejects(denied, {
+      name: "RpcError",
+      code: "permissionDenied",
+      message: "watch denied",
+    });
+    assert.equal(notOpened.released, true);
+
+    const ending = fs.watchDirectory("C:\\Ended", { signal });
+    const ended = await mock.nextRequest();
+    ended.end();
+    await assert.rejects(ending, /ended unexpectedly/);
+    assert.equal(ended.released, true);
+
+    const moved = fs.watchDirectory("C:\\Moved", { signal });
+    const moving = await mock.nextRequest();
+    moving.emit(snapshot);
+    const movingIterator = (await moved)[Symbol.asyncIterator]();
+    moving.emit({
+      type: "closed",
+      reason: { type: "moved", to: "C:\\Elsewhere" },
+    });
+    await assert.rejects(movingIterator.next(), /directory closed \(moved\)/);
+    assert.equal(moving.released, true);
+    assert.equal(
+      mock.streams.length,
+      4,
+      "do not infer a rename or rebind to another path",
+    );
+
+    const disconnected = fs.watchDirectory("C:\\Offline", { signal });
+    const live = await mock.nextRequest();
+    live.emit(snapshot);
+    const itr = (await disconnected)[Symbol.asyncIterator]();
+    live.disconnect(new Error("session lost"));
+    await assert.rejects(itr.next(), /session lost/);
+    assert.equal(live.released, true);
+  },
+);

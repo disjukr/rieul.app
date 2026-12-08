@@ -11,6 +11,11 @@ import {
   WriteFileMode,
   type WriteFileReq,
 } from "../../../../../../../../protocol/generated/rpc.ts";
+import {
+  type DirectoryWatchEvent,
+  type DirectoryWatchOptions,
+  openDirectoryWatch,
+} from "./directory-watch.ts";
 import { readDaemonFile } from "./read-executable.ts";
 
 const guestAppDirectory = "C:\\Rieul\\";
@@ -74,7 +79,12 @@ export function daemonFileSystem({
   file: Blob;
   webTransport: () => Promise<WebTransport>;
   signal: AbortSignal;
-}): ExecuteFileSystem {
+}): ExecuteFileSystem & {
+  watchDirectory(
+    path: string,
+    options: DirectoryWatchOptions,
+  ): Promise<AsyncIterable<DirectoryWatchEvent>>;
+} {
   const native = localWindowsPath(daemonPath) !== undefined;
   const mounts = [
     { guest: guestAppDirectory, daemon: daemonParent(daemonPath) },
@@ -91,15 +101,24 @@ export function daemonFileSystem({
     transport: WebTransport,
     path: string,
     create: boolean,
+    kind = FsEntryKind.File,
+    operationSignal = signal,
   ): Promise<string | undefined> {
-    if (native) return path.length > 3 ? path : undefined;
+    if (native)
+      return kind === FsEntryKind.Directory || path.length > 3
+        ? path
+        : undefined;
     // Non-Windows daemons cannot share drive paths verbatim. Retain the
     // app/cwd views, resolving case-insensitive guest names on their host.
-    const mount = mounts.find(({ guest }) =>
-      path.toLowerCase().startsWith(guest.toLowerCase()),
+    const mount = mounts.find(
+      ({ guest }) =>
+        path.toLowerCase() === guest.slice(0, -1).toLowerCase() ||
+        path.toLowerCase().startsWith(guest.toLowerCase()),
     );
     if (!mount?.daemon) return;
     let directory = mount.daemon;
+    if (path.length < mount.guest.length)
+      return kind === FsEntryKind.Directory ? directory : undefined;
     const parts = path.slice(mount.guest.length).split("\\");
     for (let i = 0; i < parts.length; ++i) {
       const last = i === parts.length - 1;
@@ -107,7 +126,7 @@ export function daemonFileSystem({
         transport,
         subscribeDirectoryProc,
         { path: directory },
-        signal,
+        operationSignal,
       )) {
         if (event.type !== "snapshot")
           throw new Error("Could not list the guest file’s host directory.");
@@ -121,7 +140,7 @@ export function daemonFileSystem({
             return directory.replace(/\/$/, "") + "/" + parts[i];
           return;
         }
-        if (last) return row.kind === FsEntryKind.File ? row.path : undefined;
+        if (last) return row.kind === kind ? row.path : undefined;
         if (row.kind !== FsEntryKind.Directory) return;
         directory = row.path;
         break;
@@ -130,6 +149,37 @@ export function daemonFileSystem({
   }
 
   return {
+    async watchDirectory(path, options) {
+      if (options.recursive)
+        throw new Error("The daemon cannot watch guest directory subtrees.");
+      const normalized = localWindowsPath(path);
+      if (!normalized) throw new Error("Unsupported guest directory path.");
+      return openDirectoryWatch(
+        async function* (watchSignal) {
+          const transport = await webTransport();
+          watchSignal.throwIfAborted();
+          const hostPath = await resolvePath(
+            transport,
+            normalized,
+            false,
+            FsEntryKind.Directory,
+            watchSignal,
+          );
+          if (!hostPath)
+            throw new Error(
+              "Guest directory path is not connected to the host.",
+            );
+          yield* callServerStream(
+            transport,
+            subscribeDirectoryProc,
+            { path: hostPath },
+            watchSignal,
+          );
+        },
+        options.signal,
+        signal,
+      );
+    },
     async readFile(path) {
       signal.throwIfAborted();
       const normalized = localWindowsPath(path);
