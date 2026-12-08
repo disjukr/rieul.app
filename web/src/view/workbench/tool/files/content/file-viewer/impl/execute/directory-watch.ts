@@ -1,18 +1,12 @@
+import type { ExecuteDirectoryWatchEvent } from "@disjukr/execute";
 import type { DirectoryTableEvent } from "../../../../../../../../protocol/generated/rpc.ts";
-
-export type DirectoryWatchOptions = {
-  signal: AbortSignal;
-  recursive?: true;
-};
-
-export type DirectoryWatchEvent = { kind: "rescan" };
 
 /** Own exactly one already-authorized stream, including before iteration. */
 export async function openDirectoryWatch(
   events: (signal: AbortSignal) => AsyncIterable<DirectoryTableEvent>,
   caller: AbortSignal,
   session: AbortSignal,
-): Promise<AsyncIterable<DirectoryWatchEvent>> {
+): Promise<AsyncIterable<ExecuteDirectoryWatchEvent>> {
   const cancel = new AbortController();
   const signal = AbortSignal.any([caller, session, cancel.signal]);
   signal.throwIfAborted();
@@ -43,7 +37,7 @@ export async function openDirectoryWatch(
   signal.addEventListener("abort", stop, { once: true });
 
   // Read ahead even if Execute has not begun iteration. A single rescan bit
-  // suffices: it tells the guest to read the current directory, not replay diffs.
+  // suffices: the RPC reports directory table changes, not raw file events.
   const pump = (async () => {
     try {
       for await (const event of events(signal)) {
@@ -79,7 +73,7 @@ export async function openDirectoryWatch(
 
   await opened;
   signal.throwIfAborted();
-  const updates = (async function* (): AsyncGenerator<DirectoryWatchEvent> {
+  const updates = (async function* (): AsyncGenerator<ExecuteDirectoryWatchEvent> {
     while (!signal.aborted) {
       const { state } = watch;
       if (state.kind === "failed") throw state.error;
@@ -97,7 +91,7 @@ export async function openDirectoryWatch(
 
   // Calling return on an async generator alone is queued behind any pending
   // next(). Abort the transport and wake next() first, then await release.
-  const iterator: AsyncIterableIterator<DirectoryWatchEvent> = {
+  const iterator: AsyncIterableIterator<ExecuteDirectoryWatchEvent> = {
     [Symbol.asyncIterator]() {
       return this;
     },

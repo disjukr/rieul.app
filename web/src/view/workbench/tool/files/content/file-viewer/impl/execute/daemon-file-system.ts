@@ -5,17 +5,14 @@ import {
   RpcError,
 } from "../../../../../../../../protocol/client.ts";
 import {
+  type FsEntry,
   FsEntryKind,
   subscribeDirectoryProc,
   writeFileProc,
   WriteFileMode,
   type WriteFileReq,
 } from "../../../../../../../../protocol/generated/rpc.ts";
-import {
-  type DirectoryWatchEvent,
-  type DirectoryWatchOptions,
-  openDirectoryWatch,
-} from "./directory-watch.ts";
+import { openDirectoryWatch } from "./directory-watch.ts";
 import { readDaemonFile } from "./read-executable.ts";
 
 const guestAppDirectory = "C:\\Rieul\\";
@@ -79,12 +76,7 @@ export function daemonFileSystem({
   file: Blob;
   webTransport: () => Promise<WebTransport>;
   signal: AbortSignal;
-}): ExecuteFileSystem & {
-  watchDirectory(
-    path: string,
-    options: DirectoryWatchOptions,
-  ): Promise<AsyncIterable<DirectoryWatchEvent>>;
-} {
+}): ExecuteFileSystem & Required<Pick<ExecuteFileSystem, "watchDirectory">> {
   const native = localWindowsPath(daemonPath) !== undefined;
   const mounts = [
     { guest: guestAppDirectory, daemon: daemonParent(daemonPath) },
@@ -96,6 +88,35 @@ export function daemonFileSystem({
   // against a file that may have changed on the host.
   let initialFile: Blob | undefined = file;
   const initialPath = guestPath.toLowerCase();
+
+  async function directorySnapshot(
+    transport: WebTransport,
+    path: string,
+    operationSignal: AbortSignal,
+  ): Promise<readonly FsEntry[]> {
+    for await (const event of callServerStream(
+      transport,
+      subscribeDirectoryProc,
+      { path },
+      operationSignal,
+    )) {
+      if (event.type !== "snapshot") break;
+      return event.rows;
+    }
+    operationSignal.throwIfAborted();
+    throw new Error("The daemon did not provide a directory snapshot.");
+  }
+
+  function findEntry(rows: readonly FsEntry[], name: string) {
+    const exact = rows.find((row) => row.name === name);
+    if (exact) return exact;
+    const matches = rows.filter(
+      (row) => row.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (matches.length > 1)
+      throw new Error("The guest path matches multiple host paths.");
+    return matches[0];
+  }
 
   async function resolvePath(
     transport: WebTransport,
@@ -122,33 +143,79 @@ export function daemonFileSystem({
     const parts = path.slice(mount.guest.length).split("\\");
     for (let i = 0; i < parts.length; ++i) {
       const last = i === parts.length - 1;
-      for await (const event of callServerStream(
+      const rows = await directorySnapshot(
         transport,
-        subscribeDirectoryProc,
-        { path: directory },
+        directory,
         operationSignal,
-      )) {
-        if (event.type !== "snapshot")
-          throw new Error("Could not list the guest file’s host directory.");
-        const exact = event.rows.find(({ name }) => name === parts[i]);
-        const matches = event.rows.filter(
-          ({ name }) => name.toLowerCase() === parts[i].toLowerCase(),
-        );
-        const row = exact ?? (matches.length === 1 ? matches[0] : undefined);
-        if (!row) {
-          if (create && last && !matches.length)
-            return directory.replace(/\/$/, "") + "/" + parts[i];
-          return;
-        }
-        if (last) return row.kind === kind ? row.path : undefined;
-        if (row.kind !== FsEntryKind.Directory) return;
-        directory = row.path;
-        break;
+      );
+      const row = findEntry(rows, parts[i]);
+      if (!row) {
+        if (last && create)
+          return directory.replace(/\/$/, "") + "/" + parts[i];
+        return;
       }
+      if (last) return row.kind === kind ? row.path : undefined;
+      if (row.kind !== FsEntryKind.Directory) return;
+      directory = row.path;
     }
   }
 
   return {
+    // Guest Shell32 verifies that the requested path is a directory before it
+    // registers its watch. A directory snapshot is the daemon's source of truth.
+    async stat(path) {
+      signal.throwIfAborted();
+      const normalized = localWindowsPath(path);
+      if (!normalized) return;
+      const split = normalized.lastIndexOf("\\");
+      const parent = normalized.slice(0, Math.max(3, split));
+      const name = normalized.slice(split + 1);
+      const atMountedRoot =
+        !native &&
+        mounts.some(
+          ({ guest, daemon }) =>
+            daemon && guest.slice(0, -1).toLowerCase() === normalized.toLowerCase(),
+        );
+      if (!native && !atMountedRoot && !mounts.some(({ guest, daemon }) =>
+        daemon && normalized.toLowerCase().startsWith(guest.toLowerCase()),
+      ))
+        return;
+      const transport = await webTransport();
+      signal.throwIfAborted();
+      try {
+        if ((native && !name) || atMountedRoot) {
+          const target = await resolvePath(
+            transport,
+            normalized,
+            false,
+            FsEntryKind.Directory,
+          );
+          if (!target) return;
+          await directorySnapshot(transport, target, signal);
+          return { kind: "directory" };
+        }
+        const target = await resolvePath(
+          transport,
+          parent,
+          false,
+          FsEntryKind.Directory,
+        );
+        if (!target) return;
+        const row = findEntry(
+          await directorySnapshot(transport, target, signal),
+          name,
+        );
+        if (!row) return;
+        if (row.kind === FsEntryKind.File) return { kind: "file" };
+        if (row.kind === FsEntryKind.Directory) return { kind: "directory" };
+        throw new Error("The daemon did not provide a file or directory kind.");
+      } catch (error) {
+        if (error instanceof RpcError && error.code === "notFound") return;
+        if (!atMountedRoot && name && error instanceof RpcError && error.code === "notDirectory")
+          return;
+        throw error;
+      }
+    },
     async watchDirectory(path, options) {
       if (options.recursive)
         throw new Error("The daemon cannot watch guest directory subtrees.");

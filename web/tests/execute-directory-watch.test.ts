@@ -188,7 +188,7 @@ test(
     wire.emit(patch);
     assert.deepEqual(await pending, { value: { kind: "rescan" }, done: false });
     for (let index = 0; index < 16; ++index) wire.emit(patch);
-    wire.emit(snapshot); // Existing daemon overflow recovery replaces the table.
+    wire.emit(snapshot); // A later snapshot can replace the table under this protocol.
     await setImmediate();
     assert.deepEqual(await itr.next(), {
       value: { kind: "rescan" },
