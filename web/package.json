@@ -16,7 +16,7 @@
     "desktop:dev:macos": "node ../pairing/scripts/dev.mjs --config ../tmp/dev/rieul.yaml --show"
   },
   "dependencies": {
-    "@disjukr/execute": "0.1.4",
+    "@disjukr/execute": "0.1.8-dev.44",
     "@solidjs/web": "2.0.4",
     "@unocss/reset": "66.7.0",
     "@xterm/addon-fit": "0.10.0",
