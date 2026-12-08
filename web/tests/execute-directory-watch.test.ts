@@ -453,13 +453,13 @@ test(
     const link = fs.stat!("C:\\Game\\Link");
     const listing = await mock.nextRequest();
     listing.emit({ type: "snapshot", rows });
-    await assert.rejects(link, /file or directory kind/);
+    await assert.rejects(Promise.resolve(link), /file or directory kind/);
     assert.equal(listing.released, true);
 
     const denied = fs.stat!("D:\\Hidden\\App");
     const deniedStream = await mock.nextRequest();
     deniedStream.reject();
-    await assert.rejects(denied, { code: "permissionDenied" });
+    await assert.rejects(Promise.resolve(denied), { code: "permissionDenied" });
 
     const root = fs.stat!("D:\\", { driveType: true });
     const rootStream = await mock.nextRequest();
@@ -481,7 +481,10 @@ test(
     const mock = mockTransport();
     const { fs } = filesystem(mock.transport, "/home/guest/app.exe");
     assert.equal(await fs.stat!("C:\\Outside"), undefined);
-    await assert.rejects(fs.stat!("C:\\", { driveType: true }), /volume type/);
+    await assert.rejects(
+      Promise.resolve(fs.stat!("C:\\", { driveType: true })),
+      /volume type/,
+    );
     assert.equal(mock.streams.length, 0);
 
     const mount = fs.stat!("C:\\Rieul\\");
@@ -502,7 +505,10 @@ test(
         readonly: false,
       })),
     });
-    await assert.rejects(nested, /matches multiple host paths/);
+    await assert.rejects(
+      Promise.resolve(nested),
+      /matches multiple host paths/,
+    );
     assert.equal(directory.released, true);
   },
 );
