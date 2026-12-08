@@ -314,3 +314,29 @@ function apiSetRequestCount(page: Page) {
         .executeApiSetQueries?.length,
   );
 }
+
+test("the Files EXE viewer bridges an actual guest watch and cancels it on close", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(fixture + "&watch");
+  await page.getByRole("row", { name: /watch\.exe/ }).dblclick();
+  const viewer = page.getByRole("region", { name: "Execute viewer" });
+  const output = viewer.getByLabel("Program output");
+  await expect
+    .poll(() => page.evaluate(() => window.executeWatchFixture.opened))
+    .toBe(1);
+  await expect(output).toHaveCount(0);
+  await page.evaluate(() => window.executeWatchFixture.emitSnapshot());
+  await expect(output).toContainText("Guest directory watch ready");
+  await expect(output).not.toContainText("Guest received directory rescan");
+  await page.evaluate(() => window.executeWatchFixture.emitPatch());
+  await expect(output).toContainText("Guest received directory rescan");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(viewer).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.executeWatchFixture.canceled))
+    .toBe(1);
+  expect(errors).toEqual([]);
+});

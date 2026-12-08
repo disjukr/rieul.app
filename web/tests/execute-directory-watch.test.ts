@@ -9,6 +9,7 @@ import {
   encodeSubscribeDirectoryErrorValue,
   FsEntryKind,
   ProcId,
+  type SubscribeDirectoryError,
 } from "../src/protocol/generated/rpc.ts";
 import { RpcErrorKind } from "../src/protocol/generated/wire.ts";
 import {
@@ -28,7 +29,7 @@ function mockTransport() {
   type WatchStream = {
     path: string;
     emit(event: DirectoryTableEvent): void;
-    reject(): void;
+    reject(code?: SubscribeDirectoryError["type"]): void;
     end(): void;
     disconnect(reason: Error): void;
     readonly canceled: boolean;
@@ -70,7 +71,7 @@ function mockTransport() {
               );
               first = false;
             },
-            reject() {
+            reject(code = "permissionDenied") {
               controller.enqueue(
                 encodeReqResMessageSequence([
                   {
@@ -78,7 +79,7 @@ function mockTransport() {
                     errorKind: RpcErrorKind.Method,
                     error: encodeCbor(
                       encodeSubscribeDirectoryErrorValue({
-                        type: "permissionDenied",
+                        type: code,
                         message: "watch denied",
                       }),
                     ),
@@ -398,5 +399,110 @@ test(
     live.disconnect(new Error("session lost"));
     await assert.rejects(itr.next(), /session lost/);
     assert.equal(live.released, true);
+  },
+);
+
+test(
+  "the Execute Shell stat prerequisite uses authoritative types and closes one-shot RPCs",
+  { timeout: 2500 },
+  async () => {
+    const mock = mockTransport();
+    const { fs } = filesystem(mock.transport);
+    const rows = [
+      {
+        name: "Folder.ext",
+        path: "C:\\Game\\Folder.ext",
+        kind: FsEntryKind.Directory,
+        readonly: false,
+      },
+      {
+        name: "extensionless",
+        path: "C:\\Game\\extensionless",
+        kind: FsEntryKind.File,
+        readonly: false,
+      },
+      {
+        name: "Link",
+        path: "C:\\Game\\Link",
+        kind: FsEntryKind.Symlink,
+        readonly: false,
+      },
+    ];
+    for (const [path, result] of [
+      ["C:/Game/Folder.ext", { kind: "directory" }],
+      ["C:\\Game\\extensionless", { kind: "file" }],
+      ["C:\\Game\\absent", undefined],
+    ] as const) {
+      const read = fs.stat!(path);
+      const stream = await mock.nextRequest();
+      assert.equal(stream.path, "C:\\Game");
+      stream.emit({ type: "snapshot", rows });
+      assert.deepEqual(await read, result);
+      assert.equal(stream.canceled, true);
+      assert.equal(stream.released, true);
+    }
+
+    const alias = fs.stat!("c:/Game/folder.ext");
+    const aliases = await mock.nextRequest();
+    aliases.emit({ type: "snapshot", rows });
+    const caseSensitive = await mock.nextRequest();
+    assert.equal(caseSensitive.path, "C:\\Game\\folder.ext");
+    caseSensitive.reject("notFound");
+    assert.equal(await alias, undefined);
+
+    const link = fs.stat!("C:\\Game\\Link");
+    const listing = await mock.nextRequest();
+    listing.emit({ type: "snapshot", rows });
+    await assert.rejects(link, /file or directory kind/);
+    assert.equal(listing.released, true);
+
+    const denied = fs.stat!("D:\\Hidden\\App");
+    const deniedStream = await mock.nextRequest();
+    deniedStream.reject();
+    await assert.rejects(denied, { code: "permissionDenied" });
+
+    const root = fs.stat!("D:\\", { driveType: true });
+    const rootStream = await mock.nextRequest();
+    assert.equal(rootStream.path, "D:\\");
+    rootStream.emit(snapshot);
+    assert.deepEqual(await root, { kind: "directory" });
+
+    const missingRoot = fs.stat!("E:\\");
+    const missingStream = await mock.nextRequest();
+    missingStream.reject("notFound");
+    assert.equal(await missingRoot, undefined);
+  },
+);
+
+test(
+  "the Execute Shell stat prerequisite follows only mapped directories and rejects folded ambiguity",
+  { timeout: 2500 },
+  async () => {
+    const mock = mockTransport();
+    const { fs } = filesystem(mock.transport, "/home/guest/app.exe");
+    assert.equal(await fs.stat!("C:\\Outside"), undefined);
+    await assert.rejects(fs.stat!("C:\\", { driveType: true }), /volume type/);
+    assert.equal(mock.streams.length, 0);
+
+    const mount = fs.stat!("C:\\Rieul\\");
+    const mountStream = await mock.nextRequest();
+    assert.equal(mountStream.path, "/home/guest");
+    mountStream.emit(snapshot);
+    assert.deepEqual(await mount, { kind: "directory" });
+
+    const nested = fs.stat!("C:\\RieulCwd\\asset");
+    const directory = await mock.nextRequest();
+    assert.equal(directory.path, "/usr/work");
+    directory.emit({
+      type: "snapshot",
+      rows: ["Asset", "ASSET"].map((name) => ({
+        name,
+        path: "/usr/work/" + name,
+        kind: FsEntryKind.Directory,
+        readonly: false,
+      })),
+    });
+    await assert.rejects(nested, /matches multiple host paths/);
+    assert.equal(directory.released, true);
   },
 );

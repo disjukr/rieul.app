@@ -15,10 +15,12 @@ import { FsEntryKind } from "../../src/protocol/generated/rpc.ts";
 import { executable } from "./execute-program.ts";
 import { registryProgram } from "./execute-registry-program.ts";
 import { sidecarProgram, sidecarLibrary } from "./execute-sidecar.ts";
+import { watchProgram } from "./execute-watch-program.ts";
 const query = new URLSearchParams(location.search);
 const withExecute = query.has("execute");
 const withGlass = query.has("glass");
-const windowsPaths = query.has("windows");
+const withWatch = query.has("watch");
+const windowsPaths = withWatch || query.has("windows");
 const withRegistry = query.has("registry");
 const supportsRegistry = withRegistry && !query.has("without-registry-support");
 const infoUnavailable = query.has("without-daemon-info");
@@ -34,9 +36,11 @@ const apiSetSchema = Uint8Array.from(
   (char) => char.charCodeAt(0),
 );
 
-const home = windowsPaths
-  ? "C:\\Users\\fixture\\another-long-directory"
-  : "/Users/fixture/deeply-nested-project-directory/another-long-directory";
+const home = withWatch
+  ? "C:\\Watch"
+  : windowsPaths
+    ? "C:\\Users\\fixture\\another-long-directory"
+    : "/Users/fixture/deeply-nested-project-directory/another-long-directory";
 const daemonPath = (relative: string) =>
   [home, ...relative.split("/")].join(windowsPaths ? "\\" : "/");
 const text = new TextEncoder().encode("Synthetic file contents\n");
@@ -63,6 +67,7 @@ const entries: FsEntry[] = [
           "sidecar.exe",
           "invalid.exe",
           "oversized.exe",
+          ...(withWatch ? ["watch.exe"] : []),
           ...(withRegistry ? ["registry.exe"] : []),
         ]
       : []),
@@ -74,15 +79,17 @@ const entries: FsEntry[] = [
     size:
       name === "HELLO.EXE"
         ? executable.length
-        : name === "sidecar.exe"
-          ? sidecarProgram.length
-          : name === "registry.exe"
-            ? registryProgram.length
-            : name === "oversized.exe"
-              ? 65 * 1024 * 1024
-              : name.endsWith(".png")
-                ? png.length
-                : text.length,
+        : name === "watch.exe"
+          ? watchProgram.length
+          : name === "sidecar.exe"
+            ? sidecarProgram.length
+            : name === "registry.exe"
+              ? registryProgram.length
+              : name === "oversized.exe"
+                ? 65 * 1024 * 1024
+                : name.endsWith(".png")
+                  ? png.length
+                  : text.length,
     modifiedAtMs: 1_700_000_000_000,
   })),
 ];
@@ -152,6 +159,7 @@ import { RpcErrorKind } from "../../src/protocol/generated/wire.ts";
 const sidecarData = Uint8Array.of(90);
 const sidecarFiles = new Map([
   [daemonPath("sidecar.exe"), sidecarProgram],
+  ...(withWatch ? [[daemonPath("watch.exe"), watchProgram] as const] : []),
   [daemonPath("registry.exe"), registryProgram],
   [daemonPath("Fixture-Helper.DLL"), sidecarLibrary],
   [daemonPath("Data/Config.INI"), sidecarData],
@@ -211,14 +219,30 @@ if (withRegistry) {
     executeDaemonInfoQueries: daemonInfoQueries,
   });
 }
+const watchFixture = {
+  opened: 0,
+  canceled: 0,
+  emitSnapshot() {},
+  emitPatch() {},
+};
+declare global {
+  interface Window {
+    executeWatchFixture: typeof watchFixture;
+  }
+}
+if (withWatch) window.executeWatchFixture = watchFixture;
 const transport = {
   async createBidirectionalStream() {
     let controller: ReadableStreamDefaultController<Uint8Array>;
     let writePath: string | undefined;
     const writeChunks: Uint8Array[] = [];
+    let liveWatch = false;
     const readable = new ReadableStream<Uint8Array>({
       start(c) {
         controller = c;
+      },
+      cancel() {
+        if (liveWatch) ++watchFixture.canceled;
       },
     });
     return {
@@ -318,20 +342,70 @@ const transport = {
             const { path } = decodeSubscribeDirectoryReqValue(
               decodeCbor(message.payload!),
             );
+            if (withWatch && path === home) {
+              liveWatch = true;
+              ++watchFixture.opened;
+              watchFixture.emitSnapshot = () =>
+                controller.enqueue(
+                  encodeReqResMessageSequence([
+                    {
+                      kind: ReqResMessageKind.ResponseStreamStart,
+                      payload: encodeCbor(
+                        encodeDirectoryTableEventValue({
+                          type: "snapshot",
+                          rows: entries,
+                        }),
+                      ),
+                    },
+                  ]),
+                );
+              watchFixture.emitPatch = () =>
+                controller.enqueue(
+                  encodeReqResMessageSequence([
+                    {
+                      kind: ReqResMessageKind.ResponseStreamChunk,
+                      payload: encodeCbor(
+                        encodeDirectoryTableEventValue({
+                          type: "patch",
+                          removes: [],
+                          upserts: [
+                            {
+                              name: "new.txt",
+                              path: daemonPath("new.txt"),
+                              kind: FsEntryKind.File,
+                              readonly: false,
+                            },
+                          ],
+                        }),
+                      ),
+                    },
+                  ]),
+                );
+              return;
+            }
             const rows =
-              path === home
-                ? [...entries, ...sidecarRows]
-                : path === daemonPath("Data")
-                  ? [
-                      {
-                        name: "Config.INI",
-                        path: daemonPath("Data/Config.INI"),
-                        kind: FsEntryKind.File,
-                        size: sidecarData.length,
-                        readonly: false,
-                      },
-                    ]
-                  : [];
+              withWatch && path === "C:\\"
+                ? [
+                    {
+                      name: "Watch",
+                      path: home,
+                      kind: FsEntryKind.Directory,
+                      readonly: false,
+                    },
+                  ]
+                : path === home
+                  ? [...entries, ...sidecarRows]
+                  : path === daemonPath("Data")
+                    ? [
+                        {
+                          name: "Config.INI",
+                          path: daemonPath("Data/Config.INI"),
+                          kind: FsEntryKind.File,
+                          size: sidecarData.length,
+                          readonly: false,
+                        },
+                      ]
+                    : [];
             kind = ReqResMessageKind.ResponseStreamStart;
             payload = encodeCbor(
               encodeDirectoryTableEventValue({ type: "snapshot", rows }),

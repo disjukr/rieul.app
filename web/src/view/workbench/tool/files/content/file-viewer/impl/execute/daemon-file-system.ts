@@ -94,17 +94,20 @@ export function daemonFileSystem({
     path: string,
     operationSignal: AbortSignal,
   ): Promise<readonly FsEntry[]> {
+    let rows: readonly FsEntry[] | undefined;
     for await (const event of callServerStream(
       transport,
       subscribeDirectoryProc,
       { path },
       operationSignal,
     )) {
-      if (event.type !== "snapshot") break;
-      return event.rows;
+      if (event.type === "snapshot") rows = event.rows;
+      break;
     }
     operationSignal.throwIfAborted();
-    throw new Error("The daemon did not provide a directory snapshot.");
+    if (rows === undefined)
+      throw new Error("The daemon did not provide a directory snapshot.");
+    return rows;
   }
 
   function findEntry(rows: readonly FsEntry[], name: string) {
@@ -163,9 +166,11 @@ export function daemonFileSystem({
   return {
     // Guest Shell32 verifies that the requested path is a directory before it
     // registers its watch. A directory snapshot is the daemon's source of truth.
-    async stat(path) {
+    async stat(path, fields) {
       signal.throwIfAborted();
       const normalized = localWindowsPath(path);
+      if (fields?.driveType && (!native || normalized?.length !== 3))
+        throw new Error("The guest volume type could not be determined.");
       if (!normalized) return;
       const split = normalized.lastIndexOf("\\");
       const parent = normalized.slice(0, Math.max(3, split));
@@ -174,11 +179,17 @@ export function daemonFileSystem({
         !native &&
         mounts.some(
           ({ guest, daemon }) =>
-            daemon && guest.slice(0, -1).toLowerCase() === normalized.toLowerCase(),
+            daemon &&
+            guest.slice(0, -1).toLowerCase() === normalized.toLowerCase(),
         );
-      if (!native && !atMountedRoot && !mounts.some(({ guest, daemon }) =>
-        daemon && normalized.toLowerCase().startsWith(guest.toLowerCase()),
-      ))
+      if (
+        !native &&
+        !atMountedRoot &&
+        !mounts.some(
+          ({ guest, daemon }) =>
+            daemon && normalized.toLowerCase().startsWith(guest.toLowerCase()),
+        )
+      )
         return;
       const transport = await webTransport();
       signal.throwIfAborted();
@@ -206,12 +217,26 @@ export function daemonFileSystem({
           name,
         );
         if (!row) return;
+        if (native && row.name !== name) {
+          // Case-sensitive Windows directories may include a differently
+          // cased sibling. Confirm the requested folder with the daemon.
+          if (row.kind !== FsEntryKind.Directory)
+            throw new Error(
+              "The daemon did not verify the requested path's spelling.",
+            );
+          await directorySnapshot(transport, normalized, signal);
+        }
         if (row.kind === FsEntryKind.File) return { kind: "file" };
         if (row.kind === FsEntryKind.Directory) return { kind: "directory" };
         throw new Error("The daemon did not provide a file or directory kind.");
       } catch (error) {
         if (error instanceof RpcError && error.code === "notFound") return;
-        if (!atMountedRoot && name && error instanceof RpcError && error.code === "notDirectory")
+        if (
+          !atMountedRoot &&
+          name &&
+          error instanceof RpcError &&
+          error.code === "notDirectory"
+        )
           return;
         throw error;
       }
