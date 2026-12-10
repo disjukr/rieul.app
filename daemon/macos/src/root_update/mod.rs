@@ -28,7 +28,7 @@ pub use drain::hooks as maintenance_hooks;
 #[cfg(target_os = "macos")]
 pub use migration::prepare as prepare_migration;
 #[cfg(target_os = "macos")]
-pub use runtime::{startup as service_startup, worker as run_worker};
+pub use runtime::{startup as service_startup, wait_for_parked_recovery, worker as run_worker};
 mod launchd;
 pub use gate::{force_requested as gui_force_update_requested, shared as gui_update_guard};
 mod preparation;

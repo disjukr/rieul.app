@@ -131,7 +131,7 @@ async fn main() -> Result<()> {
                 && listen.is_none()
                 && rieul_macos_daemon::root_update::service_startup()?
             {
-                std::future::pending::<()>().await;
+                return rieul_macos_daemon::root_update::wait_for_parked_recovery().await;
             }
             let pairing_notifier = MacGuiPairingNotifier::from_config_path(&config_path);
             let ready = if config_path == macos_system_config_path() && listen.is_none() {

@@ -259,6 +259,91 @@ pub fn startup() -> Result<bool> {
     ensure_worker(&state, &mut control)?;
     Ok(true)
 }
+/// A failed pre-swap recovery cannot wake a parked daemon through the local
+/// updater socket: that socket is only started after this gate. Exit so the
+/// protected KeepAlive job runs normal startup again with its existing checks.
+pub async fn wait_for_parked_recovery() -> Result<()> {
+    let state = Dir::open(Path::new(STATE), 0, true)?;
+    state.require_private()?;
+    let mut control = launchd::Native { state: &state };
+    wait_while_parked(|| {
+        parked_restart_allowed(&state, std::process::id(), || {
+            Ok(control
+                .inspect(Job::Worker)?
+                .and_then(|job| job.pid)
+                .is_some())
+        })
+    })
+    .await;
+    tracing::warn!("parked updater failed before quiescing; restarting the previous runtime");
+    Ok(())
+}
+
+async fn wait_while_parked(mut failed_before_quiescing: impl FnMut() -> Result<bool>) {
+    let mut logged_error = false;
+    loop {
+        match failed_before_quiescing() {
+            Ok(true) => return,
+            Ok(false) => logged_error = false,
+            Err(error) if !logged_error => {
+                tracing::warn!(%error, "could not check parked updater recovery");
+                logged_error = true;
+            }
+            Err(_) => {}
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+fn parked_restart_allowed(
+    state: &Dir,
+    pid: u32,
+    worker_running: impl FnOnce() -> Result<bool>,
+) -> Result<bool> {
+    // Avoid contending with a migration worker; recheck under the lock below.
+    if state.exists("migration.json")? {
+        return Ok(false);
+    }
+    let _lock = match state.lock() {
+        Ok(lock) => lock,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::WouldBlock) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    // Do not change the handling of migration or any transaction that has
+    // started quiescing. In particular, never start a partially swapped job.
+    if state.exists("migration.json")? {
+        return Ok(false);
+    }
+    let Some(journal) = state.load::<Journal>("journal.json")? else {
+        return Ok(false);
+    };
+    if journal.schema != 1 || journal.phase != Phase::Prepared {
+        return Ok(false);
+    }
+    let matching_park = state.load::<Parked>("parked.json")?.is_some_and(|parked| {
+        parked.pid == pid
+            && parked.nonce == journal.nonce
+            && parked.daemon_sha256 == journal.old.daemon_sha256
+    });
+    let failed = matching_park
+        && state
+            .load::<WorkerResult>("worker-result.json")?
+            .is_some_and(|result| {
+                result.nonce.as_deref() == Some(journal.nonce.as_str())
+                    && result.phase == "failed"
+                    && result.error.is_some()
+                    && !result.deferred
+            });
+    // Launchd can know about a worker before it obtains the handoff lock.
+    Ok(failed && !worker_running()?)
+}
+
 pub(super) fn requires_confirmed_retry(state: &Dir, j: &Journal) -> Result<bool> {
     let failed = state
         .load::<WorkerResult>("worker-result.json")?
@@ -462,6 +547,98 @@ mod result_tests {
         assert!(requires_confirmed_retry(&state, &j).unwrap());
         assert!(dispatch_attempt(&state, false, |_| panic!("must require confirmation")).is_err());
     }
+    fn park_fixture(state: &Dir, journal: &Journal, pid: u32) {
+        state
+            .save(
+                "parked.json",
+                &Parked {
+                    nonce: journal.nonce.clone(),
+                    pid,
+                    daemon_sha256: journal.old.daemon_sha256.clone(),
+                },
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn parked_daemon_exits_after_worker_rejects_prepared_update() {
+        let (_tmp, state) = handoff_fixture();
+        let j: Journal = state.load("journal.json").unwrap().unwrap();
+        let pid = std::process::id();
+        park_fixture(&state, &j, pid);
+        let mut observations = 0;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(4),
+            wait_while_parked(|| {
+                observations += 1;
+                let allowed = parked_restart_allowed(&state, pid, || Ok(false))?;
+                if observations == 1 {
+                    assert!(!allowed);
+                    run_transaction_worker(
+                        &state,
+                        || anyhow::bail!("failed before quiescing"),
+                        |_| panic!("must not enter the transaction"),
+                    )?;
+                }
+                Ok(allowed)
+            }),
+        )
+        .await
+        .expect("a parked daemon must exit so launchd can restart the unchanged runtime");
+        let j: Journal = state.load("journal.json").unwrap().unwrap();
+        assert_eq!(j.phase, Phase::Prepared);
+        assert!(requires_confirmed_retry(&state, &j).unwrap());
+        assert_eq!(observations, 2);
+    }
+
+    #[test]
+    fn parked_restart_keeps_running_or_unsafe_transactions_parked() {
+        let (_tmp, state) = handoff_fixture();
+        let mut j: Journal = state.load("journal.json").unwrap().unwrap();
+        let pid = std::process::id();
+        park_fixture(&state, &j, pid);
+        let mut result = WorkerResult::failure(Some(j.nonce.clone()), &anyhow::anyhow!("failed"));
+        state.save("worker-result.json", &result).unwrap();
+        assert!(!parked_restart_allowed(&state, pid, || Ok(true)).unwrap());
+        let lock = state.lock().unwrap();
+        assert!(!parked_restart_allowed(&state, pid, || panic!("transaction locked")).unwrap());
+        drop(lock);
+        assert!(!parked_restart_allowed(&state, pid + 1, || Ok(false)).unwrap());
+        assert!(
+            parked_restart_allowed(&state, pid, || anyhow::bail!("launchd inspection failed"))
+                .is_err()
+        );
+
+        for phase in [
+            Phase::Quiescing,
+            Phase::Replacing,
+            Phase::Starting,
+            Phase::Committed,
+            Phase::RollingBack,
+            Phase::RolledBack,
+        ] {
+            j.phase = phase;
+            state.save("journal.json", &j).unwrap();
+            assert!(!parked_restart_allowed(&state, pid, || Ok(false)).unwrap());
+        }
+        j.phase = Phase::Prepared;
+        state.save("journal.json", &j).unwrap();
+
+        result.deferred = true;
+        state.save("worker-result.json", &result).unwrap();
+        assert!(!parked_restart_allowed(&state, pid, || Ok(false)).unwrap());
+        result.deferred = false;
+        result.nonce = Some("stale".into());
+        state.save("worker-result.json", &result).unwrap();
+        assert!(!parked_restart_allowed(&state, pid, || Ok(false)).unwrap());
+        result.nonce = Some(j.nonce.clone());
+        state.save("worker-result.json", &result).unwrap();
+        state
+            .save("migration.json", &serde_json::json!({}))
+            .unwrap();
+        assert!(!parked_restart_allowed(&state, pid, || Ok(false)).unwrap());
+    }
+
     #[test]
     fn bounded_handoff_timeout_does_not_clear_dispatch_marker() {
         let (_tmp, state) = handoff_fixture();
