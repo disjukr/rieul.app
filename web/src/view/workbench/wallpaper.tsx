@@ -68,12 +68,17 @@ varying highp vec2 uv;
 varying mediump vec2 uv;
 #endif
 varying mediump vec2 lensPoint;
+varying mediump vec2 screenPoint;
+varying mediump vec3 mirrorBarycentric;
 void main() {
   mat2 inverseAngle = mat2(mirrorPose.z, -mirrorPose.w, mirrorPose.w, mirrorPose.z);
   vec2 p = inverseAngle * position / mirrorScale + mirrorPose.xy;
   gl_Position = vec4(p * vec2(2. * resolution.y / resolution.x, 2.) + vec2(.16, 0.), 0., 1.);
+  screenPoint = gl_Position.xy;
   uv = (source * rate + 12.) / atlasSize;
   lensPoint = p - mirrorPose.xy * .65;
+  vec2 weights = vec2(source.x - source.y * .5773503, source.y * 1.1547005);
+  mirrorBarycentric = vec3(1. - weights.x - weights.y, weights);
 }
 `;
 
@@ -90,9 +95,35 @@ varying highp vec2 uv;
 varying mediump vec2 uv;
 #endif
 varying mediump vec2 lensPoint;
+varying mediump vec2 screenPoint;
+varying mediump vec3 mirrorBarycentric;
+vec3 gradeContrast(vec3 color) {
+  float lightness = dot(color, vec3(.2126, .7152, .0722));
+  float levels = clamp((lightness - .07) / .83, 0., 1.);
+  float graded = mix(levels, smoothstep(0., 1., levels), .50);
+  // Compress chroma near white so bright facets stay within the display gamut.
+  vec3 chroma = color - vec3(lightness);
+  float peak = max(chroma.r, max(chroma.g, chroma.b));
+  float gain = min(graded / max(lightness, .001), (1. - graded) / max(peak, .001));
+  return vec3(graded) + chroma * gain;
+}
+
 void main() {
   float lens = 1. - .80 * smoothstep(.29, .93, length(lensPoint));
-  gl_FragColor = vec4(texture2D(scene, uv).rgb * sqrt(lens), 1.);
+  float edge = min(mirrorBarycentric.x, min(mirrorBarycentric.y, mirrorBarycentric.z));
+  float vignette = mix(.68, 1., smoothstep(0., .19, edge));
+  float seam = 1.;
+  if (edge < .032) {
+    // Along an edge, the largest barycentric weight is .5 at its midpoint and 1 at a vertex.
+    float corner = max(mirrorBarycentric.x, max(mirrorBarycentric.y, mirrorBarycentric.z));
+    float alongEdge = mix(.35, 1., smoothstep(.5, .95, corner));
+    float fromScreenCenter = mix(.25, 1., smoothstep(.02, .81, dot(screenPoint, screenPoint)));
+    float core = exp2(-520. * max(0., edge));
+    float transition = 1. - smoothstep(0., .032, edge);
+    seam -= .36 * alongEdge * fromScreenCenter * transition * mix(.12, 1., core);
+  }
+  vec3 color = texture2D(scene, uv).rgb * sqrt(lens) * vignette * seam;
+  gl_FragColor = vec4(gradeContrast(color), 1.);
 }
 `;
 
@@ -349,11 +380,11 @@ function start(canvas: HTMLCanvasElement) {
       canvas.height = height;
     }
 
-    // Keep the output at native resolution. Only the small texture carrying
-    // the expensive optics and bloom has a bounded sample count.
-    const nativeRate = Math.ceil(height / 1.49);
+    // The mirror mesh stays at native resolution. Sample its shared optics
+    // texture below the largest projected mirror size and filter it on display.
+    const opticalRate = Math.ceil(height * .63 / 1.49);
     const opticalBudget = width * height >= 6000000 ? 608 : 672;
-    const rate = Math.min(shader.maxSize - 24, opticalBudget, nativeRate);
+    const rate = Math.min(shader.maxSize - 24, opticalBudget, opticalRate);
     if (shader.rate !== rate) {
       shader.rate = rate;
       shader.atlasWidth = rate + 24;

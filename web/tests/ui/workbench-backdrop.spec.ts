@@ -251,14 +251,25 @@ test("Screen only clears the glass inside the pane's rounded bottom corners", as
       })
       .raw()
       .toBuffer();
+  const channelDifference = async (x: number) => {
+    const [withClip, withoutClip] = await Promise.all([
+      sample(composed, x),
+      sample(uncut, x),
+    ]);
+    return Math.max(
+      ...Array.from(withClip, (channel, i) =>
+        Math.abs(channel - withoutClip[i]),
+      ),
+    );
+  };
 
+  // SwiftShader can round filtered pixels differently when the mask is present.
+  const roundingTolerance = 1;
   for (const x of [box.x + 1, box.x + box.width - 2]) {
-    expect(await sample(composed, x)).toEqual(await sample(uncut, x));
+    expect(await channelDifference(x)).toBeLessThanOrEqual(roundingTolerance);
   }
   const center = box.x + box.width / 2;
-  expect(await sample(composed, center)).not.toEqual(
-    await sample(uncut, center),
-  );
+  expect(await channelDifference(center)).toBeGreaterThan(roundingTolerance);
 });
 
 test("the procedural scene animates and stops changing under reduced motion", async ({
