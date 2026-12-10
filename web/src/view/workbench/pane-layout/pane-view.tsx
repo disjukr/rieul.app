@@ -773,11 +773,10 @@ namespace styles {
 
   export const workbenchPaneOuter = style({
     position: "relative",
-    margin: "4px",
-    height: "calc(100% - 8px)",
+    height: "100%",
     minHeight: "0",
     minWidth: "0",
-    width: "calc(100% - 8px)",
+    width: "100%",
     overflow: "visible",
     selectors: {
       "&.active .workbench-pane-surface::after": {
@@ -806,14 +805,11 @@ namespace styles {
     transitionTimingFunction: "cubic-bezier(0, 0, 0.2, 1)",
     transitionDuration: "150ms",
     "@media (max-width: 680px)": {
-      margin: "0",
       selectors: {
         "& .workbench-pane-surface::after": {
           display: "none",
         },
       },
-      height: "100%",
-      width: "100%",
       borderRadius: "0",
     },
   });
@@ -842,14 +838,11 @@ namespace styles {
     minWidth: "0",
     width: "100%",
     overflow: "hidden",
-    borderWidth: "1px",
-    borderColor: "transparent",
     borderRadius: "14px",
     backgroundColor: "var(--workspace-pane, rgba(248, 248, 249, 0.72))",
     "@media (max-width: 680px)": {
-      borderLeftWidth: "0px",
-      borderRightWidth: "0px",
-      borderTopWidth: "0px",
+      borderBottomWidth: "1px",
+      borderBottomColor: "transparent",
       borderRadius: "0",
     },
   });

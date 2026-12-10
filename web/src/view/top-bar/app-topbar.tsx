@@ -792,11 +792,13 @@ export function AppTopbar(componentProps: AppTopbarProps) {
     <>
       <header {...styles.globalTopbar({ className: "app-rail" })}>
         <div {...styles.globalTopbarLeft({ className: "app-rail-section" })}>
-          <div {...styles.railBrandRow()}>
-            <div
-              class={className(styles.topbarBrand().class, "app-rail-expanded")}
-              aria-label="Rieul"
-            >
+          <div
+            {...styles.railBrandRow()}
+            data-collapsed={
+              componentProps.machinePanelCollapsed ? "" : undefined
+            }
+          >
+            <div {...styles.topbarBrand()} aria-label="Rieul">
               <img src={projectLogoUrl} alt="" aria-hidden="true" />
             </div>
             <div
@@ -999,7 +1001,7 @@ namespace styles {
     backgroundColor: "transparent",
     paddingTop: "14px",
     paddingBottom: "14px",
-    paddingLeft: "12px",
+    paddingLeft: "var(--rail-padding-left,12px)",
     paddingRight: "0",
     color: theme.textSecondary,
     lineHeight: 1.45,
@@ -1039,8 +1041,8 @@ namespace styles {
   export const topbarBrand = style({
     selectors: {
       "& img": {
-        height: "23px",
-        width: "23px",
+        height: "var(--rail-logo-size,23px)",
+        width: "var(--rail-logo-size,23px)",
       },
     },
     height: "34px",
@@ -1313,7 +1315,7 @@ namespace styles {
   export const railBrandActions = style({
     display: "inline-flex",
     alignItems: "center",
-    gap: "4px",
+    gap: "var(--rail-brand-actions-gap,4px)",
   });
   export const railStatusButton = style({
     transition:
@@ -1423,6 +1425,15 @@ namespace styles {
     alignItems: "center",
     justifyContent: "space-between",
     gap: "6px",
+    "@media (min-width: 681px)": {
+      selectors: {
+        "&[data-collapsed]": {
+          flexDirection: "column",
+          "--rail-brand-actions-gap": "2px",
+          "--rail-logo-size": "32px",
+        },
+      },
+    },
   });
   export const railMachineName = style({
     minWidth: "0",
@@ -1444,13 +1455,15 @@ namespace styles {
     borderColor: "rgb(255 255 255 / 0.28)",
     borderRadius: "15px",
     backgroundColor: "rgba(248, 248, 248, 0.28)",
-    padding: "7px",
+    paddingBlock: "7px",
+    paddingInline: "var(--rail-machine-list-padding-inline,7px)",
     WebkitBackdropFilter: "blur(24px)",
     backdropFilter: "blur(24px)",
     "@media (max-width: 680px)": {
       gridTemplateColumns: "repeat(auto-fill,48px)",
       gap: "8px",
-      padding: "8px",
+      paddingBlock: "8px",
+      paddingInline: "8px",
     },
   });
   export const railMachineButton = style({

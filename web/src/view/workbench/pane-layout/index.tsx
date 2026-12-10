@@ -383,10 +383,10 @@ namespace styles {
     width: "100%",
     overflow: "visible",
     borderRadius: "15px",
-    padding: "12px",
+    paddingBlock: "var(--workbench-edge-inset,0px)",
+    paddingRight: "var(--workbench-edge-inset,0px)",
     "@media (max-width: 680px)": {
       borderRadius: "0",
-      padding: "0",
     },
   });
   export const div4 = style({

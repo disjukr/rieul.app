@@ -11,6 +11,7 @@ import { className } from "./class-name.ts";
 import { MachineModalHost } from "./machine-panel/index.tsx";
 import { layoutBunja } from "./state.tsx";
 import { TopBarRegion } from "./top-bar/index.tsx";
+import { ResizeSeparator } from "./ui/resize-separator.tsx";
 import { WorkbenchRegion } from "./workbench/index.tsx";
 import { WorkbenchGlass } from "./workbench/glass.tsx";
 import { WorkbenchWallpaper } from "./workbench/wallpaper.tsx";
@@ -80,7 +81,6 @@ function Layout(componentProps: LayoutProps) {
           "--rail-width": machinePanelCollapsed()
             ? "64px"
             : `${machinePanelWidth()}px`,
-          "--rail-open-section-width": `${Math.max(machinePanelWidth() - 24, 0)}px`,
         } as JSX.CSSProperties
       }
     >
@@ -91,15 +91,15 @@ function Layout(componentProps: LayoutProps) {
         </>
       ) : null}
       {machinePanelCollapsed() ? null : (
-        <div
-          {...styles.appRailResizer({ className: "app-rail-resizer" })}
-          role="separator"
+        <ResizeSeparator
+          className={
+            styles.appRailResizer({ className: "app-rail-resizer" }).class
+          }
           aria-label="Resize app rail"
           aria-orientation="vertical"
           aria-valuemin={layout().machinePanelMinWidth}
           aria-valuemax={layout().machinePanelMaxWidth}
           aria-valuenow={machinePanelWidth()}
-          tabindex={0}
           onPointerDown={(event) => layout().startMachinePanelResize(event)}
           onKeyDown={(event) => layout().resizeMachinePanelWithKeyboard(event)}
         />
@@ -133,9 +133,6 @@ namespace styles {
         position: "relative",
         zIndex: 1,
       },
-      "&.machine-panel-transitioning .app-rail-label": {
-        display: "inline",
-      },
       "&.machine-panel-collapsed .app-rail-expanded": {
         display: "none",
       },
@@ -143,22 +140,22 @@ namespace styles {
         display: "none",
       },
       "&.machine-panel-transitioning .app-rail-section": {
-        width: "var(--rail-open-section-width) !important",
-      },
-      "&.machine-panel-transitioning .app-rail-expanded": {
-        display: "inline-flex",
+        // Lay out rail controls at their final width while the grid track animates.
+        width: "calc(var(--rail-width) - var(--rail-padding-left)) !important",
       },
       "&.machine-panel-collapsed .app-rail": {
-        alignItems: "center",
-      },
-      "&.machine-panel-transitioning .app-rail": {
-        alignItems: "stretch !important",
+        "--rail-machine-list-padding-inline": "6px",
       },
       "&.machine-panel-collapsed .workbench": {
         borderTopLeftRadius: theme.radius2xl,
       },
     },
     background: theme.canvasBackground,
+    "--rail-padding-left": "12px",
+    "--rail-separator-width": "var(--rail-padding-left)",
+    "--pane-separator-size": "6px",
+    "--workbench-edge-inset": "var(--pane-separator-size)",
+    columnGap: "var(--rail-separator-width)",
     gridTemplateColumns: "var(--rail-width,204px) minmax(0,1fr)",
     gridTemplateRows: "minmax(0,1fr)",
     position: "relative",
@@ -169,6 +166,8 @@ namespace styles {
     overflow: "hidden",
     backgroundColor: theme.bgCanvas,
     "@media (max-width: 680px)": {
+      "--rail-separator-width": "0px",
+      "--workbench-edge-inset": "0px",
       gridTemplateColumns: "100% 100% !important",
       gridTemplateRows: "minmax(0,1fr) !important",
       selectors: {
@@ -190,9 +189,6 @@ namespace styles {
         "&.machine-panel-collapsed .app-rail-expanded": {
           display: "inline-flex !important",
         },
-        "&.machine-panel-collapsed .app-rail": {
-          alignItems: "stretch !important",
-        },
       },
       overscrollBehaviorX: "contain",
       scrollSnapType: "x mandatory",
@@ -205,58 +201,15 @@ namespace styles {
     },
   });
   export const appRailResizer = style({
-    selectors: {
-      "&::before": {
-        transition:
-          "background var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),border-color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),box-shadow var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1))",
-        position: "absolute",
-        bottom: "18px",
-        left: "3px",
-        top: "18px",
-        width: "2px",
-        borderRadius: "9999px",
-        backgroundColor: "rgba(108, 126, 151, 0.22)",
-        opacity: 0,
-        content: "''",
-      },
-      "&::after": {
-        transition:
-          "background var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),border-color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),box-shadow var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1))",
-        position: "absolute",
-        left: "2px",
-        top: "42%",
-        height: "16%",
-        width: "4px",
-        borderRadius: "9999px",
-        backgroundColor: "rgb(255 255 255 / 0.38)",
-        opacity: 0,
-        content: "''",
-      },
-      "&:hover::after": {
-        opacity: 0.92,
-      },
-      "&:hover::before": {
-        opacity: 1,
-      },
-      "&:focus-visible::after": {
-        opacity: 0.92,
-      },
-      "&:focus-visible::before": {
-        opacity: 1,
-      },
-      "&:focus-visible": {
-        outlineWidth: "0px",
-      },
-    },
     position: "absolute !important",
+    // Anchor to the workbench track as the rail changes width.
+    gridColumn: "2 / 3",
+    gridRow: "1 / 2",
     bottom: "0",
-    left: "calc(var(--rail-width,204px) + 2px)",
+    right: "100%",
     top: "0",
     zIndex: "20 !important",
-    width: "8px",
-    cursor: "col-resize",
-    touchAction: "none",
-    backgroundColor: "transparent",
+    width: "var(--rail-separator-width)",
     "@media (max-width: 680px)": {
       display: "none",
     },

@@ -646,7 +646,158 @@ test("daemon overview puts cluster beside basic info only when the pane is wide"
     .toBe(true);
 });
 
-test.describe("split decoration uses CSS-pixel widths without shrinking resize targets", () => {
+test("the rail gap matches its left padding and the separator is centered", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 641 });
+  await page.goto("/");
+  const rail = page.locator(".app-rail");
+  const logo = rail.locator('[aria-label="Rieul"] img');
+  const pane = page.locator(".workbench-pane-surface").first();
+  const separator = page.getByRole("separator", { name: "Resize app rail" });
+  const spacing = async () => {
+    const railBox = (await rail.boundingBox())!;
+    const paneBox = (await pane.boundingBox())!;
+    const leftPadding = await rail.evaluate((element) =>
+      parseFloat(getComputedStyle(element).paddingLeft),
+    );
+    await expect(pane).toHaveCSS("border-left-width", "0px");
+    for (const card of [
+      rail.getByRole("navigation", { name: "Machines" }),
+      rail.locator(".rail-tool-switcher"),
+    ]) {
+      const cardBox = (await card.boundingBox())!;
+      expect(cardBox.x - railBox.x).toBe(leftPadding);
+      expect(paneBox.x - cardBox.x - cardBox.width).toBe(leftPadding);
+    }
+    return { railBox, paneBox };
+  };
+
+  await separator.hover();
+  await expect(logo).toHaveCSS("width", "23px");
+  const { railBox, paneBox } = await spacing();
+  const gapLeft = railBox.x + railBox.width;
+  const decorations = await separator.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return ["::before", "::after"].map((pseudo) => {
+      const style = getComputedStyle(element, pseudo);
+      return {
+        x:
+          box.x +
+          parseFloat(style.left) +
+          parseFloat(style.marginLeft) +
+          parseFloat(style.width) / 2,
+        y:
+          box.y +
+          parseFloat(style.top) +
+          parseFloat(style.marginTop) +
+          parseFloat(style.height) / 2,
+      };
+    });
+  });
+  for (const { x, y } of decorations) {
+    expect(x).toBeCloseTo((gapLeft + paneBox.x) / 2, 1);
+    expect(y).toBeCloseTo(railBox.y + railBox.height / 2, 1);
+  }
+
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(page.locator(".app-shell")).not.toHaveClass(
+    /machine-panel-transitioning/,
+  );
+  await spacing();
+  const expand = rail.getByRole("button", { name: "Expand sidebar" });
+  await expect(logo).toBeInViewport({ ratio: 1 });
+  await expect(expand).toBeInViewport({ ratio: 1 });
+  const logoBox = (await logo.boundingBox())!;
+  const expandBox = (await expand.boundingBox())!;
+  expect(logoBox.width).toBe(32);
+  expect(logoBox.height).toBe(32);
+  expect(logoBox.y + logoBox.height).toBeLessThanOrEqual(expandBox.y);
+});
+
+test("the rail shows the collapsed layout throughout the closing transition", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const shell = page.locator(".app-shell");
+  const rail = page.locator(".app-rail");
+  const labels = rail.locator(".app-rail-label");
+  const menu = rail.getByRole("button", { name: "Files menu", exact: true });
+  await expect(labels.first()).toBeVisible();
+  await expect(menu).toBeVisible();
+  await shell.evaluate((element) => {
+    element.style.transitionDuration = "2s";
+  });
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  const closing = await shell.evaluate((element) => {
+    const transition = element
+      .getAnimations()
+      .find(
+        (animation) =>
+          animation instanceof CSSTransition &&
+          animation.transitionProperty === "grid-template-columns",
+      )!;
+    transition.pause();
+    transition.currentTime = 1000;
+    const rail = element.querySelector(".app-rail")!;
+    return {
+      width: rail.getBoundingClientRect().width,
+      labelDisplay: getComputedStyle(rail.querySelector(".app-rail-label")!)
+        .display,
+      menuDisplay: getComputedStyle(
+        rail.querySelector('[aria-label="Files menu"]')!,
+      ).display,
+      machineListWidth: rail
+        .querySelector('[aria-label="Machines"]')!
+        .getBoundingClientRect().width,
+    };
+  });
+  expect(closing.width).toBeGreaterThan(64);
+  expect(closing.width).toBeLessThan(204);
+  expect(closing.labelDisplay).toBe("none");
+  expect(closing.menuDisplay).toBe("none");
+  expect(closing.machineListWidth).toBe(52);
+});
+
+test("the app rail separator stays centered in the gap as the rail expands", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const shell = page.locator(".app-shell");
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(shell).not.toHaveClass(/machine-panel-transitioning/);
+
+  // Pause the real grid transition halfway through so its geometry is stable.
+  await shell.evaluate((element) => {
+    element.style.transitionDuration = "2s";
+  });
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  const centers = await shell.evaluate((element) => {
+    const transition = element
+      .getAnimations()
+      .find(
+        (animation) =>
+          animation instanceof CSSTransition &&
+          animation.transitionProperty === "grid-template-columns",
+      )!;
+    transition.pause();
+    transition.currentTime = 1000;
+    const rail = element.querySelector(".app-rail")!.getBoundingClientRect();
+    const workbench = element
+      .querySelector(".workbench")!
+      .getBoundingClientRect();
+    const separator = element
+      .querySelector(".app-rail-resizer")!
+      .getBoundingClientRect();
+    return {
+      gapCenter: (rail.right + workbench.left) / 2,
+      separatorCenter: (separator.left + separator.right) / 2,
+    };
+  });
+  expect(centers.separatorCenter).toBeCloseTo(centers.gapCenter, 1);
+});
+
+test.describe("split decoration and resize targets use CSS-pixel widths", () => {
   test.use({ deviceScaleFactor: 2 });
   for (const direction of ["horizontal", "vertical"] as const) {
     test(`${direction} split has a 2px active pane border, 1px inactive border and 2px divider`, async ({
@@ -699,21 +850,67 @@ test.describe("split decoration uses CSS-pixel widths without shrinking resize t
         direction === "horizontal" ? "vertical" : "horizontal",
       );
       const bounds = (await divider.boundingBox())!;
-      expect(direction === "horizontal" ? bounds.width : bounds.height).toBe(8);
+      const separatorSize =
+        direction === "horizontal" ? bounds.width : bounds.height;
+      expect(separatorSize).toBe(6);
+      const firstBox = (await first.boundingBox())!;
+      const secondBox = (await second.boundingBox())!;
+      const workbenchBox = (await page.locator(".workbench").boundingBox())!;
+      expect(firstBox.x).toBeCloseTo(workbenchBox.x, 1);
+      expect(firstBox.y).toBeCloseTo(workbenchBox.y + separatorSize, 1);
+      expect(secondBox.x + secondBox.width).toBeCloseTo(
+        workbenchBox.x + workbenchBox.width - separatorSize,
+        1,
+      );
+      expect(secondBox.y + secondBox.height).toBeCloseTo(
+        workbenchBox.y + workbenchBox.height - separatorSize,
+        1,
+      );
+      if (direction === "horizontal") {
+        expect(firstBox.x + firstBox.width).toBeCloseTo(bounds.x, 1);
+        expect(secondBox.x).toBeCloseTo(bounds.x + bounds.width, 1);
+      } else {
+        expect(firstBox.y + firstBox.height).toBeCloseTo(bounds.y, 1);
+        expect(secondBox.y).toBeCloseTo(bounds.y + bounds.height, 1);
+      }
+      const railDivider = page.getByRole("separator", {
+        name: "Resize app rail",
+      });
+      const railDividerBox = (await railDivider.boundingBox())!;
+      const rail = page.locator(".app-rail");
+      const railBox = (await rail.boundingBox())!;
+      const railLeftPadding = await rail.evaluate((element) =>
+        parseFloat(getComputedStyle(element).paddingLeft),
+      );
+      expect(railDividerBox.width).toBe(railLeftPadding);
+      expect(railDividerBox.x).toBeCloseTo(railBox.x + railBox.width, 1);
+      expect(workbenchBox.x).toBeCloseTo(
+        railDividerBox.x + railDividerBox.width,
+        1,
+      );
+      const visual = (separator: typeof divider) =>
+        separator.evaluate((element) =>
+          ["::before", "::after"].map((pseudo) => {
+            const style = getComputedStyle(element, pseudo);
+            return {
+              thickness:
+                element.getAttribute("aria-orientation") === "vertical"
+                  ? style.width
+                  : style.height,
+              color: style.backgroundColor,
+              opacity: style.opacity,
+            };
+          }),
+        );
+      await railDivider.hover();
+      const railVisual = await visual(railDivider);
+      expect(railVisual.map(({ thickness }) => thickness)).toEqual([
+        "2px",
+        "4px",
+      ]);
+      expect(railVisual.map(({ opacity }) => opacity)).toEqual(["1", "0.92"]);
       await divider.hover();
-      const visual = () =>
-        divider.evaluate((element) => {
-          const style = getComputedStyle(element, "::after");
-          return {
-            width: style.width,
-            height: style.height,
-            color: style.backgroundColor,
-          };
-        });
-      expect(
-        (await visual())[direction === "horizontal" ? "width" : "height"],
-      ).toBe("2px");
-      expect((await visual()).color).not.toBe("rgba(0, 0, 0, 0)");
+      expect(await visual(divider)).toEqual(railVisual);
       const before = (await state(page)).layout.nodes.root.ratios[0];
       const x =
         direction === "horizontal" ? bounds.x + 1 : bounds.x + bounds.width / 2;
@@ -731,14 +928,13 @@ test.describe("split decoration uses CSS-pixel widths without shrinking resize t
         .poll(async () => (await state(page)).layout.nodes.root.ratios[0])
         .toBeGreaterThan(before);
       const resized = (await state(page)).layout.nodes.root.ratios[0];
+      await page.mouse.move(firstBox.x + 30, firstBox.y + 30);
       await divider.focus();
       await divider.press(direction === "horizontal" ? "ArrowLeft" : "ArrowUp");
       await expect
         .poll(async () => (await state(page)).layout.nodes.root.ratios[0])
         .toBeLessThan(resized);
-      expect(
-        (await visual())[direction === "horizontal" ? "width" : "height"],
-      ).toBe("2px");
+      expect(await visual(divider)).toEqual(railVisual);
     });
   }
 });

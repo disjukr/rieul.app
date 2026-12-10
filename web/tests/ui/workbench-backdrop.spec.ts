@@ -102,6 +102,11 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   // sides of the rail boundary and the outside of the rounded corner
   // must retain the glass, while the scene is sharp inside the opening.
   const box = (await opening.boundingBox())!;
+  const workbench = (await page.locator(".workbench").boundingBox())!;
+  expect(box.x).toBe(workbench.x);
+  expect(box.y - workbench.y).toBe(6);
+  expect(workbench.x + workbench.width - box.x - box.width).toBe(6);
+  expect(workbench.y + workbench.height - box.y - box.height).toBe(6);
   const composite = await page.screenshot();
   await testInfo.attach("workbench-cutout", {
     body: composite,
@@ -404,9 +409,7 @@ test("mobile workspace keeps the wallpaper fixed across the rail and workbench p
   });
 
   await rail.getByRole("button", { name: "Daemon", exact: true }).click();
-  await expect
-    .poll(() => shell.evaluate((node) => node.scrollLeft))
-    .toBe(390);
+  await expect.poll(() => shell.evaluate((node) => node.scrollLeft)).toBe(390);
   await expect(rail).not.toBeInViewport();
   await expect(workbench).toBeInViewport({ ratio: 0.99 });
   expect(await art.boundingBox()).toEqual(before);

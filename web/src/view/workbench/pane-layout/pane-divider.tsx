@@ -1,4 +1,4 @@
-import { style, theme } from "../../../zyzz.config.ts";
+import { style } from "../../../zyzz.config.ts";
 import { onCleanup, type Accessor } from "solid-js";
 import {
   layoutReducer,
@@ -6,6 +6,7 @@ import {
   type Direction,
   type BranchNode,
 } from "../../../state/layout.ts";
+import { ResizeSeparator } from "../../ui/resize-separator.tsx";
 export function PaneDivider(props: {
   nodeId: string;
   index: number;
@@ -85,9 +86,8 @@ export function PaneDivider(props: {
     );
   }
   return (
-    <div
-      role="separator"
-      tabindex={0}
+    <ResizeSeparator
+      className={styles.divider().class}
       aria-orientation={
         props.direction === "horizontal" ? "vertical" : "horizontal"
       }
@@ -98,7 +98,6 @@ export function PaneDivider(props: {
         (props.layout().nodes[props.nodeId] as BranchNode).ratios[props.index] *
           100,
       )}
-      class={`${styles.divider().class} ${props.direction === "horizontal" ? styles.horizontal().class : styles.vertical().class}`}
       onPointerDown={pointer}
       onKeyDown={key}
     />
@@ -107,51 +106,13 @@ export function PaneDivider(props: {
 
 namespace styles {
   export const divider = style({
-    position: "relative",
     zIndex: 5,
-    flexShrink: 0,
-    touchAction: "none",
-    backgroundColor: "transparent",
     selectors: {
-      "&::after": {
-        content: "''",
-        position: "absolute",
-        pointerEvents: "none",
-        backgroundColor: "transparent",
+      '&[aria-orientation="vertical"]': {
+        width: "var(--pane-separator-size,6px)",
       },
-      "&:hover::after": {
-        backgroundColor: theme.accent,
-      },
-      "&:focus-visible::after": {
-        backgroundColor: theme.accent,
-      },
-    },
-  });
-
-  export const vertical = style({
-    height: "8px",
-    cursor: "row-resize",
-    selectors: {
-      "&::after": {
-        height: "2px",
-        left: "0",
-        right: "0",
-        top: "50%",
-        transform: "translateY(-50%)",
-      },
-    },
-  });
-
-  export const horizontal = style({
-    width: "8px",
-    cursor: "col-resize",
-    selectors: {
-      "&::after": {
-        width: "2px",
-        top: "0",
-        bottom: "0",
-        left: "50%",
-        transform: "translateX(-50%)",
+      '&[aria-orientation="horizontal"]': {
+        height: "var(--pane-separator-size,6px)",
       },
     },
   });
