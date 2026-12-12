@@ -137,6 +137,7 @@ import {
   readWindowsRegistryValuesProc,
   readFilesProc,
   getWindowsApiSetSchemaProc,
+  queryWindowsRegistryKeyProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -246,6 +247,7 @@ import type {
   ProcessResourcesInUseTableEvent,
   ProcessSocketsInUseTableEvent,
   PurgeTrashItemsReq,
+  QueryWindowsRegistryKeyReq,
   ReadAgentTerminalOutputReq,
   ReadClusterHistoryReq,
   ReadClusterJoinHistoryReq,
@@ -308,6 +310,7 @@ import type {
   UpdateScheduleReq,
   UpdateStatus,
   WindowDetailEvent,
+  WindowsRegistryEntry,
   WindowsRegistryValue,
   WindowsRegistryValueRef,
   WindowsTableEvent,
@@ -827,4 +830,8 @@ export function readFiles(transport: WebTransport, request: ReadFilesReq): Async
 
 export function getWindowsApiSetSchema(transport: WebTransport): Promise<GetWindowsApiSetSchemaRes> {
   return callUnary(transport, getWindowsApiSetSchemaProc, undefined);
+}
+
+export function queryWindowsRegistryKey(transport: WebTransport, request: QueryWindowsRegistryKeyReq): Promise<WindowsRegistryEntry> {
+  return callUnary(transport, queryWindowsRegistryKeyProc, request);
 }

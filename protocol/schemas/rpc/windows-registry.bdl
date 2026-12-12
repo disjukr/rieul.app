@@ -138,3 +138,80 @@ union WindowsRegistryError {
     message: string,
   ),
 }
+
+@ description
+| Reads metadata or one zero-based child/value of a key as the active user.
+| FILETIME is split into two unsigned 32-bit words to preserve all bits.
+@ id - 131
+@ stream - unary
+proc QueryWindowsRegistryKey = QueryWindowsRegistryKeyReq -> WindowsRegistryEntry throws WindowsRegistryError
+
+struct QueryWindowsRegistryKeyReq {
+  @ id - 1
+  hive: WindowsRegistryHive,
+  @ id - 2
+  key: string,
+  @ id - 3
+  view: WindowsRegistryView,
+  @ id - 4
+  query: WindowsRegistryQuery,
+}
+
+union WindowsRegistryQuery {
+  @ id - 1
+  Info(),
+  @ id - 2
+  Subkey(
+    @ id - 1
+    index: u53,
+  ),
+  @ id - 3
+  Value(
+    @ id - 1
+    index: u53,
+  ),
+}
+
+union WindowsRegistryEntry {
+  @ id - 1
+  End(),
+  @ id - 2
+  Info(
+    @ id - 1
+    className: string,
+    @ id - 2
+    subkeyCount: u53,
+    @ id - 3
+    maxSubkeyNameLength: u53,
+    @ id - 4
+    maxSubkeyClassLength: u53,
+    @ id - 5
+    valueCount: u53,
+    @ id - 6
+    maxValueNameLength: u53,
+    @ id - 7
+    maxValueDataLength: u53,
+    @ id - 8
+    timeLow: u53,
+    @ id - 9
+    timeHigh: u53,
+  ),
+  @ id - 3
+  Subkey(
+    @ id - 1
+    name: string,
+    @ id - 2
+    className: string,
+    @ id - 3
+    timeLow: u53,
+    @ id - 4
+    timeHigh: u53,
+  ),
+  @ id - 4
+  Value(
+    @ id - 1
+    name: string,
+    @ id - 2
+    value: WindowsRegistryValue,
+  ),
+}

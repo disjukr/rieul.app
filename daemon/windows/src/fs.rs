@@ -8,8 +8,9 @@ use rieul_daemon_core::generated::ipc::{
     UserWindowsRegistryRes,
 };
 use rieul_daemon_core::generated::rpc::{
-    AppEntry, AppsList, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
-    WindowsPackageContext, WindowsRegistryError, WriteWindowsRegistryValueReq,
+    AppEntry, AppsList, QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq,
+    ReadWindowsRegistryValuesRes, WindowsPackageContext, WindowsRegistryEntry,
+    WindowsRegistryError, WriteWindowsRegistryValueReq,
 };
 use rieul_daemon_core::rpc::{
     CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, TrashItem as RpcTrashItem,
@@ -152,6 +153,38 @@ impl FileService for WindowsFileService {
                 ReadUserAppsRes::Path { user, directory } if user == expected_user => Ok(directory),
                 ReadUserAppsRes::NotFound {} => Err(ServiceError::NotFound),
                 _ => Err(ServiceError::PermissionDenied),
+            }
+        })
+    }
+
+    fn query_windows_registry_key(
+        &self,
+        request: QueryWindowsRegistryKeyReq,
+    ) -> WindowsRegistryFuture<'_, WindowsRegistryEntry> {
+        Box::pin(async move {
+            rieul_daemon_core::windows_registry::validate_query(&request)?;
+            let reply = self
+                .registry(UserWindowsRegistryReq::QueryKey {
+                    request: request.encode(),
+                })
+                .await?;
+            match reply {
+                UserWindowsRegistryRes::KeyEntry { result } => {
+                    WindowsRegistryEntry::decode(&result).map_err(|_| {
+                        WindowsRegistryError::Failed {
+                            message: "Invalid Windows registry entry.".into(),
+                        }
+                    })
+                }
+                UserWindowsRegistryRes::Failed { error } => Err(WindowsRegistryError::decode(
+                    &error,
+                )
+                .unwrap_or(WindowsRegistryError::Failed {
+                    message: "Invalid Windows registry error.".into(),
+                })),
+                _ => Err(WindowsRegistryError::Failed {
+                    message: "Unexpected Windows registry response.".into(),
+                }),
             }
         })
     }

@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use rieul_daemon_core::generated::{
     ipc::{UserWindowsRegistryReq, UserWindowsRegistryRes},
     rpc::{
-        ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsRegistryError,
-        WindowsRegistryHive, WindowsRegistryReadItem, WindowsRegistryReadResult,
-        WindowsRegistryValue, WindowsRegistryValueRef, WindowsRegistryView,
-        WriteWindowsRegistryValueReq,
+        QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
+        WindowsRegistryEntry, WindowsRegistryError, WindowsRegistryHive, WindowsRegistryQuery,
+        WindowsRegistryReadItem, WindowsRegistryReadResult, WindowsRegistryValue,
+        WindowsRegistryValueRef, WindowsRegistryView, WriteWindowsRegistryValueReq,
     },
 };
 use rieul_daemon_core::windows_registry::{
@@ -192,10 +192,158 @@ fn active_user() -> bool {
     )
 }
 
+fn query_key(
+    request: QueryWindowsRegistryKeyReq,
+) -> Result<WindowsRegistryEntry, WindowsRegistryError> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, FILETIME};
+    use windows::Win32::System::Registry::{
+        RegEnumKeyExW, RegEnumValueW, RegQueryInfoKeyW, KEY_ENUMERATE_SUB_KEYS,
+    };
+    use WindowsRegistryEntry as Entry;
+    use WindowsRegistryQuery as Query;
+
+    rieul_daemon_core::windows_registry::validate_query(&request)?;
+    let (root, view) = root_and_view(&WindowsRegistryValueRef {
+        hive: request.hive,
+        key: String::new(),
+        name: String::new(),
+        view: request.view,
+    });
+    let access = match request.query {
+        Query::Subkey { .. } => KEY_ENUMERATE_SUB_KEYS,
+        _ => KEY_QUERY_VALUE,
+    };
+    let key = open_key(root, &request.key, access | view)?;
+    let mut time = FILETIME::default();
+    // Bound each reply independently. Never enumerate the entire hive into memory.
+    let mut class = vec![0u16; 16384];
+    let mut class_len = class.len() as u32;
+    let mut name = vec![0u16; 16384];
+    let mut name_len = name.len() as u32;
+    let string = |data: &[u16], len: u32| {
+        String::from_utf16(&data[..len as usize]).map_err(|_| WindowsRegistryError::Failed {
+            message: "Invalid UTF-16 in registry entry.".into(),
+        })
+    };
+    match request.query {
+        Query::Info {} => {
+            let mut children = 0;
+            let mut longest_child = 0;
+            let mut longest_class = 0;
+            let mut values = 0;
+            let mut longest_name = 0;
+            let mut longest_data = 0;
+            let status = unsafe {
+                RegQueryInfoKeyW(
+                    key.0,
+                    Some(PWSTR(class.as_mut_ptr())),
+                    Some(&mut class_len),
+                    None,
+                    Some(&mut children),
+                    Some(&mut longest_child),
+                    Some(&mut longest_class),
+                    Some(&mut values),
+                    Some(&mut longest_name),
+                    Some(&mut longest_data),
+                    None,
+                    Some(&mut time),
+                )
+            };
+            if status != ERROR_SUCCESS {
+                return Err(native_error(status, false));
+            }
+            Ok(Entry::Info {
+                class_name: string(&class, class_len)?,
+                subkey_count: children.into(),
+                max_subkey_name_length: longest_child.into(),
+                max_subkey_class_length: longest_class.into(),
+                value_count: values.into(),
+                max_value_name_length: longest_name.into(),
+                max_value_data_length: longest_data.into(),
+                time_low: time.dwLowDateTime.into(),
+                time_high: time.dwHighDateTime.into(),
+            })
+        }
+        Query::Subkey { index } => {
+            let status = unsafe {
+                RegEnumKeyExW(
+                    key.0,
+                    index as u32,
+                    Some(PWSTR(name.as_mut_ptr())),
+                    &mut name_len,
+                    None,
+                    Some(PWSTR(class.as_mut_ptr())),
+                    Some(&mut class_len),
+                    Some(&mut time),
+                )
+            };
+            if status == ERROR_NO_MORE_ITEMS {
+                return Ok(Entry::End {});
+            }
+            if status != ERROR_SUCCESS {
+                return Err(native_error(status, false));
+            }
+            Ok(Entry::Subkey {
+                name: string(&name, name_len)?,
+                class_name: string(&class, class_len)?,
+                time_low: time.dwLowDateTime.into(),
+                time_high: time.dwHighDateTime.into(),
+            })
+        }
+        Query::Value { index } => {
+            let mut bytes = vec![0u8; MAX_VALUE_BYTES];
+            let mut size = bytes.len() as u32;
+            let mut kind = 0;
+            let status = unsafe {
+                RegEnumValueW(
+                    key.0,
+                    index as u32,
+                    Some(PWSTR(name.as_mut_ptr())),
+                    &mut name_len,
+                    None,
+                    Some(&mut kind),
+                    Some(bytes.as_mut_ptr()),
+                    Some(&mut size),
+                )
+            };
+            if status == ERROR_NO_MORE_ITEMS {
+                return Ok(Entry::End {});
+            }
+            if status != ERROR_SUCCESS {
+                return Err(native_error(status, false));
+            }
+            bytes.truncate(size as usize);
+            Ok(Entry::Value {
+                name: string(&name, name_len)?,
+                value: WindowsRegistryValue {
+                    r#type: kind.into(),
+                    bytes,
+                },
+            })
+        }
+    }
+}
+
 fn respond(
     request: UserWindowsRegistryReq,
 ) -> Result<UserWindowsRegistryRes, WindowsRegistryError> {
     match request {
+        UserWindowsRegistryReq::QueryKey { request } => {
+            if request.len() > MAX_REQUEST_BYTES {
+                return Err(WindowsRegistryError::LimitExceeded {
+                    message: "Registry query exceeds its size limit.".into(),
+                });
+            }
+            let query = QueryWindowsRegistryKeyReq::decode(&request).map_err(|_| {
+                WindowsRegistryError::Invalid {
+                    message: "Invalid Windows registry query.".into(),
+                }
+            })?;
+            Ok(UserWindowsRegistryRes::KeyEntry {
+                result: query_key(query)?.encode(),
+            })
+        }
         UserWindowsRegistryReq::ReadValues { request } => {
             if request.len() > MAX_REQUEST_BYTES {
                 return Err(WindowsRegistryError::LimitExceeded {
@@ -317,6 +465,85 @@ mod tests {
             let wide_path = wide(&self.0);
             let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(wide_path.as_ptr())) };
         }
+    }
+
+    #[test]
+    fn query_metadata_and_enumerate_private_fixture() {
+        let root = TestKey::new();
+        let query = |query| {
+            respond(UserWindowsRegistryReq::QueryKey {
+                request: QueryWindowsRegistryKeyReq {
+                    hive: WindowsRegistryHive::CurrentUser,
+                    key: root.0.clone(),
+                    view: WindowsRegistryView::View64,
+                    query,
+                }
+                .encode(),
+            })
+            .map(|reply| {
+                let UserWindowsRegistryRes::KeyEntry { result } = reply else {
+                    panic!("missing registry reply")
+                };
+                WindowsRegistryEntry::decode(&result).unwrap()
+            })
+        };
+        use WindowsRegistryEntry as Entry;
+        use WindowsRegistryQuery as Query;
+        assert!(matches!(
+            query(Query::Subkey { index: 0 }),
+            Ok(Entry::End {})
+        ));
+        let name = "한글😀";
+        let value = WindowsRegistryValue {
+            r#type: 3,
+            bytes: vec![0, 255, 7],
+        };
+        write_value(WriteWindowsRegistryValueReq {
+            target: root.target(name),
+            value: value.clone(),
+        })
+        .unwrap();
+        let mut child = HKEY::default();
+        let path = wide(&format!("{}\\{}", root.0, name));
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(path.as_ptr()),
+                None,
+                PCWSTR::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE | KEY_WOW64_64KEY,
+                None,
+                &mut child,
+                None,
+            )
+        };
+        assert_eq!(status, ERROR_SUCCESS);
+        drop(KeyHandle(child));
+        assert!(matches!(
+            query(Query::Info {}),
+            Ok(Entry::Info {
+                subkey_count: 1,
+                value_count: 1,
+                max_subkey_name_length: 4,
+                max_value_name_length: 4,
+                max_value_data_length: 3,
+                time_high: 1..,
+                ..
+            })
+        ));
+        assert!(matches!(query(Query::Subkey{index:0}),Ok(Entry::Subkey{name:n,..}) if n==name));
+        assert!(
+            matches!(query(Query::Value{index:0}),Ok(Entry::Value{name:n,value:v}) if n==name && v==value)
+        );
+        assert!(matches!(
+            query(Query::Value { index: 1 }),
+            Ok(Entry::End {})
+        ));
+        assert!(matches!(
+            query(Query::Value { index: 1 << 32 }),
+            Err(WindowsRegistryError::Invalid { .. })
+        ));
     }
 
     #[test]

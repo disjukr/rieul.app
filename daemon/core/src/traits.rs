@@ -2,8 +2,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::generated::rpc::{
-    ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsPackageContext,
-    WindowsRegistryError, WriteWindowsRegistryValueReq,
+    QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
+    WindowsPackageContext, WindowsRegistryEntry, WindowsRegistryError,
+    WriteWindowsRegistryValueReq,
 };
 use crate::rpc::{
     CreateNodeOp, DeleteMode, FsEntry, ProcessModuleInfo, ProcessResourceInUseInfo,
@@ -69,17 +70,35 @@ pub trait FileService: Send + Sync {
     fn inspect_app_path(&self, _user: String, _path: String) -> BoxFutureResult<'_, bool> {
         Box::pin(async { Err(ServiceError::Unsupported) })
     }
+    fn query_windows_registry_key(
+        &self,
+        _request: QueryWindowsRegistryKeyReq,
+    ) -> WindowsRegistryFuture<'_, WindowsRegistryEntry> {
+        Box::pin(async {
+            Err(WindowsRegistryError::Unavailable {
+                message: "No active Windows registry user is available.".into(),
+            })
+        })
+    }
     fn read_windows_registry_values(
         &self,
         _request: ReadWindowsRegistryValuesReq,
     ) -> WindowsRegistryFuture<'_, ReadWindowsRegistryValuesRes> {
-        Box::pin(async { Err(WindowsRegistryError::Unavailable { message: "No active Windows registry user is available.".into() }) })
+        Box::pin(async {
+            Err(WindowsRegistryError::Unavailable {
+                message: "No active Windows registry user is available.".into(),
+            })
+        })
     }
     fn write_windows_registry_value(
         &self,
         _request: WriteWindowsRegistryValueReq,
     ) -> WindowsRegistryFuture<'_, ()> {
-        Box::pin(async { Err(WindowsRegistryError::Unavailable { message: "No active Windows registry user is available.".into() }) })
+        Box::pin(async {
+            Err(WindowsRegistryError::Unavailable {
+                message: "No active Windows registry user is available.".into(),
+            })
+        })
     }
     fn home_directory(&self) -> BoxFutureResult<'_, String> {
         Box::pin(async { Ok(crate::rpc::DaemonEnvironment::current().home_directory) })

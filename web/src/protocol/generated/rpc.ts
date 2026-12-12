@@ -131,6 +131,7 @@ export enum ProcId {
   ReadWindowsRegistryValues = 128,
   ReadFiles = 129,
   GetWindowsApiSetSchema = 130,
+  QueryWindowsRegistryKey = 131,
 }
 
 export enum WindowsRegistryHive {
@@ -189,6 +190,26 @@ export type WindowsRegistryError =
   | { type: "limitExceeded"; message: string }
   | { type: "unavailable"; message: string }
   | { type: "failed"; message: string }
+;
+
+export interface QueryWindowsRegistryKeyReq {
+  hive: WindowsRegistryHive;
+  key: string;
+  view: WindowsRegistryView;
+  query: WindowsRegistryQuery;
+}
+
+export type WindowsRegistryQuery =
+  | { type: "info" }
+  | { type: "subkey"; index: number }
+  | { type: "value"; index: number }
+;
+
+export type WindowsRegistryEntry =
+  | { type: "end" }
+  | { type: "info"; className: string; subkeyCount: number; maxSubkeyNameLength: number; maxSubkeyClassLength: number; valueCount: number; maxValueNameLength: number; maxValueDataLength: number; timeLow: number; timeHigh: number }
+  | { type: "subkey"; name: string; className: string; timeLow: number; timeHigh: number }
+  | { type: "value"; name: string; value: WindowsRegistryValue }
 ;
 
 export interface GetWindowsApiSetSchemaRes {
@@ -4187,6 +4208,18 @@ export const getWindowsApiSetSchemaProc: ProcCodec<undefined, GetWindowsApiSetSc
   decodeError: decodeWindowsApiSetSchemaErrorValue,
 };
 
+export const queryWindowsRegistryKeyProc: ProcCodec<QueryWindowsRegistryKeyReq, WindowsRegistryEntry, WindowsRegistryError> = {
+  id: ProcId.QueryWindowsRegistryKey,
+  name: "QueryWindowsRegistryKey",
+  stream: "unary",
+  requestType: "QueryWindowsRegistryKeyReq",
+  responseType: "WindowsRegistryEntry",
+  errorType: "WindowsRegistryError",
+  encodeRequest: encodeQueryWindowsRegistryKeyReqValue,
+  decodeResponse: decodeWindowsRegistryEntryValue,
+  decodeError: decodeWindowsRegistryErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4316,6 +4349,7 @@ export const procs = {
   [ProcId.ReadWindowsRegistryValues]: readWindowsRegistryValuesProc,
   [ProcId.ReadFiles]: readFilesProc,
   [ProcId.GetWindowsApiSetSchema]: getWindowsApiSetSchemaProc,
+  [ProcId.QueryWindowsRegistryKey]: queryWindowsRegistryKeyProc,
 } as const;
 
 export function encodeWindowsRegistryHiveValue(value: WindowsRegistryHive): CborValue {
@@ -4540,6 +4574,139 @@ export function decodeWindowsRegistryErrorValue(value: CborValue): WindowsRegist
       };
   }
   throw new Error(`unknown WindowsRegistryError variant ${variantId}`);
+}
+
+export function encodeQueryWindowsRegistryKeyReqValue(value: QueryWindowsRegistryKeyReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, encodeWindowsRegistryHiveValue(required(value.hive, "QueryWindowsRegistryKeyReq.hive")));
+  fields.set(2, text(required(value.key, "QueryWindowsRegistryKeyReq.key")));
+  fields.set(3, encodeWindowsRegistryViewValue(required(value.view, "QueryWindowsRegistryKeyReq.view")));
+  fields.set(4, encodeWindowsRegistryQueryValue(required(value.query, "QueryWindowsRegistryKeyReq.query")));
+  return fields;
+}
+
+export function decodeQueryWindowsRegistryKeyReqValue(value: CborValue): QueryWindowsRegistryKeyReq {
+  const fields = expectMap(value);
+  return {
+    hive: fieldOrDefault(fields.get(1), (value) => decodeWindowsRegistryHiveValue(value), () => WindowsRegistryHive.ClassesRoot),
+    key: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+    view: fieldOrDefault(fields.get(3), (value) => decodeWindowsRegistryViewValue(value), () => WindowsRegistryView.View32),
+    query: fieldOrDefault(fields.get(4), (value) => decodeWindowsRegistryQueryValue(value), () => defaultWindowsRegistryQuery()),
+  };
+}
+
+export function encodeWindowsRegistryQueryValue(value: WindowsRegistryQuery): CborValue {
+  switch (value.type) {
+    case "info": {
+      const fields = new Map<number, CborValue>();
+      return [1, fields];
+    }
+    case "subkey": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, u53(required(value.index, "WindowsRegistryQuery.Subkey.index")));
+      return [2, fields];
+    }
+    case "value": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, u53(required(value.index, "WindowsRegistryQuery.Value.index")));
+      return [3, fields];
+    }
+  }
+}
+
+export function decodeWindowsRegistryQueryValue(value: CborValue): WindowsRegistryQuery {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "info",
+      };
+    case 2:
+      return {
+        type: "subkey",
+        index: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+      };
+    case 3:
+      return {
+        type: "value",
+        index: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+      };
+  }
+  throw new Error(`unknown WindowsRegistryQuery variant ${variantId}`);
+}
+
+export function encodeWindowsRegistryEntryValue(value: WindowsRegistryEntry): CborValue {
+  switch (value.type) {
+    case "end": {
+      const fields = new Map<number, CborValue>();
+      return [1, fields];
+    }
+    case "info": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.className, "WindowsRegistryEntry.Info.className")));
+      fields.set(2, u53(required(value.subkeyCount, "WindowsRegistryEntry.Info.subkeyCount")));
+      fields.set(3, u53(required(value.maxSubkeyNameLength, "WindowsRegistryEntry.Info.maxSubkeyNameLength")));
+      fields.set(4, u53(required(value.maxSubkeyClassLength, "WindowsRegistryEntry.Info.maxSubkeyClassLength")));
+      fields.set(5, u53(required(value.valueCount, "WindowsRegistryEntry.Info.valueCount")));
+      fields.set(6, u53(required(value.maxValueNameLength, "WindowsRegistryEntry.Info.maxValueNameLength")));
+      fields.set(7, u53(required(value.maxValueDataLength, "WindowsRegistryEntry.Info.maxValueDataLength")));
+      fields.set(8, u53(required(value.timeLow, "WindowsRegistryEntry.Info.timeLow")));
+      fields.set(9, u53(required(value.timeHigh, "WindowsRegistryEntry.Info.timeHigh")));
+      return [2, fields];
+    }
+    case "subkey": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.name, "WindowsRegistryEntry.Subkey.name")));
+      fields.set(2, text(required(value.className, "WindowsRegistryEntry.Subkey.className")));
+      fields.set(3, u53(required(value.timeLow, "WindowsRegistryEntry.Subkey.timeLow")));
+      fields.set(4, u53(required(value.timeHigh, "WindowsRegistryEntry.Subkey.timeHigh")));
+      return [3, fields];
+    }
+    case "value": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.name, "WindowsRegistryEntry.Value.name")));
+      fields.set(2, encodeWindowsRegistryValueValue(required(value.value, "WindowsRegistryEntry.Value.value")));
+      return [4, fields];
+    }
+  }
+}
+
+export function decodeWindowsRegistryEntryValue(value: CborValue): WindowsRegistryEntry {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "end",
+      };
+    case 2:
+      return {
+        type: "info",
+        className: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+        subkeyCount: fieldOrDefault(fields.get(2), (value) => integer(value), () => 0),
+        maxSubkeyNameLength: fieldOrDefault(fields.get(3), (value) => integer(value), () => 0),
+        maxSubkeyClassLength: fieldOrDefault(fields.get(4), (value) => integer(value), () => 0),
+        valueCount: fieldOrDefault(fields.get(5), (value) => integer(value), () => 0),
+        maxValueNameLength: fieldOrDefault(fields.get(6), (value) => integer(value), () => 0),
+        maxValueDataLength: fieldOrDefault(fields.get(7), (value) => integer(value), () => 0),
+        timeLow: fieldOrDefault(fields.get(8), (value) => integer(value), () => 0),
+        timeHigh: fieldOrDefault(fields.get(9), (value) => integer(value), () => 0),
+      };
+    case 3:
+      return {
+        type: "subkey",
+        name: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+        className: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+        timeLow: fieldOrDefault(fields.get(3), (value) => integer(value), () => 0),
+        timeHigh: fieldOrDefault(fields.get(4), (value) => integer(value), () => 0),
+      };
+    case 4:
+      return {
+        type: "value",
+        name: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+        value: fieldOrDefault(fields.get(2), (value) => decodeWindowsRegistryValueValue(value), () => defaultWindowsRegistryValue()),
+      };
+  }
+  throw new Error(`unknown WindowsRegistryEntry variant ${variantId}`);
 }
 
 export function encodeGetWindowsApiSetSchemaResValue(value: GetWindowsApiSetSchemaRes): CborValue {
@@ -15093,6 +15260,27 @@ function defaultWindowsRegistryError(): WindowsRegistryError {
   return {
     type: "invalid",
     message: "",
+  };
+}
+
+function defaultQueryWindowsRegistryKeyReq(): QueryWindowsRegistryKeyReq {
+  return {
+    hive: WindowsRegistryHive.ClassesRoot,
+    key: "",
+    view: WindowsRegistryView.View32,
+    query: defaultWindowsRegistryQuery(),
+  };
+}
+
+function defaultWindowsRegistryQuery(): WindowsRegistryQuery {
+  return {
+    type: "info",
+  };
+}
+
+function defaultWindowsRegistryEntry(): WindowsRegistryEntry {
+  return {
+    type: "end",
   };
 }
 

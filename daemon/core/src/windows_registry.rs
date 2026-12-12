@@ -1,5 +1,6 @@
 use crate::generated::rpc::{
-    WindowsRegistryError, WindowsRegistryValueRef, WriteWindowsRegistryValueReq,
+    QueryWindowsRegistryKeyReq, WindowsRegistryError, WindowsRegistryQuery,
+    WindowsRegistryValueRef, WriteWindowsRegistryValueReq,
 };
 
 pub const MAX_REQUEST_BYTES: usize = 512 * 1024;
@@ -23,6 +24,24 @@ pub fn validate_ref(target: &WindowsRegistryValueRef) -> Result<(), WindowsRegis
         });
     }
     Ok(())
+}
+
+pub fn validate_query(request: &QueryWindowsRegistryKeyReq) -> Result<(), WindowsRegistryError> {
+    let index = match &request.query {
+        WindowsRegistryQuery::Info {} => 0,
+        WindowsRegistryQuery::Value { index } | WindowsRegistryQuery::Subkey { index } => *index,
+    };
+    if index > u32::MAX as u64 {
+        return Err(WindowsRegistryError::Invalid {
+            message: "Invalid Windows registry index.".into(),
+        });
+    }
+    validate_ref(&WindowsRegistryValueRef {
+        hive: request.hive.clone(),
+        view: request.view.clone(),
+        key: request.key.clone(),
+        name: String::new(),
+    })
 }
 
 pub fn validate_write(request: &WriteWindowsRegistryValueReq) -> Result<(), WindowsRegistryError> {

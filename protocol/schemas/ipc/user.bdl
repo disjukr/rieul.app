@@ -310,7 +310,7 @@ union UserTerminalCloseReason {
 }
 
 @ description
-| Reads or writes explicit registry values in the active Windows user helper.
+| Queries keys or reads and writes explicit registry values in the active Windows user helper.
 | The public request and result schemas are carried as bounded CBOR payloads.
 @ id - 18
 @ stream - unary
@@ -319,6 +319,11 @@ union UserTerminalCloseReason {
 proc OperateUserWindowsRegistry = UserWindowsRegistryReq -> UserWindowsRegistryRes throws IpcProcError
 
 union UserWindowsRegistryReq {
+  @ id - 3
+  QueryKey(
+    @ id - 1
+    request: bytes,
+  ),
   @ id - 1
   ReadValues(
     @ id - 1
@@ -332,6 +337,11 @@ union UserWindowsRegistryReq {
 }
 
 union UserWindowsRegistryRes {
+  @ id - 4
+  KeyEntry(
+    @ id - 1
+    result: bytes,
+  ),
   @ id - 1
   ReadValues(
     @ id - 1

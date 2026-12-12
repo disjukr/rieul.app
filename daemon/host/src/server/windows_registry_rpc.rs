@@ -1,6 +1,6 @@
 use rieul_daemon_core::generated::rpc::{
-    ReadWindowsRegistryValuesReq, WindowsRegistryError, WindowsRegistryReadResult,
-    WindowsRegistryValueRef, WriteWindowsRegistryValueReq,
+    QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, WindowsRegistryError,
+    WindowsRegistryReadResult, WindowsRegistryValueRef, WriteWindowsRegistryValueReq,
 };
 use rieul_daemon_core::windows_registry::{validate_batch, validate_ref, validate_write};
 
@@ -63,6 +63,21 @@ impl HostRpcHandler {
         })
     }
 
+    pub(super) fn query_windows_registry_key_rpc(
+        &mut self,
+        request: QueryWindowsRegistryKeyReq,
+    ) -> RpcHandlerFuture<'_, Result<UnaryRpcOutcome>> {
+        Box::pin(async move {
+            if let Err(error) = rieul_daemon_core::windows_registry::validate_query(&request) {
+                return Ok(registry_error(error));
+            }
+            Ok(match self.files.query_windows_registry_key(request).await {
+                Ok(result) => RpcResponse::QueryWindowsRegistryKey(result).into(),
+                Err(error) => registry_error(error),
+            })
+        })
+    }
+
     pub(super) fn read_windows_registry_values_rpc(
         &mut self,
         request: ReadWindowsRegistryValuesReq,
@@ -99,6 +114,16 @@ mod tests {
             view: WindowsRegistryView::View64,
         };
         let requests = [
+            (
+                ProcId::QueryWindowsRegistryKey,
+                QueryWindowsRegistryKeyReq {
+                    hive: target.hive.clone(),
+                    key: target.key.clone(),
+                    view: target.view.clone(),
+                    query: rieul_daemon_core::generated::rpc::WindowsRegistryQuery::Info {},
+                }
+                .encode(),
+            ),
             (ProcId::ReadWindowsRegistryValue, target.encode()),
             (
                 ProcId::WriteWindowsRegistryValue,
@@ -135,6 +160,7 @@ mod tests {
     fn windows_registry_rpc_is_advertised_only_on_windows() {
         let handlers = super::super::build_rpc_handlers(None, None, None, None);
         for proc in [
+            ProcId::QueryWindowsRegistryKey,
             ProcId::ReadWindowsRegistryValue,
             ProcId::WriteWindowsRegistryValue,
             ProcId::ReadWindowsRegistryValues,
