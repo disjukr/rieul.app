@@ -110,7 +110,15 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     const registry = page.getByRole("region", {
       name: "Windows registry RPC support",
     });
-    await expect(registry.getByRole("listitem")).toHaveCount(3);
+    await expect(registry.getByRole("listitem")).toHaveCount(5);
+    for (const name of [
+      "QueryWindowsRegistryKey",
+      "MutateWindowsRegistryKey",
+    ]) {
+      await expect(
+        registry.getByRole("heading", { name, exact: true }),
+      ).toBeVisible();
+    }
     await expect(
       registry.getByRole("heading", {
         name: "ReadWindowsRegistryValue",

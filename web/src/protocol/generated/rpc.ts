@@ -132,6 +132,7 @@ export enum ProcId {
   ReadFiles = 129,
   GetWindowsApiSetSchema = 130,
   QueryWindowsRegistryKey = 131,
+  MutateWindowsRegistryKey = 132,
 }
 
 export enum WindowsRegistryHive {
@@ -210,6 +211,26 @@ export type WindowsRegistryEntry =
   | { type: "info"; className: string; subkeyCount: number; maxSubkeyNameLength: number; maxSubkeyClassLength: number; valueCount: number; maxValueNameLength: number; maxValueDataLength: number; timeLow: number; timeHigh: number }
   | { type: "subkey"; name: string; className: string; timeLow: number; timeHigh: number }
   | { type: "value"; name: string; value: WindowsRegistryValue }
+;
+
+export interface MutateWindowsRegistryKeyReq {
+  hive: WindowsRegistryHive;
+  key: string;
+  view: WindowsRegistryView;
+  mutation: WindowsRegistryMutation;
+}
+
+export type WindowsRegistryMutation =
+  | { type: "createKey" }
+  | { type: "deleteKey" }
+  | { type: "deleteValue"; name: string }
+;
+
+export type WindowsRegistryMutationResult =
+  | { type: "created" }
+  | { type: "opened" }
+  | { type: "deleted" }
+  | { type: "hasSubkeys" }
 ;
 
 export interface GetWindowsApiSetSchemaRes {
@@ -4220,6 +4241,18 @@ export const queryWindowsRegistryKeyProc: ProcCodec<QueryWindowsRegistryKeyReq, 
   decodeError: decodeWindowsRegistryErrorValue,
 };
 
+export const mutateWindowsRegistryKeyProc: ProcCodec<MutateWindowsRegistryKeyReq, WindowsRegistryMutationResult, WindowsRegistryError> = {
+  id: ProcId.MutateWindowsRegistryKey,
+  name: "MutateWindowsRegistryKey",
+  stream: "unary",
+  requestType: "MutateWindowsRegistryKeyReq",
+  responseType: "WindowsRegistryMutationResult",
+  errorType: "WindowsRegistryError",
+  encodeRequest: encodeMutateWindowsRegistryKeyReqValue,
+  decodeResponse: decodeWindowsRegistryMutationResultValue,
+  decodeError: decodeWindowsRegistryErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4350,6 +4383,7 @@ export const procs = {
   [ProcId.ReadFiles]: readFilesProc,
   [ProcId.GetWindowsApiSetSchema]: getWindowsApiSetSchemaProc,
   [ProcId.QueryWindowsRegistryKey]: queryWindowsRegistryKeyProc,
+  [ProcId.MutateWindowsRegistryKey]: mutateWindowsRegistryKeyProc,
 } as const;
 
 export function encodeWindowsRegistryHiveValue(value: WindowsRegistryHive): CborValue {
@@ -4707,6 +4741,107 @@ export function decodeWindowsRegistryEntryValue(value: CborValue): WindowsRegist
       };
   }
   throw new Error(`unknown WindowsRegistryEntry variant ${variantId}`);
+}
+
+export function encodeMutateWindowsRegistryKeyReqValue(value: MutateWindowsRegistryKeyReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, encodeWindowsRegistryHiveValue(required(value.hive, "MutateWindowsRegistryKeyReq.hive")));
+  fields.set(2, text(required(value.key, "MutateWindowsRegistryKeyReq.key")));
+  fields.set(3, encodeWindowsRegistryViewValue(required(value.view, "MutateWindowsRegistryKeyReq.view")));
+  fields.set(4, encodeWindowsRegistryMutationValue(required(value.mutation, "MutateWindowsRegistryKeyReq.mutation")));
+  return fields;
+}
+
+export function decodeMutateWindowsRegistryKeyReqValue(value: CborValue): MutateWindowsRegistryKeyReq {
+  const fields = expectMap(value);
+  return {
+    hive: fieldOrDefault(fields.get(1), (value) => decodeWindowsRegistryHiveValue(value), () => WindowsRegistryHive.ClassesRoot),
+    key: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+    view: fieldOrDefault(fields.get(3), (value) => decodeWindowsRegistryViewValue(value), () => WindowsRegistryView.View32),
+    mutation: fieldOrDefault(fields.get(4), (value) => decodeWindowsRegistryMutationValue(value), () => defaultWindowsRegistryMutation()),
+  };
+}
+
+export function encodeWindowsRegistryMutationValue(value: WindowsRegistryMutation): CborValue {
+  switch (value.type) {
+    case "createKey": {
+      const fields = new Map<number, CborValue>();
+      return [1, fields];
+    }
+    case "deleteKey": {
+      const fields = new Map<number, CborValue>();
+      return [2, fields];
+    }
+    case "deleteValue": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.name, "WindowsRegistryMutation.DeleteValue.name")));
+      return [3, fields];
+    }
+  }
+}
+
+export function decodeWindowsRegistryMutationValue(value: CborValue): WindowsRegistryMutation {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "createKey",
+      };
+    case 2:
+      return {
+        type: "deleteKey",
+      };
+    case 3:
+      return {
+        type: "deleteValue",
+        name: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown WindowsRegistryMutation variant ${variantId}`);
+}
+
+export function encodeWindowsRegistryMutationResultValue(value: WindowsRegistryMutationResult): CborValue {
+  switch (value.type) {
+    case "created": {
+      const fields = new Map<number, CborValue>();
+      return [1, fields];
+    }
+    case "opened": {
+      const fields = new Map<number, CborValue>();
+      return [2, fields];
+    }
+    case "deleted": {
+      const fields = new Map<number, CborValue>();
+      return [3, fields];
+    }
+    case "hasSubkeys": {
+      const fields = new Map<number, CborValue>();
+      return [4, fields];
+    }
+  }
+}
+
+export function decodeWindowsRegistryMutationResultValue(value: CborValue): WindowsRegistryMutationResult {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "created",
+      };
+    case 2:
+      return {
+        type: "opened",
+      };
+    case 3:
+      return {
+        type: "deleted",
+      };
+    case 4:
+      return {
+        type: "hasSubkeys",
+      };
+  }
+  throw new Error(`unknown WindowsRegistryMutationResult variant ${variantId}`);
 }
 
 export function encodeGetWindowsApiSetSchemaResValue(value: GetWindowsApiSetSchemaRes): CborValue {
@@ -15281,6 +15416,27 @@ function defaultWindowsRegistryQuery(): WindowsRegistryQuery {
 function defaultWindowsRegistryEntry(): WindowsRegistryEntry {
   return {
     type: "end",
+  };
+}
+
+function defaultMutateWindowsRegistryKeyReq(): MutateWindowsRegistryKeyReq {
+  return {
+    hive: WindowsRegistryHive.ClassesRoot,
+    key: "",
+    view: WindowsRegistryView.View32,
+    mutation: defaultWindowsRegistryMutation(),
+  };
+}
+
+function defaultWindowsRegistryMutation(): WindowsRegistryMutation {
+  return {
+    type: "createKey",
+  };
+}
+
+function defaultWindowsRegistryMutationResult(): WindowsRegistryMutationResult {
+  return {
+    type: "created",
   };
 }
 

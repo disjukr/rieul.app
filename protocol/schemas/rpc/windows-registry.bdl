@@ -215,3 +215,44 @@ union WindowsRegistryEntry {
     value: WindowsRegistryValue,
   ),
 }
+
+@ description
+| Creates a key, deletes a leaf key or deletes a value as the active user.
+| Key deletion never removes a subtree. An empty value name means the default value.
+@ id - 132
+@ stream - unary
+proc MutateWindowsRegistryKey = MutateWindowsRegistryKeyReq -> WindowsRegistryMutationResult throws WindowsRegistryError
+
+struct MutateWindowsRegistryKeyReq {
+  @ id - 1
+  hive: WindowsRegistryHive,
+  @ id - 2
+  key: string,
+  @ id - 3
+  view: WindowsRegistryView,
+  @ id - 4
+  mutation: WindowsRegistryMutation,
+}
+
+union WindowsRegistryMutation {
+  @ id - 1
+  CreateKey(),
+  @ id - 2
+  DeleteKey(),
+  @ id - 3
+  DeleteValue(
+    @ id - 1
+    name: string,
+  ),
+}
+
+union WindowsRegistryMutationResult {
+  @ id - 1
+  Created(),
+  @ id - 2
+  Opened(),
+  @ id - 3
+  Deleted(),
+  @ id - 4
+  HasSubkeys(),
+}

@@ -8,9 +8,10 @@ use rieul_daemon_core::generated::ipc::{
     UserWindowsRegistryRes,
 };
 use rieul_daemon_core::generated::rpc::{
-    AppEntry, AppsList, QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq,
-    ReadWindowsRegistryValuesRes, WindowsPackageContext, WindowsRegistryEntry,
-    WindowsRegistryError, WriteWindowsRegistryValueReq,
+    AppEntry, AppsList, MutateWindowsRegistryKeyReq, QueryWindowsRegistryKeyReq,
+    ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsPackageContext,
+    WindowsRegistryEntry, WindowsRegistryError, WindowsRegistryMutationResult,
+    WriteWindowsRegistryValueReq,
 };
 use rieul_daemon_core::rpc::{
     CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, TrashItem as RpcTrashItem,
@@ -173,6 +174,38 @@ impl FileService for WindowsFileService {
                     WindowsRegistryEntry::decode(&result).map_err(|_| {
                         WindowsRegistryError::Failed {
                             message: "Invalid Windows registry entry.".into(),
+                        }
+                    })
+                }
+                UserWindowsRegistryRes::Failed { error } => Err(WindowsRegistryError::decode(
+                    &error,
+                )
+                .unwrap_or(WindowsRegistryError::Failed {
+                    message: "Invalid Windows registry error.".into(),
+                })),
+                _ => Err(WindowsRegistryError::Failed {
+                    message: "Unexpected Windows registry response.".into(),
+                }),
+            }
+        })
+    }
+
+    fn mutate_windows_registry_key(
+        &self,
+        request: MutateWindowsRegistryKeyReq,
+    ) -> WindowsRegistryFuture<'_, WindowsRegistryMutationResult> {
+        Box::pin(async move {
+            rieul_daemon_core::windows_registry::validate_mutation(&request)?;
+            let reply = self
+                .registry(UserWindowsRegistryReq::MutateKey {
+                    request: request.encode(),
+                })
+                .await?;
+            match reply {
+                UserWindowsRegistryRes::MutationResult { result } => {
+                    WindowsRegistryMutationResult::decode(&result).map_err(|_| {
+                        WindowsRegistryError::Failed {
+                            message: "Invalid Windows registry mutation result.".into(),
                         }
                     })
                 }

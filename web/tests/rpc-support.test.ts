@@ -23,7 +23,7 @@ test("every current schema RPC belongs to exactly one stable category", () => {
     [
       ["screen", 17],
       ["files", 11],
-      ["windowsRegistry", 4],
+      ["windowsRegistry", 5],
       ["apps", 5],
       ["sockets", 3],
       ["terminal", 7],

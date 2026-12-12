@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use rieul_daemon_core::generated::{
     ipc::{UserWindowsRegistryReq, UserWindowsRegistryRes},
     rpc::{
-        QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
-        WindowsRegistryEntry, WindowsRegistryError, WindowsRegistryHive, WindowsRegistryQuery,
-        WindowsRegistryReadItem, WindowsRegistryReadResult, WindowsRegistryValue,
-        WindowsRegistryValueRef, WindowsRegistryView, WriteWindowsRegistryValueReq,
+        MutateWindowsRegistryKeyReq, QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq,
+        ReadWindowsRegistryValuesRes, WindowsRegistryEntry, WindowsRegistryError,
+        WindowsRegistryHive, WindowsRegistryQuery, WindowsRegistryReadItem,
+        WindowsRegistryReadResult, WindowsRegistryValue, WindowsRegistryValueRef,
+        WindowsRegistryView, WriteWindowsRegistryValueReq,
     },
 };
 use rieul_daemon_core::windows_registry::{
@@ -192,6 +193,89 @@ fn active_user() -> bool {
     )
 }
 
+fn mutate_key(
+    request: MutateWindowsRegistryKeyReq,
+) -> Result<rieul_daemon_core::generated::rpc::WindowsRegistryMutationResult, WindowsRegistryError>
+{
+    use rieul_daemon_core::generated::rpc::{
+        WindowsRegistryMutation as Mutation, WindowsRegistryMutationResult as Outcome,
+    };
+    use windows::Win32::System::Registry::{
+        RegCreateKeyExW, RegDeleteKeyExW, RegDeleteValueW, REG_CREATED_NEW_KEY,
+        REG_OPTION_NON_VOLATILE,
+    };
+    rieul_daemon_core::windows_registry::validate_mutation(&request)?;
+    let target = WindowsRegistryValueRef {
+        hive: request.hive,
+        view: request.view,
+        key: request.key,
+        name: String::new(),
+    };
+    let (root, view) = root_and_view(&target);
+    let path = wide(&target.key);
+    match request.mutation {
+        Mutation::CreateKey {} => {
+            let mut key = HKEY::default();
+            let mut disposition = Default::default();
+            let status = unsafe {
+                RegCreateKeyExW(
+                    root,
+                    PCWSTR(path.as_ptr()),
+                    None,
+                    PCWSTR::null(),
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_QUERY_VALUE | view,
+                    None,
+                    &mut key,
+                    Some(&mut disposition),
+                )
+            };
+            if status != ERROR_SUCCESS {
+                return Err(native_error(status, false));
+            }
+            drop(KeyHandle(key));
+            Ok(if disposition == REG_CREATED_NEW_KEY {
+                Outcome::Created {}
+            } else {
+                Outcome::Opened {}
+            })
+        }
+        Mutation::DeleteKey {} => {
+            // Let Windows enforce leaf-only deletion atomically. Disambiguate access denied only on failure.
+            let status = unsafe { RegDeleteKeyExW(root, PCWSTR(path.as_ptr()), view.0, None) };
+            if status == ERROR_SUCCESS {
+                return Ok(Outcome::Deleted {});
+            }
+            if status == ERROR_ACCESS_DENIED
+                && matches!(
+                    query_key(QueryWindowsRegistryKeyReq {
+                        hive: target.hive,
+                        key: target.key,
+                        view: target.view,
+                        query: WindowsRegistryQuery::Info {}
+                    }),
+                    Ok(WindowsRegistryEntry::Info {
+                        subkey_count: 1..,
+                        ..
+                    })
+                )
+            {
+                return Ok(Outcome::HasSubkeys {});
+            }
+            Err(native_error(status, false))
+        }
+        Mutation::DeleteValue { name } => {
+            let key = open_key(root, &target.key, KEY_SET_VALUE | view)?;
+            let name = wide(&name);
+            let status = unsafe { RegDeleteValueW(key.0, PCWSTR(name.as_ptr())) };
+            if status != ERROR_SUCCESS {
+                return Err(native_error(status, true));
+            }
+            Ok(Outcome::Deleted {})
+        }
+    }
+}
+
 fn query_key(
     request: QueryWindowsRegistryKeyReq,
 ) -> Result<WindowsRegistryEntry, WindowsRegistryError> {
@@ -344,6 +428,21 @@ fn respond(
                 result: query_key(query)?.encode(),
             })
         }
+        UserWindowsRegistryReq::MutateKey { request } => {
+            if request.len() > MAX_REQUEST_BYTES {
+                return Err(WindowsRegistryError::LimitExceeded {
+                    message: "Registry query exceeds its size limit.".into(),
+                });
+            }
+            let query = MutateWindowsRegistryKeyReq::decode(&request).map_err(|_| {
+                WindowsRegistryError::Invalid {
+                    message: "Invalid Windows registry mutation.".into(),
+                }
+            })?;
+            Ok(UserWindowsRegistryRes::MutationResult {
+                result: mutate_key(query)?.encode(),
+            })
+        }
         UserWindowsRegistryReq::ReadValues { request } => {
             if request.len() > MAX_REQUEST_BYTES {
                 return Err(WindowsRegistryError::LimitExceeded {
@@ -465,6 +564,72 @@ mod tests {
             let wide_path = wide(&self.0);
             let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(wide_path.as_ptr())) };
         }
+    }
+
+    #[test]
+    fn registry_mutations_are_leaf_only_and_preserve_disposition() {
+        use rieul_daemon_core::generated::rpc::{
+            WindowsRegistryMutation as Op, WindowsRegistryMutationResult as Outcome,
+        };
+        let parent = TestKey::new();
+        let child = format!(r"{}\테스트", parent.0);
+        let apply = |path: &str, mutation| {
+            let reply = respond(UserWindowsRegistryReq::MutateKey {
+                request: MutateWindowsRegistryKeyReq {
+                    hive: WindowsRegistryHive::CurrentUser,
+                    key: path.into(),
+                    view: WindowsRegistryView::View64,
+                    mutation,
+                }
+                .encode(),
+            })?;
+            let UserWindowsRegistryRes::MutationResult { result } = reply else {
+                panic!("expected mutation result")
+            };
+            Ok::<_, WindowsRegistryError>(Outcome::decode(&result).unwrap())
+        };
+        assert!(matches!(
+            apply("", Op::DeleteKey {}),
+            Err(WindowsRegistryError::Invalid { .. })
+        ));
+        assert!(matches!(
+            apply(&child, Op::CreateKey {}),
+            Ok(Outcome::Created {})
+        ));
+        assert!(matches!(
+            apply(&child, Op::CreateKey {}),
+            Ok(Outcome::Opened {})
+        ));
+        assert!(matches!(
+            apply(&parent.0, Op::DeleteKey {}),
+            Ok(Outcome::HasSubkeys {})
+        ));
+        for name in ["", "테스트"] {
+            write_value(WriteWindowsRegistryValueReq {
+                target: parent.target(name),
+                value: WindowsRegistryValue {
+                    r#type: 3,
+                    bytes: vec![1],
+                },
+            })
+            .unwrap();
+            assert!(matches!(
+                apply(&parent.0, Op::DeleteValue { name: name.into() }),
+                Ok(Outcome::Deleted {})
+            ));
+            assert!(matches!(
+                apply(&parent.0, Op::DeleteValue { name: name.into() }),
+                Err(WindowsRegistryError::MissingValue { .. })
+            ));
+        }
+        assert!(matches!(
+            apply(&child, Op::DeleteKey {}),
+            Ok(Outcome::Deleted {})
+        ));
+        assert!(matches!(
+            apply(&child, Op::DeleteKey {}),
+            Err(WindowsRegistryError::MissingKey { .. })
+        ));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use crate::generated::rpc::{
-    QueryWindowsRegistryKeyReq, WindowsRegistryError, WindowsRegistryQuery,
-    WindowsRegistryValueRef, WriteWindowsRegistryValueReq,
+    MutateWindowsRegistryKeyReq, QueryWindowsRegistryKeyReq, WindowsRegistryError,
+    WindowsRegistryQuery, WindowsRegistryValueRef, WriteWindowsRegistryValueReq,
 };
 
 pub const MAX_REQUEST_BYTES: usize = 512 * 1024;
@@ -41,6 +41,26 @@ pub fn validate_query(request: &QueryWindowsRegistryKeyReq) -> Result<(), Window
         view: request.view.clone(),
         key: request.key.clone(),
         name: String::new(),
+    })
+}
+
+pub fn validate_mutation(
+    request: &MutateWindowsRegistryKeyReq,
+) -> Result<(), WindowsRegistryError> {
+    if request.key.is_empty() {
+        return Err(WindowsRegistryError::Invalid {
+            message: "Cannot modify a registry root.".into(),
+        });
+    }
+    let name = match &request.mutation {
+        crate::generated::rpc::WindowsRegistryMutation::DeleteValue { name } => name.clone(),
+        _ => String::new(),
+    };
+    validate_ref(&WindowsRegistryValueRef {
+        hive: request.hive.clone(),
+        view: request.view.clone(),
+        key: request.key.clone(),
+        name,
     })
 }
 

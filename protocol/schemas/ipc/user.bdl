@@ -319,6 +319,11 @@ union UserTerminalCloseReason {
 proc OperateUserWindowsRegistry = UserWindowsRegistryReq -> UserWindowsRegistryRes throws IpcProcError
 
 union UserWindowsRegistryReq {
+  @ id - 4
+  MutateKey(
+    @ id - 1
+    request: bytes,
+  ),
   @ id - 3
   QueryKey(
     @ id - 1
@@ -337,6 +342,11 @@ union UserWindowsRegistryReq {
 }
 
 union UserWindowsRegistryRes {
+  @ id - 5
+  MutationResult(
+    @ id - 1
+    result: bytes,
+  ),
   @ id - 4
   KeyEntry(
     @ id - 1

@@ -138,6 +138,7 @@ import {
   readFilesProc,
   getWindowsApiSetSchemaProc,
   queryWindowsRegistryKeyProc,
+  mutateWindowsRegistryKeyProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -238,6 +239,7 @@ import type {
   ListAgentSessionsRes,
   ListAgentSessionTurnsReq,
   ListAgentSessionTurnsRes,
+  MutateWindowsRegistryKeyReq,
   PrepareClusterJoinReq,
   PreparePrimaryTransferReq,
   ProcessDetailEvent,
@@ -311,6 +313,7 @@ import type {
   UpdateStatus,
   WindowDetailEvent,
   WindowsRegistryEntry,
+  WindowsRegistryMutationResult,
   WindowsRegistryValue,
   WindowsRegistryValueRef,
   WindowsTableEvent,
@@ -834,4 +837,8 @@ export function getWindowsApiSetSchema(transport: WebTransport): Promise<GetWind
 
 export function queryWindowsRegistryKey(transport: WebTransport, request: QueryWindowsRegistryKeyReq): Promise<WindowsRegistryEntry> {
   return callUnary(transport, queryWindowsRegistryKeyProc, request);
+}
+
+export function mutateWindowsRegistryKey(transport: WebTransport, request: MutateWindowsRegistryKeyReq): Promise<WindowsRegistryMutationResult> {
+  return callUnary(transport, mutateWindowsRegistryKeyProc, request);
 }

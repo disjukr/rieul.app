@@ -2,9 +2,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::generated::rpc::{
-    QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
-    WindowsPackageContext, WindowsRegistryEntry, WindowsRegistryError,
-    WriteWindowsRegistryValueReq,
+    MutateWindowsRegistryKeyReq, QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq,
+    ReadWindowsRegistryValuesRes, WindowsPackageContext, WindowsRegistryEntry,
+    WindowsRegistryError, WindowsRegistryMutationResult, WriteWindowsRegistryValueReq,
 };
 use crate::rpc::{
     CreateNodeOp, DeleteMode, FsEntry, ProcessModuleInfo, ProcessResourceInUseInfo,
@@ -74,6 +74,16 @@ pub trait FileService: Send + Sync {
         &self,
         _request: QueryWindowsRegistryKeyReq,
     ) -> WindowsRegistryFuture<'_, WindowsRegistryEntry> {
+        Box::pin(async {
+            Err(WindowsRegistryError::Unavailable {
+                message: "No active Windows registry user is available.".into(),
+            })
+        })
+    }
+    fn mutate_windows_registry_key(
+        &self,
+        _request: MutateWindowsRegistryKeyReq,
+    ) -> WindowsRegistryFuture<'_, WindowsRegistryMutationResult> {
         Box::pin(async {
             Err(WindowsRegistryError::Unavailable {
                 message: "No active Windows registry user is available.".into(),

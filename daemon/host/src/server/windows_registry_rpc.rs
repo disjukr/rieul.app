@@ -1,6 +1,7 @@
 use rieul_daemon_core::generated::rpc::{
-    QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, WindowsRegistryError,
-    WindowsRegistryReadResult, WindowsRegistryValueRef, WriteWindowsRegistryValueReq,
+    MutateWindowsRegistryKeyReq, QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq,
+    WindowsRegistryError, WindowsRegistryReadResult, WindowsRegistryValueRef,
+    WriteWindowsRegistryValueReq,
 };
 use rieul_daemon_core::windows_registry::{validate_batch, validate_ref, validate_write};
 
@@ -78,6 +79,23 @@ impl HostRpcHandler {
         })
     }
 
+    pub(super) fn mutate_windows_registry_key_rpc(
+        &mut self,
+        request: MutateWindowsRegistryKeyReq,
+    ) -> RpcHandlerFuture<'_, Result<UnaryRpcOutcome>> {
+        Box::pin(async move {
+            if let Err(error) = rieul_daemon_core::windows_registry::validate_mutation(&request) {
+                return Ok(registry_error(error));
+            }
+            Ok(
+                match self.files.mutate_windows_registry_key(request).await {
+                    Ok(result) => RpcResponse::MutateWindowsRegistryKey(result).into(),
+                    Err(error) => registry_error(error),
+                },
+            )
+        })
+    }
+
     pub(super) fn read_windows_registry_values_rpc(
         &mut self,
         request: ReadWindowsRegistryValuesReq,
@@ -114,6 +132,17 @@ mod tests {
             view: WindowsRegistryView::View64,
         };
         let requests = [
+            (
+                ProcId::MutateWindowsRegistryKey,
+                MutateWindowsRegistryKeyReq {
+                    hive: target.hive.clone(),
+                    key: target.key.clone(),
+                    view: target.view.clone(),
+                    mutation:
+                        rieul_daemon_core::generated::rpc::WindowsRegistryMutation::CreateKey {},
+                }
+                .encode(),
+            ),
             (
                 ProcId::QueryWindowsRegistryKey,
                 QueryWindowsRegistryKeyReq {
@@ -161,6 +190,7 @@ mod tests {
         let handlers = super::super::build_rpc_handlers(None, None, None, None);
         for proc in [
             ProcId::QueryWindowsRegistryKey,
+            ProcId::MutateWindowsRegistryKey,
             ProcId::ReadWindowsRegistryValue,
             ProcId::WriteWindowsRegistryValue,
             ProcId::ReadWindowsRegistryValues,

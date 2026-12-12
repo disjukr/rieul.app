@@ -1358,6 +1358,7 @@ fn build_rpc_handlers(
             .read_windows_registry_value(HostRpcHandler::read_windows_registry_value_rpc)
             .write_windows_registry_value(HostRpcHandler::write_windows_registry_value_rpc)
             .query_windows_registry_key(HostRpcHandler::query_windows_registry_key_rpc)
+            .mutate_windows_registry_key(HostRpcHandler::mutate_windows_registry_key_rpc)
             .read_windows_registry_values(HostRpcHandler::read_windows_registry_values_rpc);
     }
 
@@ -4640,6 +4641,7 @@ async fn dispatch_unary_rpc(
                 | ProcId::WriteWindowsRegistryValue
                 | ProcId::ReadWindowsRegistryValues
                 | ProcId::QueryWindowsRegistryKey
+                | ProcId::MutateWindowsRegistryKey
         )
     ) && payload.as_deref().is_some_and(|bytes| {
         bytes.len() > rieul_daemon_core::windows_registry::MAX_REQUEST_BYTES
