@@ -64,6 +64,8 @@ export function WorkbenchRegion() {
   );
 }
 function MobileWorkbenchHeader(props: { machineName: string }) {
+  let swipeStart: { pointerId: number; x: number; y: number } | undefined;
+
   return (
     <>
       {(() => {
@@ -72,12 +74,34 @@ function MobileWorkbenchHeader(props: { machineName: string }) {
             {...styles.mobileWorkbenchHeader({
               className: "workbench-mobile-header",
             })}
+            onPointerDown={(event) => {
+              if (event.pointerType !== "touch" || !event.isPrimary) return;
+              swipeStart = {
+                pointerId: event.pointerId,
+                x: event.clientX,
+                y: event.clientY,
+              };
+            }}
+            onPointerUp={(event) => {
+              if (swipeStart?.pointerId !== event.pointerId) return;
+              const horizontal = event.clientX - swipeStart.x;
+              const vertical = Math.abs(event.clientY - swipeStart.y);
+              swipeStart = undefined;
+              if (horizontal >= 64 && horizontal > vertical) {
+                showMobileRail(event.currentTarget);
+              }
+            }}
+            onPointerCancel={(event) => {
+              if (swipeStart?.pointerId === event.pointerId) {
+                swipeStart = undefined;
+              }
+            }}
           >
             <button
               type="button"
               {...styles.mobileBackButton()}
               data-mobile-workbench-back=""
-              onClick={showMobileRail}
+              onClick={(event) => showMobileRail(event.currentTarget)}
               aria-label="Back to app rail"
               title="Back"
             >
@@ -90,19 +114,14 @@ function MobileWorkbenchHeader(props: { machineName: string }) {
     </>
   );
 }
-function showMobileRail(
-  event: MouseEvent & {
-    currentTarget: HTMLButtonElement;
-  },
-) {
-  const shell =
-    event.currentTarget.closest<HTMLElement>(".app-shell") ??
-    document.querySelector<HTMLElement>(".app-shell");
+function showMobileRail(origin: HTMLElement) {
+  const shell = origin.closest<HTMLElement>(".app-shell");
   if (!shell) return;
   const rail = shell.querySelector(".app-rail");
   const focusTarget =
-    rail?.querySelector<HTMLElement>('[data-machine-id][aria-current="true"]') ??
-    rail?.querySelector<HTMLElement>('button[aria-label="Add machine"]');
+    rail?.querySelector<HTMLElement>(
+      '[data-machine-id][aria-current="true"]',
+    ) ?? rail?.querySelector<HTMLElement>('button[aria-label="Add machine"]');
   focusTarget?.focus({ preventScroll: true });
   shell.scrollTo({
     left: 0,
@@ -167,6 +186,7 @@ namespace styles {
     paddingRight: "8px",
     "@media (max-width: 680px)": {
       display: "flex",
+      touchAction: "pan-y pinch-zoom",
     },
   });
   export const mobileBackButton = style({

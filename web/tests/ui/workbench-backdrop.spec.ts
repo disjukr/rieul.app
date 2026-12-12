@@ -490,9 +490,15 @@ test("mobile Screen returns to the rail from the header swipe or Back button", a
       touchPoints: [],
     });
     await expect.poll(scroll).toBe(0);
+    await expect(
+      rail.getByRole("button", { name: "Fixture", exact: true }),
+    ).toBeFocused();
     expect((await page.locator(".app-wallpaper").boundingBox())?.x).toBe(0);
 
-    await rail.getByRole("button", { name: "Screen", exact: true }).tap();
+    await cdp.detach();
+    await rail
+      .getByRole("button", { name: "Screen", exact: true })
+      .press("Enter");
     await expect.poll(scroll).toBe(390);
     await back.tap();
     await expect.poll(scroll).toBe(0);

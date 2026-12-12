@@ -17,7 +17,7 @@ test("RPC reconnects after daemon restart and half-open loss, but not explicit d
   await expect(page.getByLabel("Instance")).toHaveText("daemon-3");
   await page.getByRole("button", { name: "Disconnect", exact: true }).click();
   await page.getByRole("button", { name: "Online", exact: true }).click();
-  await page.clock.runFor(60000);
+  await page.clock.fastForward(60000);
   await expect(page.getByLabel("Connection")).toHaveText("offline");
   await expect(page.getByLabel("Attempts")).toHaveText("3");
   expect(errors).toEqual([]);
