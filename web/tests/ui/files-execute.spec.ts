@@ -223,16 +223,16 @@ test("Execute reads only Windows Runtime class mappings on initial launch", asyn
   });
 });
 
-test("a daemon without registry RPCs keeps Execute's no-provider behavior", async ({
+test("Execute runs with its bundled registry DLL on a daemon without registry RPCs", async ({
   page,
 }) => {
   await page.goto(fixture + "&windows&registry&without-registry-support");
   await page.getByRole("row", { name: /registry\.exe/ }).dblclick();
   const viewer = page.getByRole("region", { name: "Execute viewer" });
-  // Execute only installs its Advapi32 shim when a registry provider exists.
-  await expect(viewer.getByRole("alert")).toHaveText(
-    "Error: Missing dependency advapi32.dll",
+  await expect(viewer.getByLabel("Program output")).toHaveText(
+    "Registry not shared",
   );
+  await expect(viewer.getByRole("alert")).toHaveCount(0);
   await expect(
     viewer.getByRole("button", { name: /restart.*registry/i }),
   ).toHaveCount(0);
