@@ -805,10 +805,8 @@ namespace styles {
     height: "100%",
     minHeight: "0",
     width: "100%",
-    gap: "5px",
     overflow: "hidden",
     backgroundColor: "transparent",
-    padding: "6px",
     selectors: {
       "&:has(> [data-files-directory])": { rowGap: "0" },
     },
