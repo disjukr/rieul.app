@@ -9,8 +9,10 @@ import {
   WindowsRegistryView,
 } from "../../../../../../../../protocol/generated/rpc.ts";
 
-// This is an app compatibility adapter, not a general Windows registry mount.
-// Never expose per-user hives, arbitrary values, enumeration, or host writes.
+import { localWindowsPath } from "./daemon-file-system.ts";
+
+// Only WinRT class lookups reach the daemon registry. The guest profile
+// comes from the Files home directory, never from a host user hive.
 const classRoot = [
   "software",
   "microsoft",
@@ -21,6 +23,11 @@ const probeName = "DllPath";
 const valueNames = new Set(["dllpath", "threading"]);
 
 function classify({ hive, path }: RegistryKey) {
+  if (
+    hive === "HKEY_CURRENT_USER" &&
+    path.toLowerCase() === "volatile environment"
+  )
+    return "profile";
   if (hive !== "HKEY_LOCAL_MACHINE") return;
   if (!path) return "ancestor";
   const parts = path.toLowerCase().split("\\");
@@ -39,7 +46,25 @@ function classify({ hive, path }: RegistryKey) {
 export function daemonRegistry(
   transport: WebTransport,
   viewerSignal: AbortSignal,
+  homeDirectory?: () => Promise<string>,
+  readClasses = true,
 ): ExecuteRegistry {
+  // Shell32 derives LocalAppData and other default known folders from
+  // USERPROFILE. Fetch it only on demand and keep it local to this viewer.
+  let pending: Promise<string | undefined> | undefined;
+  async function profile(signal: AbortSignal) {
+    viewerSignal.throwIfAborted();
+    signal.throwIfAborted();
+    if (!homeDirectory) return;
+    pending ??= homeDirectory()
+      .then(localWindowsPath)
+      .catch(() => undefined);
+    const path = await pending;
+    viewerSignal.throwIfAborted();
+    signal.throwIfAborted();
+    return path;
+  }
+
   async function lookup(key: RegistryKey, name: string, signal: AbortSignal) {
     viewerSignal.throwIfAborted();
     signal.throwIfAborted();
@@ -62,7 +87,8 @@ export function daemonRegistry(
   return {
     async hasKey(key, signal) {
       const kind = classify(key);
-      if (!kind) return false;
+      if (kind === "profile") return !!(await profile(signal));
+      if (!readClasses || !kind) return false;
       if (kind === "ancestor") return true;
       try {
         await lookup(key, probeName, signal);
@@ -76,7 +102,21 @@ export function daemonRegistry(
       }
     },
     async readValue(key, name, signal) {
-      if (classify(key) !== "class" || !valueNames.has(name.toLowerCase()))
+      const kind = classify(key);
+      if (kind === "profile" && name.toLowerCase() === "userprofile") {
+        const path = await profile(signal);
+        if (!path) return;
+        const bytes = new Uint8Array((path.length + 1) * 2);
+        const view = new DataView(bytes.buffer);
+        for (let i = 0; i < path.length; i++)
+          view.setUint16(2 * i, path.charCodeAt(i), true);
+        return { type: 1, bytes };
+      }
+      if (
+        !readClasses ||
+        kind !== "class" ||
+        !valueNames.has(name.toLowerCase())
+      )
         return;
       try {
         return await lookup(key, name, signal);

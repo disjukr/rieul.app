@@ -7,13 +7,17 @@ import {
 import "@disjukr/execute/style.css";
 import { useBunja } from "bunja/solid";
 import { createEffect, createSignal } from "solid-js";
-import { getDaemonInfo } from "../../../../../../../../protocol/generated/client.ts";
+import {
+  getDaemonInfo,
+  getDaemonEnvironment,
+} from "../../../../../../../../protocol/generated/client.ts";
 import { ProcId } from "../../../../../../../../protocol/generated/rpc.ts";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
 import {
   daemonFileSystem,
   executeGuestPath,
+  localWindowsPath,
   mapWorkingDirectory,
   packageDllSearch,
 } from "./daemon-file-system.ts";
@@ -108,6 +112,14 @@ export function ExecuteViewer(props: {
         const path = executeGuestPath(daemonPath, name);
         const workingDirectory = mapWorkingDirectory(daemonPath, cwd);
         const dllSearch = packageDllSearch(packageSearchPaths);
+        const readClasses =
+          info?.supportedProcIds.includes(ProcId.ReadWindowsRegistryValue) ??
+          false;
+        const homeDirectory =
+          localWindowsPath(daemonPath) &&
+          info?.supportedProcIds.includes(ProcId.GetDaemonEnvironment)
+            ? async () => (await getDaemonEnvironment(transport)).homeDirectory
+            : undefined;
         setState({
           phase: "ready",
           fileSystem: daemonFileSystem({
@@ -121,11 +133,10 @@ export function ExecuteViewer(props: {
           shortcut: { path, label: name, args, cwd: workingDirectory },
           // Older Execute versions ignore the optional overrides.
           options: { dllSearch, apiSetSchema },
-          registry: info?.supportedProcIds.includes(
-            ProcId.ReadWindowsRegistryValue,
-          )
-            ? daemonRegistry(transport, signal)
-            : undefined,
+          registry:
+            readClasses || homeDirectory
+              ? daemonRegistry(transport, signal, homeDirectory, readClasses)
+              : undefined,
         });
       })().catch((error: unknown) => {
         if (!signal.aborted) {
