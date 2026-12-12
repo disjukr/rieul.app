@@ -1,10 +1,10 @@
 Execute runtime in Rieul
 
-Version: @disjukr/execute 0.1.10 (unmodified)
+Version: @disjukr/execute 0.1.11 (unmodified)
 Corresponding source and build scripts:
-https://github.com/disjukr/execute/tree/lib-v0.1.10
+https://github.com/disjukr/execute/tree/lib-v0.1.11
 
 Fetch the source with its pinned submodules:
-git clone --branch lib-v0.1.10 --recurse-submodules https://github.com/disjukr/execute.git
+git clone --branch lib-v0.1.11 --recurse-submodules https://github.com/disjukr/execute.git
 
 Runtime notices and license texts are served under /execute-runtime/licenses/.
