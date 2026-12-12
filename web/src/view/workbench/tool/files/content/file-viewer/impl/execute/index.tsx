@@ -22,6 +22,7 @@ import {
   packageDllSearch,
 } from "./daemon-file-system.ts";
 import { daemonApiSetSchema } from "./daemon-api-set.ts";
+import { hostRegistry } from "./registry-access.ts";
 import { daemonRegistry } from "./daemon-registry.ts";
 import { readExecutable } from "./read-executable.ts";
 
@@ -112,7 +113,7 @@ export function ExecuteViewer(props: {
         const path = executeGuestPath(daemonPath, name);
         const workingDirectory = mapWorkingDirectory(daemonPath, cwd);
         const dllSearch = packageDllSearch(packageSearchPaths);
-        const readClasses =
+        const canRead =
           info?.supportedProcIds.includes(ProcId.ReadWindowsRegistryValue) ??
           false;
         const homeDirectory =
@@ -134,9 +135,20 @@ export function ExecuteViewer(props: {
           // Older Execute versions ignore the optional overrides.
           options: { dllSearch, apiSetSchema },
           registry:
-            readClasses || homeDirectory
-              ? daemonRegistry(transport, signal, homeDirectory, readClasses)
-              : undefined,
+            localWindowsPath(daemonPath) &&
+            canRead &&
+            info?.supportedProcIds.includes(ProcId.QueryWindowsRegistryKey)
+              ? hostRegistry(transport, signal, {
+                  write: info.supportedProcIds.includes(
+                    ProcId.WriteWindowsRegistryValue,
+                  ),
+                  mutate: info.supportedProcIds.includes(
+                    ProcId.MutateWindowsRegistryKey,
+                  ),
+                })
+              : canRead || homeDirectory
+                ? daemonRegistry(transport, signal, homeDirectory, canRead)
+                : undefined,
         });
       })().catch((error: unknown) => {
         if (!signal.aborted) {
