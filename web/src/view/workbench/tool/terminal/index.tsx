@@ -10,6 +10,7 @@ import {
 
 import { useBunja } from "bunja/solid";
 import type { FitAddon } from "@xterm/addon-fit";
+import type { WebglAddon } from "@xterm/addon-webgl";
 import type { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { HardDrive, KeyRound, Loader2 } from "../../../../solid/icons.tsx";
@@ -185,6 +186,7 @@ export function TerminalTool() {
         return undefined;
       }
       runtimeRef.current = runtime;
+      void enableWebgl(runtime);
       return runtime;
     });
     xtermReadyPromiseRef.current = readyPromise;
@@ -244,6 +246,20 @@ export function TerminalTool() {
       replayQueryDisposables,
       resizeObserver,
     };
+  }
+  async function enableWebgl(runtime: TerminalRuntime) {
+    let addon: WebglAddon | undefined;
+    try {
+      const { WebglAddon } = await import("@xterm/addon-webgl");
+      if (runtimeRef.current !== runtime) return;
+      addon = new WebglAddon();
+      const renderer = addon;
+      renderer.onContextLoss(() => renderer.dispose());
+      runtime.terminal.loadAddon(renderer);
+    } catch {
+      // Keep the default renderer if the optional chunk or WebGL is unavailable.
+      addon?.dispose();
+    }
   }
   function disposeTerminalRuntime(runtime: TerminalRuntime | undefined) {
     runtime?.inputDisposable.dispose();

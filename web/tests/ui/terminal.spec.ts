@@ -66,7 +66,20 @@ async function fixture(page: Page, delayed = false, query = "") {
     }),
   );
   await page.route(/@xterm.*\.js(?:\?|$)/, async (route) => {
-    if (route.request().url().includes("addon")) {
+    if (route.request().url().includes("addon-webgl")) {
+      await route.fulfill({
+        contentType: "application/javascript",
+        body: `
+          export class WebglAddon {
+            activate() {}
+            onContextLoss() {}
+            dispose() {}
+          }
+        `,
+      });
+      return;
+    }
+    if (route.request().url().includes("addon-fit")) {
       await route.fulfill({
         contentType: "application/javascript",
         body: `
@@ -261,9 +274,21 @@ test("terminal session persistence and title updates do not restart the current 
   expect(errors).toEqual([]);
 });
 
-test("new terminal answers a buffered Windows startup query before showing its prompt", async ({
+test("new terminal shows its Windows prompt after a buffered startup query without WebGL2", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = new Proxy(getContext, {
+      apply(target, canvas, args) {
+        if (args[0] === "webgl2") {
+          Reflect.set(window, "terminalWebglAttempted", true);
+          return null;
+        }
+        return Reflect.apply(target, canvas, args);
+      },
+    });
+  });
   await page.goto("/tests/fixtures/terminal.html?startup-query");
   await page.getByRole("button", { name: "Select paired machine" }).click();
   await expect.poll(async () =>
@@ -273,6 +298,11 @@ test("new terminal answers a buffered Windows startup query before showing its p
   await expect(page.locator(".xterm-rows")).toContainText(
     "PS C:\\Users\\user>",
   );
+  await expect
+    .poll(() =>
+      page.evaluate(() => Reflect.get(window, "terminalWebglAttempted")),
+    )
+    .toBe(true);
   expect(
     await page.evaluate(() => Reflect.get(window, "terminalStartupFixture")),
   ).toEqual({ cursor: 0, replies: 1 });

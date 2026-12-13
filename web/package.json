@@ -20,6 +20,7 @@
     "@solidjs/web": "2.0.4",
     "@unocss/reset": "66.7.0",
     "@xterm/addon-fit": "0.10.0",
+    "@xterm/addon-webgl": "0.18.0",
     "@xterm/xterm": "5.5.0",
     "bunja": "4.0.0-alpha.3",
     "marked": "18.0.5",
