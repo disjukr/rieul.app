@@ -227,6 +227,13 @@ export function ExecuteViewer(props: {
               registry={ready()!.registry}
               shortcuts={[ready()!.shortcut]}
               autoRun={ready()!.shortcut}
+              onExit={(code) => {
+                if (code !== 0)
+                  setLaunchError(
+                    "Guest exited with code 0x" +
+                      (code >>> 0).toString(16).padStart(8, "0"),
+                  );
+              }}
               onError={(error) => setLaunchError(error.message)}
               onOutput={(chunk) => {
                 const text = decoder.decode(chunk, { stream: true });
