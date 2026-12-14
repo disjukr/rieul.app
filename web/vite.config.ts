@@ -58,6 +58,9 @@ export default defineConfig({
   // Discover fixture dependencies before serving parallel browser tests. Late
   // discovery otherwise reloads live pages and invalidates lifetime assertions.
   optimizeDeps: {
+    // A local file: build can change without changing the lockfile. Serve the
+    // ESM entry directly so its exports stay in sync with the copied runtime.
+    exclude: ["@disjukr/execute"],
     entries: ["index.html", "tests/fixtures/*.html"],
     // Workers load through new URL(), outside the HTML import scanner. Discover
     // their dependencies up front so opening an editor cannot reload other tabs.
