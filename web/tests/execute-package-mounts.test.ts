@@ -17,6 +17,7 @@ import {
   ReqResMessageKind,
 } from "../src/protocol/wire.ts";
 import {
+  calculatorPackageName,
   daemonFileSystem,
   executeGuestPath,
   localWindowsPath,
@@ -187,4 +188,19 @@ test("reads native System32 and writes the original path through Files, without 
     /Unsupported/,
   );
   assert.deepEqual(reads, [exe, windowsDll, data, data]);
+});
+
+test("restores Calculator identity only from a matching Apps package graph", () => {
+  const name = "Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe";
+  const root = "C:\\Program Files\\WindowsApps\\" + name;
+  const exe = root + "\\CalculatorApp.exe";
+  assert.equal(calculatorPackageName(exe, undefined, [first, root]), name);
+  assert.equal(calculatorPackageName(exe, name, [root]), name);
+  assert.equal(calculatorPackageName(exe), undefined);
+  assert.equal(calculatorPackageName(exe, "Other", [root]), undefined);
+  assert.equal(calculatorPackageName(exe, undefined, [first]), undefined);
+  assert.equal(
+    calculatorPackageName(root + "\\other.exe", undefined, [root]),
+    undefined,
+  );
 });

@@ -45,6 +45,29 @@ export function executeGuestPath(daemonPath: string, name: string): string {
   );
 }
 
+// Older Apps tabs persisted the daemon's registered graph but omitted its
+// owner ID. Match the exact entry point within that graph, never a Files tab.
+export function calculatorPackageName(
+  exe: string,
+  registeredName?: string,
+  roots?: readonly string[],
+): string | undefined {
+  const pattern =
+    /^Microsoft\.WindowsCalculator_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe$/i;
+  if (registeredName !== undefined)
+    return pattern.test(registeredName) ? registeredName : undefined;
+  for (const root of roots ?? []) {
+    const directory = localWindowsPath(root)?.replace(/\\+$/, "");
+    if (
+      !directory ||
+      (directory + "\\CalculatorApp.exe").toLowerCase() !== exe.toLowerCase()
+    )
+      continue;
+    const name = directory.slice(directory.lastIndexOf("\\") + 1);
+    if (pattern.test(name)) return name;
+  }
+}
+
 export function packageDllSearch(searchPaths?: readonly string[]) {
   const roots = new Map<string, string>();
   for (const path of searchPaths ?? []) {

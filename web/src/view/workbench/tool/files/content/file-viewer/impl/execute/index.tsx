@@ -16,6 +16,7 @@ import { ProcId } from "../../../../../../../../protocol/generated/rpc.ts";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
 import {
+  calculatorPackageName,
   daemonFileSystem,
   executeGuestPath,
   localWindowsPath,
@@ -133,18 +134,20 @@ export function ExecuteViewer(props: {
           webTransport: props.transport,
           signal,
         });
+        const owner = calculatorPackageName(
+          path,
+          packageFullName,
+          packageSearchPaths,
+        );
         const packageData =
           "readRegisteredPackage" in Execute &&
           typeof Execute.readRegisteredPackage === "function" &&
-          packageFullName &&
-          packageSearchPaths?.length &&
-          /^Microsoft\.WindowsCalculator_[^\\/]+_x64__8wekyb3d8bbwe$/i.test(
-            packageFullName,
-          )
+          owner &&
+          packageSearchPaths?.length
             ? await Execute.readRegisteredPackage(
                 fileSystem,
                 path,
-                packageFullName,
+                owner,
                 packageSearchPaths,
               )
             : undefined;
