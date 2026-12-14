@@ -1,3 +1,4 @@
+import * as Execute from "@disjukr/execute";
 import {
   ExecuteDesktop,
   type DesktopShortcut,
@@ -58,6 +59,7 @@ export function ExecuteViewer(props: {
   size?: number;
   args?: readonly string[];
   cwd?: string;
+  packageFullName?: string;
   packageSearchPaths?: readonly string[];
   transport: () => Promise<WebTransport>;
 }) {
@@ -73,6 +75,7 @@ export function ExecuteViewer(props: {
       size: props.size,
       args: props.args,
       cwd: props.cwd,
+      packageFullName: props.packageFullName,
       packageSearchPaths: props.packageSearchPaths,
     }),
     ({
@@ -81,6 +84,7 @@ export function ExecuteViewer(props: {
       size,
       args,
       cwd,
+      packageFullName,
       packageSearchPaths,
     }) => {
       setState({ phase: "loading" });
@@ -121,17 +125,40 @@ export function ExecuteViewer(props: {
           info?.supportedProcIds.includes(ProcId.GetDaemonEnvironment)
             ? async () => (await getDaemonEnvironment(transport)).homeDirectory
             : undefined;
+        const fileSystem = daemonFileSystem({
+          daemonPath,
+          guestPath: path,
+          workingDirectory: cwd,
+          file,
+          webTransport: props.transport,
+          signal,
+        });
+        const packageData =
+          "readRegisteredPackage" in Execute &&
+          typeof Execute.readRegisteredPackage === "function" &&
+          packageFullName &&
+          packageSearchPaths?.length &&
+          /^Microsoft\.WindowsCalculator_[^\\/]+_x64__8wekyb3d8bbwe$/i.test(
+            packageFullName,
+          )
+            ? await Execute.readRegisteredPackage(
+                fileSystem,
+                path,
+                packageFullName,
+                packageSearchPaths,
+              )
+            : undefined;
+        signal.throwIfAborted();
         setState({
           phase: "ready",
-          fileSystem: daemonFileSystem({
-            daemonPath,
-            guestPath: path,
-            workingDirectory: cwd,
-            file,
-            webTransport: props.transport,
-            signal,
-          }),
-          shortcut: { path, label: name, args, cwd: workingDirectory },
+          fileSystem,
+          shortcut: {
+            path,
+            label: name,
+            args,
+            cwd: workingDirectory,
+            packageData,
+          },
           // Older Execute versions ignore the optional overrides.
           options: { dllSearch, apiSetSchema },
           registry:

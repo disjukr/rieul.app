@@ -123,7 +123,7 @@ test("Execute tabs keep ordered package roots when restored and omit them for le
   entry.value.addExecuteTab("p1", "Packaged", {
     exe,
     args: [],
-    packageContext: { searchPaths },
+    packageContext: { packageFullName: "App.1", searchPaths },
   });
   entry.value.addExecuteTab("p1", "Legacy", { exe, args: [] });
   const restore = createBunjaStore({
@@ -135,6 +135,8 @@ test("Execute tabs keep ordered package roots when restored and omit them for le
     const [packaged, legacy] = restored.value
       .panes()[0]
       .tabs.filter((tab) => tab.tool === "execute");
+    assert.equal(packaged.executePackageFullName, "App.1");
+    assert.equal(legacy.executePackageFullName, undefined);
     assert.deepEqual(packaged.executePackageSearchPaths, searchPaths);
     assert.equal(legacy.executePackageSearchPaths, undefined);
   } finally {

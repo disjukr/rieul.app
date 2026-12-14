@@ -63,6 +63,7 @@ export function WorkbenchToolContent() {
                 path={path}
                 args={tab()?.executeArgs}
                 cwd={tab()?.executeCwd}
+                packageFullName={tab()?.executePackageFullName}
                 packageSearchPaths={tab()?.executePackageSearchPaths}
               />
             </Loading>

@@ -47,6 +47,7 @@ export interface WorkbenchTab {
   executePath?: string;
   executeArgs?: string[];
   executeCwd?: string;
+  executePackageFullName?: string;
   executePackageSearchPaths?: string[];
   filesView?: WorkbenchFilesView;
   id: string;
@@ -351,7 +352,10 @@ export const workbenchBunja = bunja(() => {
       exe: string;
       args: string[];
       cwd?: string;
-      packageContext?: { searchPaths: readonly string[] };
+      packageContext?: {
+        packageFullName?: string;
+        searchPaths: readonly string[];
+      };
     },
   ) {
     const tab = {
@@ -360,6 +364,7 @@ export const workbenchBunja = bunja(() => {
       executePath: launch.exe,
       executeArgs: [...launch.args],
       executeCwd: launch.cwd,
+      executePackageFullName: launch.packageContext?.packageFullName,
       executePackageSearchPaths: launch.packageContext
         ? [...launch.packageContext.searchPaths]
         : undefined,
