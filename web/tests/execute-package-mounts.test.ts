@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { decodeCbor, encodeCbor } from "../src/protocol/cbor.ts";
 import {
   decodeReadFileReqValue,
+  encodeDirectoryTableEventValue,
+  FsEntryKind,
   decodeWriteFileReqValue,
   encodeReadFileChunkValue,
   encodeReadFileErrorValue,
@@ -99,9 +101,37 @@ test("reads native System32 and writes the original path through Files, without 
             const [{ kind, procId, payload }] =
               decodeReqResMessageSequence(bytes);
             const request = decodeCbor(payload!);
+            if (procId === ProcId.SubscribeDirectory) {
+              finish({
+                kind: ReqResMessageKind.ResponseStreamStart,
+                payload: encodeCbor(
+                  encodeDirectoryTableEventValue({
+                    type: "snapshot",
+                    rows: [
+                      {
+                        name: "combase.dll",
+                        path: windowsDll,
+                        kind: FsEntryKind.File,
+                        readonly: true,
+                        size: 7,
+                      },
+                    ],
+                  }),
+                ),
+              });
+              return;
+            }
             if (procId === ProcId.ReadFile) {
-              const { path, length } = decodeReadFileReqValue(request);
-              assert.equal(length, undefined);
+              const {
+                path,
+                offset = 0,
+                length,
+              } = decodeReadFileReqValue(request);
+              if (length !== undefined)
+                assert.deepEqual(
+                  [offset, length],
+                  path === windowsDll ? [2, 3] : [0, 1],
+                );
               reads.push(path);
               const content = disk.get(path.toLowerCase());
               if (!content) {
@@ -119,7 +149,13 @@ test("reads native System32 and writes the original path through Files, without 
                 finish({
                   kind: ReqResMessageKind.ResponseStreamStart,
                   payload: encodeCbor(
-                    encodeReadFileChunkValue({ offset: 0, bytes: content }),
+                    encodeReadFileChunkValue({
+                      offset,
+                      bytes:
+                        length === undefined
+                          ? content
+                          : content.slice(offset, offset + length),
+                    }),
                   ),
                 });
               }
@@ -188,6 +224,17 @@ test("reads native System32 and writes the original path through Files, without 
     /Unsupported/,
   );
   assert.deepEqual(reads, [exe, windowsDll, data, data]);
+  // The XAML resource loader uses a different filename case than the directory entry.
+  const spelling = windowsDll.replace("combase", "ComBase");
+  assert.deepEqual(await fs.stat!(spelling), { kind: "file", size: 7 });
+  assert.equal(reads.at(-1), spelling);
+  disk.delete(windowsDll.toLowerCase());
+  assert.equal(await fs.stat!(spelling), undefined);
+  disk.set(windowsDll.toLowerCase(), encoder.encode("runtime"));
+  assert.equal(
+    new TextDecoder().decode(await fs.readRange!(windowsDll, 2, 3)),
+    "nti",
+  );
 });
 
 test("restores Calculator identity only from a matching Apps package graph", () => {

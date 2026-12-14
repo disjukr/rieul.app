@@ -7,6 +7,7 @@ import {
 import {
   type FsEntry,
   FsEntryKind,
+  readFileProc,
   subscribeDirectoryProc,
   writeFileProc,
   WriteFileMode,
@@ -112,11 +113,65 @@ export function daemonFileSystem({
   let initialFile: Blob | undefined = file;
   const initialPath = guestPath.toLowerCase();
 
+  // Reuse the daemon's live table while a guest probes many system files.
+  // A closed stream invalidates the table before another lookup can use it.
+  const systemTables = new Map<string, Promise<readonly FsEntry[]>>();
+  function systemSnapshot(transport: WebTransport, path: string) {
+    const key = path.toLowerCase();
+    const existing = systemTables.get(key);
+    if (existing) return existing;
+    const pending = new Promise<readonly FsEntry[]>((resolve, reject) => {
+      void (async () => {
+        const rows: FsEntry[] = [];
+        try {
+          for await (const event of callServerStream(
+            transport,
+            subscribeDirectoryProc,
+            { path },
+            signal,
+          )) {
+            if (event.type === "closed") break;
+            if (event.type === "snapshot") {
+              rows.length = 0;
+              for (const row of event.rows) rows.push(row);
+              resolve(rows);
+            } else {
+              const changed = new Set(
+                [...event.removes, ...event.upserts].map((row) => row.name),
+              );
+              const kept = rows.filter((row) => !changed.has(row.name));
+              rows.length = 0;
+              for (const row of kept) rows.push(row);
+              for (const row of event.upserts) rows.push(row);
+            }
+          }
+          reject(
+            new Error(
+              "The system directory subscription ended before its snapshot.",
+            ),
+          );
+        } catch (error) {
+          reject(error);
+        } finally {
+          systemTables.delete(key);
+        }
+      })();
+    });
+    systemTables.set(key, pending);
+    return pending;
+  }
+
   async function directorySnapshot(
     transport: WebTransport,
     path: string,
     operationSignal: AbortSignal,
   ): Promise<readonly FsEntry[]> {
+    if (
+      native &&
+      operationSignal === signal &&
+      /^C:\\Windows\\(?:System32|Fonts)$/i.test(path)
+    )
+      return systemSnapshot(transport, path);
     let rows: readonly FsEntry[] | undefined;
     for await (const event of callServerStream(
       transport,
@@ -242,14 +297,26 @@ export function daemonFileSystem({
         if (!row) return;
         if (native && row.name !== name) {
           // Case-sensitive Windows directories may include a differently
-          // cased sibling. Confirm the requested folder with the daemon.
-          if (row.kind !== FsEntryKind.Directory)
-            throw new Error(
-              "The daemon did not verify the requested path's spelling.",
-            );
-          await directorySnapshot(transport, normalized, signal);
+          // cased sibling. Confirm the requested spelling with the daemon.
+          if (row.kind === FsEntryKind.File) {
+            // Open the spelling requested by the guest. A bounded read also
+            // verifies empty files without downloading the entire resource.
+            for await (const _chunk of callServerStream(
+              transport,
+              readFileProc,
+              { path: normalized, offset: 0, length: 1 },
+              signal,
+            )) {
+              // Drain the response so a terminal RPC failure is observed.
+            }
+          } else if (row.kind === FsEntryKind.Directory) {
+            await directorySnapshot(transport, normalized, signal);
+          }
         }
-        if (row.kind === FsEntryKind.File) return { kind: "file" };
+        if (row.kind === FsEntryKind.File)
+          return row.size === undefined
+            ? { kind: "file" }
+            : { kind: "file", size: row.size };
         if (row.kind === FsEntryKind.Directory) return { kind: "directory" };
         throw new Error("The daemon did not provide a file or directory kind.");
       } catch (error) {
@@ -294,6 +361,58 @@ export function daemonFileSystem({
         options.signal,
         signal,
       );
+    },
+    async probeRead(path) {
+      // System files already have a live directory entry. Verify that an
+      // actual open succeeds even when the directory itself is readable.
+      if (native && /^C:\\Windows\\(?:System32|Fonts)\\[^\\]+$/i.test(path)) {
+        const info = await this.stat!(path);
+        if (info?.kind === "file" && info.size !== undefined)
+          return (await this.readRange!(path, 0, 1)) === undefined
+            ? undefined
+            : info.size;
+      }
+      const data = await this.readFile(path);
+      return data instanceof Blob ? data.size : data?.byteLength;
+    },
+    async readRange(path, offset, count) {
+      signal.throwIfAborted();
+      const normalized = localWindowsPath(path);
+      if (!normalized || normalized.length === 3) return;
+      const writing = writes.get(normalized.toLowerCase());
+      if (writing) await writing.catch(() => {});
+      const transport = await webTransport();
+      try {
+        const hostPath = await resolvePath(transport, normalized, false);
+        if (!hostPath) return;
+        const parts: Uint8Array<ArrayBuffer>[] = [];
+        let total = 0;
+        for await (const chunk of callServerStream(
+          transport,
+          readFileProc,
+          { path: hostPath, offset, length: count },
+          signal,
+        )) {
+          if (
+            chunk.offset !== offset + total ||
+            chunk.bytes.length > count - total
+          )
+            throw new Error("Invalid file range from the daemon.");
+          total += chunk.bytes.length;
+          parts.push(new Uint8Array(chunk.bytes));
+        }
+        signal.throwIfAborted();
+        return parts.length === 1
+          ? parts[0].buffer
+          : new Blob(parts).arrayBuffer();
+      } catch (error) {
+        if (
+          error instanceof RpcError &&
+          ["notFound", "notFile", "notDirectory"].includes(error.code)
+        )
+          return;
+        throw error;
+      }
     },
     async readFile(path) {
       signal.throwIfAborted();
