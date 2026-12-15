@@ -16,7 +16,7 @@ import { ProcId } from "../../../../../../../../protocol/generated/rpc.ts";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
 import {
-  calculatorPackageName,
+  executePackageName,
   daemonFileSystem,
   executeGuestPath,
   localWindowsPath,
@@ -131,10 +131,26 @@ export function ExecuteViewer(props: {
           guestPath: path,
           workingDirectory: cwd,
           file,
+          canRename: info?.supportedProcIds.includes(ProcId.RenamePaths),
           webTransport: props.transport,
           signal,
         });
-        const owner = calculatorPackageName(
+        const registry =
+          localWindowsPath(daemonPath) &&
+          canRead &&
+          info?.supportedProcIds.includes(ProcId.QueryWindowsRegistryKey)
+            ? hostRegistry(transport, signal, {
+                write: info.supportedProcIds.includes(
+                  ProcId.WriteWindowsRegistryValue,
+                ),
+                mutate: info.supportedProcIds.includes(
+                  ProcId.MutateWindowsRegistryKey,
+                ),
+              })
+            : canRead || homeDirectory
+              ? daemonRegistry(transport, signal, homeDirectory, canRead)
+              : undefined;
+        const owner = executePackageName(
           path,
           packageFullName,
           packageSearchPaths,
@@ -149,6 +165,7 @@ export function ExecuteViewer(props: {
                 path,
                 owner,
                 packageSearchPaths,
+                registry ? { registry, signal } : undefined,
               )
             : undefined;
         signal.throwIfAborted();
@@ -164,21 +181,7 @@ export function ExecuteViewer(props: {
           },
           // Older Execute versions ignore the optional overrides.
           options: { dllSearch, apiSetSchema },
-          registry:
-            localWindowsPath(daemonPath) &&
-            canRead &&
-            info?.supportedProcIds.includes(ProcId.QueryWindowsRegistryKey)
-              ? hostRegistry(transport, signal, {
-                  write: info.supportedProcIds.includes(
-                    ProcId.WriteWindowsRegistryValue,
-                  ),
-                  mutate: info.supportedProcIds.includes(
-                    ProcId.MutateWindowsRegistryKey,
-                  ),
-                })
-              : canRead || homeDirectory
-                ? daemonRegistry(transport, signal, homeDirectory, canRead)
-                : undefined,
+          registry,
         });
       })().catch((error: unknown) => {
         if (!signal.aborted) {

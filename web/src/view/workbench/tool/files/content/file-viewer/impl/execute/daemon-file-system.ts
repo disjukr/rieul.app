@@ -2,12 +2,14 @@ import type { ExecuteFileSystem } from "@disjukr/execute";
 import {
   callClientStream,
   callServerStream,
+  callUnary,
   RpcError,
 } from "../../../../../../../../protocol/client.ts";
 import {
   type FsEntry,
   FsEntryKind,
   readFileProc,
+  renamePathsProc,
   subscribeDirectoryProc,
   writeFileProc,
   WriteFileMode,
@@ -48,24 +50,30 @@ export function executeGuestPath(daemonPath: string, name: string): string {
 
 // Older Apps tabs persisted the daemon's registered graph but omitted its
 // owner ID. Match the exact entry point within that graph, never a Files tab.
-export function calculatorPackageName(
+export function executePackageName(
   exe: string,
   registeredName?: string,
   roots?: readonly string[],
 ): string | undefined {
   const pattern =
-    /^Microsoft\.WindowsCalculator_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe$/i;
-  if (registeredName !== undefined)
-    return pattern.test(registeredName) ? registeredName : undefined;
+    /^Microsoft\.(WindowsCalculator|WindowsTerminal(?:Preview)?)_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe$/i;
   for (const root of roots ?? []) {
     const directory = localWindowsPath(root)?.replace(/\\+$/, "");
+    if (!directory) continue;
+    const name = directory.slice(directory.lastIndexOf("\\") + 1);
     if (
-      !directory ||
-      (directory + "\\CalculatorApp.exe").toLowerCase() !== exe.toLowerCase()
+      registeredName !== undefined &&
+      registeredName.toLowerCase() !== name.toLowerCase()
     )
       continue;
-    const name = directory.slice(directory.lastIndexOf("\\") + 1);
-    if (pattern.test(name)) return name;
+    const match = pattern.exec(name);
+    if (!match) continue;
+    const file =
+      match[1].toLowerCase() === "windowscalculator"
+        ? "CalculatorApp.exe"
+        : "WindowsTerminal.exe";
+    if ((directory + "\\" + file).toLowerCase() === exe.toLowerCase())
+      return name;
   }
 }
 
@@ -91,6 +99,7 @@ export function daemonFileSystem({
   guestPath,
   workingDirectory,
   file,
+  canRename,
   webTransport,
   signal,
 }: {
@@ -98,6 +107,7 @@ export function daemonFileSystem({
   guestPath: string;
   workingDirectory?: string;
   file: Blob;
+  canRename?: boolean;
   webTransport: () => Promise<WebTransport>;
   signal: AbortSignal;
 }): ExecuteFileSystem & Required<Pick<ExecuteFileSystem, "watchDirectory">> {
@@ -241,7 +251,8 @@ export function daemonFileSystem({
     }
   }
 
-  return {
+  const fs: ExecuteFileSystem &
+    Required<Pick<ExecuteFileSystem, "watchDirectory">> = {
     // Guest Shell32 verifies that the requested path is a directory before it
     // registers its watch. A directory snapshot is the daemon's source of truth.
     async stat(path, fields) {
@@ -326,6 +337,31 @@ export function daemonFileSystem({
           name &&
           error instanceof RpcError &&
           error.code === "notDirectory"
+        )
+          return;
+        throw error;
+      }
+    },
+    async listDirectory(path) {
+      signal.throwIfAborted();
+      const normalized = localWindowsPath(path);
+      if (!normalized) return;
+      const transport = await webTransport();
+      try {
+        const target = await resolvePath(
+          transport,
+          normalized,
+          false,
+          FsEntryKind.Directory,
+        );
+        if (!target) return;
+        const rows = await directorySnapshot(transport, target, signal);
+        signal.throwIfAborted();
+        return rows.map((row) => row.name).filter(isGuestPathPart);
+      } catch (error) {
+        if (
+          error instanceof RpcError &&
+          (error.code === "notFound" || error.code === "notDirectory")
         )
           return;
         throw error;
@@ -517,6 +553,49 @@ export function daemonFileSystem({
       }
     },
   };
+  if (native && canRename) {
+    // The Windows daemon uses fs::rename, which may replace a destination.
+    // Only issue it when the guest explicitly asked for that behavior.
+    fs.moveFile = async (source, destination, replaceExisting) => {
+      signal.throwIfAborted();
+      const from = localWindowsPath(source);
+      const to = localWindowsPath(destination);
+      if (!from || !to || from.length === 3 || to.length === 3) return "denied";
+      if (from[0] !== to[0]) return "notSameDevice";
+      if (!replaceExisting) return "denied";
+      const keys = [from.toLowerCase(), to.toLowerCase()];
+      await Promise.all(keys.map((key) => writes.get(key)?.catch(() => {})));
+      const item = await fs.stat!(from);
+      if (!item) return "missing";
+      if (item.kind !== "file") return "denied";
+      const transport = await webTransport();
+      signal.throwIfAborted();
+      const { results } = await callUnary(transport, renamePathsProc, {
+        ops: [{ from, to }],
+      });
+      const result = results[0];
+      if (results.length !== 1 || result?.index !== 0)
+        throw Error("Unexpected daemon rename response.");
+      if (result.type === "failed") {
+        switch (result.error.type) {
+          case "alreadyExists":
+            return "exists";
+          case "notFound":
+            return (await fs.stat!(from)) ? "missingParent" : "missing";
+          case "notDirectory":
+            return "missingParent";
+          default:
+            return "denied";
+        }
+      }
+      for (const key of keys) {
+        if (key === initialPath) initialFile = undefined;
+        reads.delete(key);
+      }
+      return "moved";
+    };
+  }
+  return fs;
 }
 
 function daemonParent(path: string): string | undefined {

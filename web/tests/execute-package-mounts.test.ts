@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { decodeCbor, encodeCbor } from "../src/protocol/cbor.ts";
 import {
   decodeReadFileReqValue,
+  decodeRenamePathsReqValue,
+  decodeSubscribeDirectoryReqValue,
+  encodeBulkMutationResValue,
   encodeDirectoryTableEventValue,
   FsEntryKind,
   decodeWriteFileReqValue,
@@ -19,7 +22,7 @@ import {
   ReqResMessageKind,
 } from "../src/protocol/wire.ts";
 import {
-  calculatorPackageName,
+  executePackageName,
   daemonFileSystem,
   executeGuestPath,
   localWindowsPath,
@@ -70,6 +73,7 @@ test("uses the host EXE, cwd and ordered package paths verbatim on Windows", () 
 test("reads native System32 and writes the original path through Files, without an overlay", async () => {
   const reads: string[] = [];
   const chunks: number[] = [];
+  const moves: { from: string; to: string }[] = [];
   const windowsDll = "C:\\Windows\\System32\\combase.dll";
   const data = "D:\\Data\\new.bin";
   const exe = app + "\\app.exe";
@@ -101,21 +105,46 @@ test("reads native System32 and writes the original path through Files, without 
             const [{ kind, procId, payload }] =
               decodeReqResMessageSequence(bytes);
             const request = decodeCbor(payload!);
+            if (procId === ProcId.RenamePaths) {
+              const { ops } = decodeRenamePathsReqValue(request);
+              moves.push(...ops);
+              finish({
+                kind: ReqResMessageKind.ResponseUnaryOk,
+                payload: encodeCbor(
+                  encodeBulkMutationResValue({
+                    results: [{ type: "ok", index: 0 }],
+                  }),
+                ),
+              });
+              return;
+            }
             if (procId === ProcId.SubscribeDirectory) {
+              const { path } = decodeSubscribeDirectoryReqValue(request);
               finish({
                 kind: ReqResMessageKind.ResponseStreamStart,
                 payload: encodeCbor(
                   encodeDirectoryTableEventValue({
                     type: "snapshot",
-                    rows: [
-                      {
-                        name: "combase.dll",
-                        path: windowsDll,
-                        kind: FsEntryKind.File,
-                        readonly: true,
-                        size: 7,
-                      },
-                    ],
+                    rows:
+                      path === "D:\\Data"
+                        ? [
+                            {
+                              name: "new.bin",
+                              path: data,
+                              kind: FsEntryKind.File,
+                              readonly: false,
+                              size: 11,
+                            },
+                          ]
+                        : [
+                            {
+                              name: "combase.dll",
+                              path: windowsDll,
+                              kind: FsEntryKind.File,
+                              readonly: true,
+                              size: 7,
+                            },
+                          ],
                   }),
                 ),
               });
@@ -198,6 +227,7 @@ test("reads native System32 and writes the original path through Files, without 
   const fs = daemonFileSystem({
     daemonPath: exe,
     guestPath: exe,
+    canRename: true,
     file: new Blob(["initial-executable"]),
     webTransport: async () => transport,
     signal: new AbortController().signal,
@@ -209,6 +239,8 @@ test("reads native System32 and writes the original path through Files, without 
       : content && new TextDecoder().decode(content);
   }
   assert.equal(await readText(exe), "initial-executable");
+  assert.deepEqual(await fs.listDirectory!("D:\\Data"), ["new.bin"]);
+  assert.equal(await fs.listDirectory!("relative"), undefined);
   assert.equal(await readText(exe), "live-executable");
   assert.equal(await readText(windowsDll), "runtime");
   assert.equal(await fs.readFile(data), undefined);
@@ -235,19 +267,51 @@ test("reads native System32 and writes the original path through Files, without 
     new TextDecoder().decode(await fs.readRange!(windowsDll, 2, 3)),
     "nti",
   );
+  const to = "D:\\Data\\settings.json";
+  assert.equal(await fs.moveFile!(data, to, false), "denied");
+  assert.equal(await fs.moveFile!(data, windowsDll, true), "notSameDevice");
+  assert.equal(await fs.moveFile!(data, "D:\\..\\target", true), "denied");
+  assert.equal(await fs.moveFile!(to, data, true), "missing");
+  assert.deepEqual(moves, []);
+  assert.equal(await fs.moveFile!(data, to, true), "moved");
+  assert.deepEqual(moves, [{ from: data, to }]);
 });
 
 test("restores Calculator identity only from a matching Apps package graph", () => {
   const name = "Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe";
   const root = "C:\\Program Files\\WindowsApps\\" + name;
   const exe = root + "\\CalculatorApp.exe";
-  assert.equal(calculatorPackageName(exe, undefined, [first, root]), name);
-  assert.equal(calculatorPackageName(exe, name, [root]), name);
-  assert.equal(calculatorPackageName(exe), undefined);
-  assert.equal(calculatorPackageName(exe, "Other", [root]), undefined);
-  assert.equal(calculatorPackageName(exe, undefined, [first]), undefined);
+  assert.equal(executePackageName(exe, undefined, [first, root]), name);
+  assert.equal(executePackageName(exe, name, [root]), name);
+  assert.equal(executePackageName(exe), undefined);
+  assert.equal(executePackageName(exe, "Other", [root]), undefined);
+  assert.equal(executePackageName(exe, undefined, [first]), undefined);
   assert.equal(
-    calculatorPackageName(root + "\\other.exe", undefined, [root]),
+    executePackageName(root + "\\other.exe", undefined, [root]),
     undefined,
   );
+});
+
+test("preserves Terminal identity only for its registered Apps entry", () => {
+  for (const suffix of ["", "Preview"]) {
+    const name =
+      "Microsoft.WindowsTerminal" + suffix + "_1.25.3131.0_x64__8wekyb3d8bbwe";
+    const root = "D:\\WindowsApps\\" + name;
+    const exe = root + "\\WindowsTerminal.exe";
+    const paths = [first, root + "\\", second];
+    assert.equal(executePackageName(exe, name, paths), name);
+    assert.equal(executePackageName(exe.toLowerCase(), undefined, paths), name);
+    assert.equal(executePackageName(exe, "Other", paths), undefined);
+    assert.equal(executePackageName(exe, name), undefined);
+    assert.equal(executePackageName(exe, name, [first]), undefined);
+    assert.equal(
+      executePackageName(root + "\\OpenConsole.exe", name, paths),
+      undefined,
+    );
+    const wrong = root.replace("8wekyb3d8bbwe", "other00000000");
+    assert.equal(
+      executePackageName(wrong + "\\WindowsTerminal.exe", undefined, [wrong]),
+      undefined,
+    );
+  }
 });
