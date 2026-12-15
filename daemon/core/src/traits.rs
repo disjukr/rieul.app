@@ -2,9 +2,10 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::generated::rpc::{
-    MutateWindowsRegistryKeyReq, QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq,
-    ReadWindowsRegistryValuesRes, WindowsPackageContext, WindowsRegistryEntry,
-    WindowsRegistryError, WindowsRegistryMutationResult, WriteWindowsRegistryValueReq,
+    MutateWindowsRegistryKeyReq, QueryWindowsFileInfoReq, QueryWindowsRegistryKeyReq,
+    ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsFileError, WindowsFileInfo,
+    WindowsPackageContext, WindowsRegistryEntry, WindowsRegistryError,
+    WindowsRegistryMutationResult, WriteWindowsRegistryValueReq,
 };
 use crate::rpc::{
     CreateNodeOp, DeleteMode, FsEntry, ProcessModuleInfo, ProcessResourceInUseInfo,
@@ -14,6 +15,12 @@ use crate::rpc::{
 
 pub type BoxFutureResult<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, ServiceError>> + Send + 'a>>;
+
+/// A full Windows path in UTF-8 plus both CBOR envelopes.
+pub const MAX_WINDOWS_FILE_REQUEST: usize = 32_767 * 3 + 128;
+
+pub type WindowsFileFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, WindowsFileError>> + Send + 'a>>;
 
 pub type WindowsRegistryFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, WindowsRegistryError>> + Send + 'a>>;
@@ -69,6 +76,23 @@ pub trait FileService: Send + Sync {
     /// Returns whether the accessible native path is a directory.
     fn inspect_app_path(&self, _user: String, _path: String) -> BoxFutureResult<'_, bool> {
         Box::pin(async { Err(ServiceError::Unsupported) })
+    }
+    fn query_windows_file_info(
+        &self,
+        _request: QueryWindowsFileInfoReq,
+    ) -> WindowsFileFuture<'_, WindowsFileInfo> {
+        Box::pin(async {
+            Err(WindowsFileError::Failed {
+                message: "Native Windows file queries are unavailable.".into(),
+            })
+        })
+    }
+    fn create_windows_directory(&self, _path: String) -> WindowsFileFuture<'_, ()> {
+        Box::pin(async {
+            Err(WindowsFileError::Failed {
+                message: "Native Windows directory creation is unavailable.".into(),
+            })
+        })
     }
     fn query_windows_registry_key(
         &self,

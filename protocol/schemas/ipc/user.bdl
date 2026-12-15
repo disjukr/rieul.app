@@ -365,3 +365,40 @@ union UserWindowsRegistryRes {
     error: bytes,
   ),
 }
+
+@ description
+| Execute native file queries and non-recursive directory creation under
+| the active Windows user's token. Payloads use the public CBOR schema.
+@ id - 19
+@ stream - unary
+@ server - user
+@ client - system
+proc OperateUserWindowsFile = UserWindowsFileReq -> UserWindowsFileRes throws IpcProcError
+
+union UserWindowsFileReq {
+  @ id - 1
+  QueryInfo(
+    @ id - 1
+    request: bytes,
+  ),
+  @ id - 2
+  CreateDirectory(
+    @ id - 1
+    path: string,
+  ),
+}
+
+union UserWindowsFileRes {
+  @ id - 1
+  Info(
+    @ id - 1
+    result: bytes,
+  ),
+  @ id - 2
+  Created(),
+  @ id - 3
+  Failed(
+    @ id - 1
+    error: bytes,
+  ),
+}

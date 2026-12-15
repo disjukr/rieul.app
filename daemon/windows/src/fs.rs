@@ -8,10 +8,10 @@ use rieul_daemon_core::generated::ipc::{
     UserWindowsRegistryRes,
 };
 use rieul_daemon_core::generated::rpc::{
-    AppEntry, AppsList, MutateWindowsRegistryKeyReq, QueryWindowsRegistryKeyReq,
-    ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsPackageContext,
-    WindowsRegistryEntry, WindowsRegistryError, WindowsRegistryMutationResult,
-    WriteWindowsRegistryValueReq,
+    AppEntry, AppsList, MutateWindowsRegistryKeyReq, QueryWindowsFileInfoReq,
+    QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
+    WindowsFileInfo, WindowsPackageContext, WindowsRegistryEntry, WindowsRegistryError,
+    WindowsRegistryMutationResult, WriteWindowsRegistryValueReq,
 };
 use rieul_daemon_core::rpc::{
     CreateNodeOp, CreateNodeSpec, DeleteMode, FsEntry, FsEntryKind, TrashItem as RpcTrashItem,
@@ -19,8 +19,8 @@ use rieul_daemon_core::rpc::{
     WriteFileResult, WriteFileStart, MAX_U53,
 };
 use rieul_daemon_core::traits::{
-    BoxFutureResult, FileService, ReadFileSource, ServiceError, WindowsRegistryFuture,
-    WriteFileChunkSource,
+    BoxFutureResult, FileService, ReadFileSource, ServiceError, WindowsFileFuture,
+    WindowsRegistryFuture, WriteFileChunkSource,
 };
 use rieul_daemon_core::windows_registry::{validate_batch, validate_write, MAX_REQUEST_BYTES};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -32,6 +32,8 @@ use windows::{
         UI::Shell::GetUserProfileDirectoryW,
     },
 };
+
+pub(crate) mod windows_file;
 
 #[derive(Debug, Clone)]
 pub struct WindowsFileService {
@@ -156,6 +158,17 @@ impl FileService for WindowsFileService {
                 _ => Err(ServiceError::PermissionDenied),
             }
         })
+    }
+
+    fn query_windows_file_info(
+        &self,
+        request: QueryWindowsFileInfoReq,
+    ) -> WindowsFileFuture<'_, WindowsFileInfo> {
+        Box::pin(windows_file::query(&self.profile, request))
+    }
+
+    fn create_windows_directory(&self, path: String) -> WindowsFileFuture<'_, ()> {
+        Box::pin(windows_file::create_directory(&self.profile, path))
     }
 
     fn query_windows_registry_key(

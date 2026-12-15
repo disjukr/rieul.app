@@ -133,6 +133,8 @@ export enum ProcId {
   GetWindowsApiSetSchema = 130,
   QueryWindowsRegistryKey = 131,
   MutateWindowsRegistryKey = 132,
+  QueryWindowsFileInfo = 133,
+  CreateWindowsDirectory = 134,
 }
 
 export enum WindowsRegistryHive {
@@ -231,6 +233,40 @@ export type WindowsRegistryMutationResult =
   | { type: "opened" }
   | { type: "deleted" }
   | { type: "hasSubkeys" }
+;
+
+export interface CreateWindowsDirectoryReq {
+  path: string;
+}
+
+export interface QueryWindowsFileInfoReq {
+  path: string;
+  query: WindowsFileQuery;
+}
+
+export enum WindowsFileQuery {
+  Attributes = 1,
+  Readable = 2,
+  DriveType = 3,
+  SecurityZone = 4,
+}
+
+export interface WindowsFileInfo {
+  directory: boolean;
+  size?: number;
+  attributes?: number;
+  driveType?: number;
+  securityZone?: number;
+}
+
+export type WindowsFileError =
+  | { type: "failed"; message: string }
+  | { type: "permissionDenied"; message: string }
+  | { type: "notFound"; message: string }
+  | { type: "notFile"; message: string }
+  | { type: "invalidPath"; message: string }
+  | { type: "alreadyExists"; message: string }
+  | { type: "notDirectory"; message: string }
 ;
 
 export interface GetWindowsApiSetSchemaRes {
@@ -4253,6 +4289,30 @@ export const mutateWindowsRegistryKeyProc: ProcCodec<MutateWindowsRegistryKeyReq
   decodeError: decodeWindowsRegistryErrorValue,
 };
 
+export const queryWindowsFileInfoProc: ProcCodec<QueryWindowsFileInfoReq, WindowsFileInfo, WindowsFileError> = {
+  id: ProcId.QueryWindowsFileInfo,
+  name: "QueryWindowsFileInfo",
+  stream: "unary",
+  requestType: "QueryWindowsFileInfoReq",
+  responseType: "WindowsFileInfo",
+  errorType: "WindowsFileError",
+  encodeRequest: encodeQueryWindowsFileInfoReqValue,
+  decodeResponse: decodeWindowsFileInfoValue,
+  decodeError: decodeWindowsFileErrorValue,
+};
+
+export const createWindowsDirectoryProc: ProcCodec<CreateWindowsDirectoryReq, undefined, WindowsFileError> = {
+  id: ProcId.CreateWindowsDirectory,
+  name: "CreateWindowsDirectory",
+  stream: "unary",
+  requestType: "CreateWindowsDirectoryReq",
+  responseType: "void",
+  errorType: "WindowsFileError",
+  encodeRequest: encodeCreateWindowsDirectoryReqValue,
+  decodeResponse: decodeVoidValue,
+  decodeError: decodeWindowsFileErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4384,6 +4444,8 @@ export const procs = {
   [ProcId.GetWindowsApiSetSchema]: getWindowsApiSetSchemaProc,
   [ProcId.QueryWindowsRegistryKey]: queryWindowsRegistryKeyProc,
   [ProcId.MutateWindowsRegistryKey]: mutateWindowsRegistryKeyProc,
+  [ProcId.QueryWindowsFileInfo]: queryWindowsFileInfoProc,
+  [ProcId.CreateWindowsDirectory]: createWindowsDirectoryProc,
 } as const;
 
 export function encodeWindowsRegistryHiveValue(value: WindowsRegistryHive): CborValue {
@@ -4842,6 +4904,147 @@ export function decodeWindowsRegistryMutationResultValue(value: CborValue): Wind
       };
   }
   throw new Error(`unknown WindowsRegistryMutationResult variant ${variantId}`);
+}
+
+export function encodeCreateWindowsDirectoryReqValue(value: CreateWindowsDirectoryReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.path, "CreateWindowsDirectoryReq.path")));
+  return fields;
+}
+
+export function decodeCreateWindowsDirectoryReqValue(value: CborValue): CreateWindowsDirectoryReq {
+  const fields = expectMap(value);
+  return {
+    path: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+  };
+}
+
+export function encodeQueryWindowsFileInfoReqValue(value: QueryWindowsFileInfoReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.path, "QueryWindowsFileInfoReq.path")));
+  fields.set(2, encodeWindowsFileQueryValue(required(value.query, "QueryWindowsFileInfoReq.query")));
+  return fields;
+}
+
+export function decodeQueryWindowsFileInfoReqValue(value: CborValue): QueryWindowsFileInfoReq {
+  const fields = expectMap(value);
+  return {
+    path: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    query: fieldOrDefault(fields.get(2), (value) => decodeWindowsFileQueryValue(value), () => WindowsFileQuery.Attributes),
+  };
+}
+
+export function encodeWindowsFileQueryValue(value: WindowsFileQuery): CborValue {
+  return integer(value);
+}
+
+export function decodeWindowsFileQueryValue(value: CborValue): WindowsFileQuery {
+  const id = integer(value);
+  if (![1, 2, 3, 4].includes(id)) throw new Error(`unknown WindowsFileQuery variant ${id}`);
+  return id as WindowsFileQuery;
+}
+
+export function encodeWindowsFileInfoValue(value: WindowsFileInfo): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, bool(required(value.directory, "WindowsFileInfo.directory")));
+  if (value.size !== undefined) fields.set(2, u53(value.size));
+  if (value.attributes !== undefined) fields.set(3, u53(value.attributes));
+  if (value.driveType !== undefined) fields.set(4, u53(value.driveType));
+  if (value.securityZone !== undefined) fields.set(5, u53(value.securityZone));
+  return fields;
+}
+
+export function decodeWindowsFileInfoValue(value: CborValue): WindowsFileInfo {
+  const fields = expectMap(value);
+  return {
+    directory: fieldOrDefault(fields.get(1), (value) => boolValue(value), () => false),
+    size: optionalField(fields.get(2), (value) => integer(value)),
+    attributes: optionalField(fields.get(3), (value) => integer(value)),
+    driveType: optionalField(fields.get(4), (value) => integer(value)),
+    securityZone: optionalField(fields.get(5), (value) => integer(value)),
+  };
+}
+
+export function encodeWindowsFileErrorValue(value: WindowsFileError): CborValue {
+  switch (value.type) {
+    case "failed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsFileError.Failed.message")));
+      return [0, fields];
+    }
+    case "permissionDenied": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsFileError.PermissionDenied.message")));
+      return [1, fields];
+    }
+    case "notFound": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsFileError.NotFound.message")));
+      return [2, fields];
+    }
+    case "notFile": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsFileError.NotFile.message")));
+      return [3, fields];
+    }
+    case "invalidPath": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsFileError.InvalidPath.message")));
+      return [4, fields];
+    }
+    case "alreadyExists": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsFileError.AlreadyExists.message")));
+      return [5, fields];
+    }
+    case "notDirectory": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "WindowsFileError.NotDirectory.message")));
+      return [6, fields];
+    }
+  }
+}
+
+export function decodeWindowsFileErrorValue(value: CborValue): WindowsFileError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 0:
+      return {
+        type: "failed",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 1:
+      return {
+        type: "permissionDenied",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 2:
+      return {
+        type: "notFound",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 3:
+      return {
+        type: "notFile",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 4:
+      return {
+        type: "invalidPath",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 5:
+      return {
+        type: "alreadyExists",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 6:
+      return {
+        type: "notDirectory",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown WindowsFileError variant ${variantId}`);
 }
 
 export function encodeGetWindowsApiSetSchemaResValue(value: GetWindowsApiSetSchemaRes): CborValue {
@@ -15437,6 +15640,32 @@ function defaultWindowsRegistryMutation(): WindowsRegistryMutation {
 function defaultWindowsRegistryMutationResult(): WindowsRegistryMutationResult {
   return {
     type: "created",
+  };
+}
+
+function defaultCreateWindowsDirectoryReq(): CreateWindowsDirectoryReq {
+  return {
+    path: "",
+  };
+}
+
+function defaultQueryWindowsFileInfoReq(): QueryWindowsFileInfoReq {
+  return {
+    path: "",
+    query: WindowsFileQuery.Attributes,
+  };
+}
+
+function defaultWindowsFileInfo(): WindowsFileInfo {
+  return {
+    directory: false,
+  };
+}
+
+function defaultWindowsFileError(): WindowsFileError {
+  return {
+    type: "failed",
+    message: "",
   };
 }
 

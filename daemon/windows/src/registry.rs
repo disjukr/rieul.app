@@ -181,18 +181,6 @@ fn write_value(request: WriteWindowsRegistryValueReq) -> Result<(), WindowsRegis
     }
 }
 
-fn registry_scope_allowed(active: Option<u32>, current: Option<u32>, local_system: bool) -> bool {
-    !local_system && current.is_some_and(|id| id != 0 && Some(id) == active)
-}
-
-fn active_user() -> bool {
-    registry_scope_allowed(
-        crate::terminal_ipc::active_console_session_id().ok(),
-        crate::terminal_ipc::current_process_session_id().ok(),
-        crate::terminal_ipc::running_as_local_system().unwrap_or(true),
-    )
-}
-
 fn mutate_key(
     request: MutateWindowsRegistryKeyReq,
 ) -> Result<rieul_daemon_core::generated::rpc::WindowsRegistryMutationResult, WindowsRegistryError>
@@ -478,14 +466,16 @@ pub(crate) async fn operate_as_active_user(
     request: UserWindowsRegistryReq,
 ) -> UserWindowsRegistryRes {
     let result = tokio::task::spawn_blocking(move || {
-        if !active_user() {
+        if !crate::terminal_ipc::active_user() {
             return Err(WindowsRegistryError::Unavailable {
                 message: "No active Windows registry user is available.".into(),
             });
         }
         let result = respond(request);
         // Suppress data from a previous active user, but report completed writes accurately.
-        if matches!(&result, Ok(UserWindowsRegistryRes::ReadValues { .. })) && !active_user() {
+        if matches!(&result, Ok(UserWindowsRegistryRes::ReadValues { .. }))
+            && !crate::terminal_ipc::active_user()
+        {
             return Err(WindowsRegistryError::Unavailable {
                 message: "No active Windows registry user is available.".into(),
             });
@@ -709,16 +699,6 @@ mod tests {
             query(Query::Value { index: 1 << 32 }),
             Err(WindowsRegistryError::Invalid { .. })
         ));
-    }
-
-    #[test]
-    fn registry_scope_fails_closed_without_an_active_non_system_user() {
-        assert!(registry_scope_allowed(Some(7), Some(7), false));
-        assert!(!registry_scope_allowed(None, Some(7), false));
-        assert!(!registry_scope_allowed(Some(8), Some(7), false));
-        assert!(!registry_scope_allowed(Some(7), Some(7), true));
-        assert!(!registry_scope_allowed(Some(0), Some(0), false));
-        assert!(!registry_scope_allowed(Some(7), None, false));
     }
 
     #[test]

@@ -139,6 +139,8 @@ import {
   getWindowsApiSetSchemaProc,
   queryWindowsRegistryKeyProc,
   mutateWindowsRegistryKeyProc,
+  queryWindowsFileInfoProc,
+  createWindowsDirectoryProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -200,6 +202,7 @@ import type {
   CreateNodesReq,
   CreateScheduleReq,
   CreateTerminalSessionReq,
+  CreateWindowsDirectoryReq,
   DaemonEnvironment,
   DaemonInfo,
   DeleteAgentSessionReq,
@@ -249,6 +252,7 @@ import type {
   ProcessResourcesInUseTableEvent,
   ProcessSocketsInUseTableEvent,
   PurgeTrashItemsReq,
+  QueryWindowsFileInfoReq,
   QueryWindowsRegistryKeyReq,
   ReadAgentTerminalOutputReq,
   ReadClusterHistoryReq,
@@ -312,6 +316,7 @@ import type {
   UpdateScheduleReq,
   UpdateStatus,
   WindowDetailEvent,
+  WindowsFileInfo,
   WindowsRegistryEntry,
   WindowsRegistryMutationResult,
   WindowsRegistryValue,
@@ -841,4 +846,12 @@ export function queryWindowsRegistryKey(transport: WebTransport, request: QueryW
 
 export function mutateWindowsRegistryKey(transport: WebTransport, request: MutateWindowsRegistryKeyReq): Promise<WindowsRegistryMutationResult> {
   return callUnary(transport, mutateWindowsRegistryKeyProc, request);
+}
+
+export function queryWindowsFileInfo(transport: WebTransport, request: QueryWindowsFileInfoReq): Promise<WindowsFileInfo> {
+  return callUnary(transport, queryWindowsFileInfoProc, request);
+}
+
+export function createWindowsDirectory(transport: WebTransport, request: CreateWindowsDirectoryReq): Promise<undefined> {
+  return callUnary(transport, createWindowsDirectoryProc, request);
 }

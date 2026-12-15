@@ -1,0 +1,109 @@
+# standard - rieul-rpc
+# description
+| Native file operations for paired Windows clients, executed by the active
+| user helper. Paths are absolute DOS drive paths, without device paths,
+| server shares, alternate data streams, or dot components.
+
+@ description
+| Query one entry without listing its parent or transferring its contents.
+| Readable opens the file for reading and reports its size from that handle.
+| SecurityZone asks Windows to evaluate the file including its saved origin.
+| DriveType takes a drive root and returns the GetDriveTypeW code.
+@ id - 133
+@ stream - unary
+proc QueryWindowsFileInfo = QueryWindowsFileInfoReq -> WindowsFileInfo throws WindowsFileError
+
+@ description
+| Atomically create exactly one directory in the active user's context.
+| A missing parent and an existing destination are distinct errors.
+@ id - 134
+@ stream - unary
+proc CreateWindowsDirectory = CreateWindowsDirectoryReq -> void throws WindowsFileError
+
+struct CreateWindowsDirectoryReq {
+  @ id - 1
+  path: string,
+}
+
+struct QueryWindowsFileInfoReq {
+  @ id - 1
+  path: string,
+
+  @ id - 2
+  query: WindowsFileQuery,
+}
+
+enum WindowsFileQuery {
+  @ id - 1
+  Attributes,
+
+  @ id - 2
+  Readable,
+
+  @ id - 3
+  DriveType,
+
+  @ id - 4
+  SecurityZone,
+}
+
+struct WindowsFileInfo {
+  @ id - 1
+  directory: bool,
+
+  @ id - 2
+  size?: u53,
+
+  @ id - 3
+  attributes?: u53,
+
+  @ id - 4
+  driveType?: u53,
+
+  @ id - 5
+  securityZone?: u53,
+}
+
+union WindowsFileError {
+  @ id - 0
+  Failed(
+    @ id - 1
+    message: string,
+  ),
+
+  @ id - 1
+  PermissionDenied(
+    @ id - 1
+    message: string,
+  ),
+
+  @ id - 2
+  NotFound(
+    @ id - 1
+    message: string,
+  ),
+
+  @ id - 3
+  NotFile(
+    @ id - 1
+    message: string,
+  ),
+
+  @ id - 4
+  InvalidPath(
+    @ id - 1
+    message: string,
+  ),
+
+  @ id - 5
+  AlreadyExists(
+    @ id - 1
+    message: string,
+  ),
+
+  @ id - 6
+  NotDirectory(
+    @ id - 1
+    message: string,
+  ),
+}

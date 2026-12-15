@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
 use rieul_daemon_core::generated::ipc::{
-    ReadUserAppsReq, ReadUserAppsRes, UserTrashRequest, UserTrashResponse,
-    UserWindowsRegistryReq, UserWindowsRegistryRes,
+    ReadUserAppsReq, ReadUserAppsRes, UserTrashRequest, UserTrashResponse, UserWindowsFileReq,
+    UserWindowsFileRes, UserWindowsRegistryReq, UserWindowsRegistryRes,
 };
 use rieul_daemon_core::ipc::{
     IpcProcError, ProcId, SnapshotUserTerminalShellsRes, SnapshotWindowsRes,
@@ -74,6 +74,18 @@ pub fn user_pipe_name(profile_id: &str, session_id: u32) -> String {
     format!(r"\\.\pipe\rieul-user-profile-{profile_id}-session-{session_id}")
 }
 
+fn user_scope_allowed(active: Option<u32>, current: Option<u32>, local_system: bool) -> bool {
+    !local_system && current.is_some_and(|id| id != 0 && Some(id) == active)
+}
+
+pub(crate) fn active_user() -> bool {
+    user_scope_allowed(
+        active_console_session_id().ok(),
+        current_process_session_id().ok(),
+        running_as_local_system().unwrap_or(true),
+    )
+}
+
 pub fn active_console_session_id() -> Result<u32> {
     let mut sessions: *mut WTS_SESSION_INFOW = std::ptr::null_mut();
     let mut count = 0;
@@ -126,6 +138,7 @@ pub async fn run_user_ipc_server(profile_id: String, shell_integration_dir: Path
                 ProcId::HostUserTerminal.as_u64(),
                 ProcId::OperateUserTrash.as_u64(),
                 ProcId::ReadUserApps.as_u64(),
+                ProcId::OperateUserWindowsFile.as_u64(),
                 ProcId::OperateUserWindowsRegistry.as_u64(),
             ],
         },
@@ -213,6 +226,24 @@ async fn handle_user_unary<W: AsyncWrite + Unpin>(
     context: &UserProcessServerContext,
     writer: &mut W,
 ) -> Result<()> {
+    if ProcId::from_u64(proc_id) == Some(ProcId::OperateUserWindowsFile) {
+        let request = payload
+            .as_deref()
+            .filter(|bytes| bytes.len() <= rieul_daemon_core::traits::MAX_WINDOWS_FILE_REQUEST)
+            .and_then(|bytes| UserWindowsFileReq::decode(bytes).ok());
+        let Some(request) = request else {
+            return write_unary_error(
+                writer,
+                stream_id,
+                IpcProcError::Rejected {
+                    message: "Invalid native file request".into(),
+                },
+            )
+            .await;
+        };
+        let response = crate::fs::windows_file::operate_as_active_user(request).await;
+        return write_user_unary_response(writer, stream_id, response.encode()).await;
+    }
     if ProcId::from_u64(proc_id) == Some(ProcId::OperateUserWindowsRegistry) {
         let request = payload
             .as_deref()
@@ -939,6 +970,21 @@ pub(crate) async fn call_user_apps(
     ReadUserAppsRes::decode(&bytes).map_err(operation_failed)
 }
 
+pub(crate) async fn call_user_windows_file(
+    profile: &str,
+    request: UserWindowsFileReq,
+) -> Result<UserWindowsFileRes, ServiceError> {
+    let discard_after_session_change = matches!(&request, UserWindowsFileReq::QueryInfo { .. });
+    let bytes = call_active_user_request(
+        profile,
+        ProcId::OperateUserWindowsFile,
+        request.encode(),
+        discard_after_session_change,
+    )
+    .await?;
+    UserWindowsFileRes::decode(&bytes).map_err(operation_failed)
+}
+
 pub(crate) async fn call_user_windows_registry(
     profile: &str,
     request: UserWindowsRegistryReq,
@@ -1472,6 +1518,16 @@ fn operation_failed(error: impl std::fmt::Display) -> ServiceError {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn active_user_scope_fails_closed_without_an_active_non_system_user() {
+        assert!(user_scope_allowed(Some(7), Some(7), false));
+        assert!(!user_scope_allowed(None, Some(7), false));
+        assert!(!user_scope_allowed(Some(8), Some(7), false));
+        assert!(!user_scope_allowed(Some(7), Some(7), true));
+        assert!(!user_scope_allowed(Some(0), Some(0), false));
+        assert!(!user_scope_allowed(Some(7), None, false));
+    }
 
     #[test]
     fn user_pipe_is_profile_and_session_scoped() {

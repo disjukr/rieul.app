@@ -107,11 +107,11 @@ const rustBaseline = {
   // Additive Windows registry access and streaming file range batches.
   // Additive Windows API Set schema read at ID 130.
   // Windows registry metadata, enumeration and mutation at IDs 131 and 132.
-  rpc: "0c92fcdd7f8e9b209a1bc7487f63209d6e6b620de462dff7f51420faea483879",
+  rpc: "d74379adc54ae9b0971fe4220b27ba5d04f661508d23d616bb2e3a7f1698c064",
   // Additive user-session Recycle Bin and Apps procedures at IDs 16 and 17.
   // Additive active-user Windows registry operation at ID 18.
   // User-session registry key queries and mutations.
-  ipc: "dc43db3235f84695603519e67a9835fd3b649c43daed95ca26a0058438175f04",
+  ipc: "8008aac7bbdffd7b97384b9e01d931b71be3d4f360599cc1141efcf362509916",
 };
 for (const [schema, hash] of Object.entries(rustBaseline))
   test(`Node Rust codegen preserves ${schema} baseline and is deterministic`, async () =>

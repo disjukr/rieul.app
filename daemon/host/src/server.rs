@@ -4,6 +4,8 @@ mod cluster_rpc;
 mod apps_rpc;
 #[cfg(any(windows, test))]
 mod windows_api_set;
+#[cfg(windows)]
+mod windows_file_rpc;
 #[cfg(any(windows, test))]
 mod windows_registry_rpc;
 #[cfg(any(windows, target_os = "macos"))]
@@ -1354,6 +1356,8 @@ fn build_rpc_handlers(
     #[cfg(windows)]
     {
         handlers = handlers
+            .query_windows_file_info(HostRpcHandler::query_windows_file_info_rpc)
+            .create_windows_directory(HostRpcHandler::create_windows_directory_rpc)
             .get_windows_api_set_schema(HostRpcHandler::get_windows_api_set_schema_rpc)
             .read_windows_registry_value(HostRpcHandler::read_windows_registry_value_rpc)
             .write_windows_registry_value(HostRpcHandler::write_windows_registry_value_rpc)
@@ -4632,6 +4636,19 @@ async fn dispatch_unary_rpc(
             proc_id,
             RpcErrorCode::BadMessage,
             "ResolveHost request exceeds size or nesting limits",
+        )]);
+    }
+    if matches!(
+        ProcId::from_u64(proc_id),
+        Some(ProcId::QueryWindowsFileInfo | ProcId::CreateWindowsDirectory)
+    ) && payload.as_deref().is_some_and(|bytes| {
+        bytes.len() > rieul_daemon_core::traits::MAX_WINDOWS_FILE_REQUEST
+            || !cluster_rpc::bounded_payload(bytes)
+    }) {
+        return Ok(vec![generic_error_message(
+            proc_id,
+            RpcErrorCode::BadMessage,
+            "Native file request exceeds size or nesting limits",
         )]);
     }
     if matches!(
