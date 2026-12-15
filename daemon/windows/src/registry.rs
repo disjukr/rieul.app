@@ -5,9 +5,10 @@ use rieul_daemon_core::generated::{
     rpc::{
         MutateWindowsRegistryKeyReq, QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq,
         ReadWindowsRegistryValuesRes, WindowsRegistryEntry, WindowsRegistryError,
-        WindowsRegistryHive, WindowsRegistryQuery, WindowsRegistryReadItem,
-        WindowsRegistryReadResult, WindowsRegistryValue, WindowsRegistryValueRef,
-        WindowsRegistryView, WriteWindowsRegistryValueReq,
+        WindowsRegistryHive, WindowsRegistryNamedValue, WindowsRegistryQuery,
+        WindowsRegistryReadItem, WindowsRegistryReadResult, WindowsRegistrySubkey,
+        WindowsRegistryValue, WindowsRegistryValueRef, WindowsRegistryView,
+        WriteWindowsRegistryValueReq,
     },
 };
 use rieul_daemon_core::windows_registry::{
@@ -240,7 +241,8 @@ fn mutate_key(
                         hive: target.hive,
                         key: target.key,
                         view: target.view,
-                        query: WindowsRegistryQuery::Info {}
+                        query: WindowsRegistryQuery::Info {},
+                        count: None,
                     }),
                     Ok(WindowsRegistryEntry::Info {
                         subkey_count: 1..,
@@ -287,113 +289,179 @@ fn query_key(
         _ => KEY_QUERY_VALUE,
     };
     let key = open_key(root, &request.key, access | view)?;
-    let mut time = FILETIME::default();
-    // Bound each reply independently. Never enumerate the entire hive into memory.
-    let mut class = vec![0u16; 16384];
-    let mut class_len = class.len() as u32;
-    let mut name = vec![0u16; 16384];
-    let mut name_len = name.len() as u32;
+    // One key handle and one set of scratch buffers per request. Avoid
+    // allocating a fresh 64 KiB data buffer for every short font name.
+    let mut class = if matches!(request.query, Query::Value { .. }) {
+        Vec::new()
+    } else {
+        vec![0u16; 16384]
+    };
+    let mut name = if matches!(request.query, Query::Info {}) {
+        Vec::new()
+    } else {
+        vec![0u16; 16384]
+    };
+    let mut bytes = if matches!(request.query, Query::Value { .. }) {
+        vec![0u8; MAX_VALUE_BYTES]
+    } else {
+        Vec::new()
+    };
     let string = |data: &[u16], len: u32| {
         String::from_utf16(&data[..len as usize]).map_err(|_| WindowsRegistryError::Failed {
             message: "Invalid UTF-16 in registry entry.".into(),
         })
     };
-    match request.query {
-        Query::Info {} => {
-            let mut children = 0;
-            let mut longest_child = 0;
-            let mut longest_class = 0;
-            let mut values = 0;
-            let mut longest_name = 0;
-            let mut longest_data = 0;
-            let status = unsafe {
-                RegQueryInfoKeyW(
-                    key.0,
-                    Some(PWSTR(class.as_mut_ptr())),
-                    Some(&mut class_len),
-                    None,
-                    Some(&mut children),
-                    Some(&mut longest_child),
-                    Some(&mut longest_class),
-                    Some(&mut values),
-                    Some(&mut longest_name),
-                    Some(&mut longest_data),
-                    None,
-                    Some(&mut time),
-                )
-            };
-            if status != ERROR_SUCCESS {
-                return Err(native_error(status, false));
+    let mut read = |offset: u32| -> Result<Entry, WindowsRegistryError> {
+        let mut time = FILETIME::default();
+        let mut class_len = class.len() as u32;
+        let mut name_len = name.len() as u32;
+        match request.query {
+            Query::Info {} => {
+                let mut children = 0;
+                let mut longest_child = 0;
+                let mut longest_class = 0;
+                let mut values = 0;
+                let mut longest_name = 0;
+                let mut longest_data = 0;
+                let status = unsafe {
+                    RegQueryInfoKeyW(
+                        key.0,
+                        Some(PWSTR(class.as_mut_ptr())),
+                        Some(&mut class_len),
+                        None,
+                        Some(&mut children),
+                        Some(&mut longest_child),
+                        Some(&mut longest_class),
+                        Some(&mut values),
+                        Some(&mut longest_name),
+                        Some(&mut longest_data),
+                        None,
+                        Some(&mut time),
+                    )
+                };
+                if status != ERROR_SUCCESS {
+                    return Err(native_error(status, false));
+                }
+                Ok(Entry::Info {
+                    class_name: string(&class, class_len)?,
+                    subkey_count: children.into(),
+                    max_subkey_name_length: longest_child.into(),
+                    max_subkey_class_length: longest_class.into(),
+                    value_count: values.into(),
+                    max_value_name_length: longest_name.into(),
+                    max_value_data_length: longest_data.into(),
+                    time_low: time.dwLowDateTime.into(),
+                    time_high: time.dwHighDateTime.into(),
+                })
             }
-            Ok(Entry::Info {
-                class_name: string(&class, class_len)?,
-                subkey_count: children.into(),
-                max_subkey_name_length: longest_child.into(),
-                max_subkey_class_length: longest_class.into(),
-                value_count: values.into(),
-                max_value_name_length: longest_name.into(),
-                max_value_data_length: longest_data.into(),
-                time_low: time.dwLowDateTime.into(),
-                time_high: time.dwHighDateTime.into(),
-            })
+            Query::Subkey { index } => {
+                let status = unsafe {
+                    RegEnumKeyExW(
+                        key.0,
+                        index as u32 + offset,
+                        Some(PWSTR(name.as_mut_ptr())),
+                        &mut name_len,
+                        None,
+                        Some(PWSTR(class.as_mut_ptr())),
+                        Some(&mut class_len),
+                        Some(&mut time),
+                    )
+                };
+                if status == ERROR_NO_MORE_ITEMS {
+                    return Ok(Entry::End {});
+                }
+                if status != ERROR_SUCCESS {
+                    return Err(native_error(status, false));
+                }
+                Ok(Entry::Subkey {
+                    name: string(&name, name_len)?,
+                    class_name: string(&class, class_len)?,
+                    time_low: time.dwLowDateTime.into(),
+                    time_high: time.dwHighDateTime.into(),
+                })
+            }
+            Query::Value { index } => {
+                let mut size = bytes.len() as u32;
+                let mut kind = 0;
+                let status = unsafe {
+                    RegEnumValueW(
+                        key.0,
+                        index as u32 + offset,
+                        Some(PWSTR(name.as_mut_ptr())),
+                        &mut name_len,
+                        None,
+                        Some(&mut kind),
+                        Some(bytes.as_mut_ptr()),
+                        Some(&mut size),
+                    )
+                };
+                if status == ERROR_NO_MORE_ITEMS {
+                    return Ok(Entry::End {});
+                }
+                if status != ERROR_SUCCESS {
+                    return Err(native_error(status, false));
+                }
+                Ok(Entry::Value {
+                    name: string(&name, name_len)?,
+                    value: WindowsRegistryValue {
+                        r#type: kind.into(),
+                        bytes: bytes[..size as usize].to_vec(),
+                    },
+                })
+            }
         }
-        Query::Subkey { index } => {
-            let status = unsafe {
-                RegEnumKeyExW(
-                    key.0,
-                    index as u32,
-                    Some(PWSTR(name.as_mut_ptr())),
-                    &mut name_len,
-                    None,
-                    Some(PWSTR(class.as_mut_ptr())),
-                    Some(&mut class_len),
-                    Some(&mut time),
-                )
-            };
-            if status == ERROR_NO_MORE_ITEMS {
-                return Ok(Entry::End {});
+    };
+    let Some(count) = request.count else {
+        return read(0);
+    };
+    let mut subkeys = Vec::new();
+    let mut values = Vec::new();
+    let mut remaining = MAX_TOTAL_VALUE_BYTES;
+    for offset in 0..count as u32 {
+        // Return a valid prefix before an oversized/failed entry. The next
+        // request starts at that entry and receives its own error.
+        let entry = match read(offset) {
+            Ok(Entry::End {}) => break,
+            Err(_) if offset != 0 => break,
+            result => result?,
+        };
+        // Count UTF-8 names, data and conservative CBOR framing overhead.
+        match entry {
+            Entry::Value { name, value } => {
+                let cost = name.len() + value.bytes.len() + 64;
+                if cost > remaining {
+                    break;
+                }
+                remaining -= cost;
+                values.push(WindowsRegistryNamedValue { name, value });
             }
-            if status != ERROR_SUCCESS {
-                return Err(native_error(status, false));
+            Entry::Subkey {
+                name,
+                class_name,
+                time_low,
+                time_high,
+            } => {
+                let cost = name.len() + class_name.len() + 64;
+                if cost > remaining {
+                    break;
+                }
+                remaining -= cost;
+                subkeys.push(WindowsRegistrySubkey {
+                    name,
+                    class_name,
+                    time_low,
+                    time_high,
+                });
             }
-            Ok(Entry::Subkey {
-                name: string(&name, name_len)?,
-                class_name: string(&class, class_len)?,
-                time_low: time.dwLowDateTime.into(),
-                time_high: time.dwHighDateTime.into(),
-            })
+            _ => unreachable!("validated enumeration query"),
         }
-        Query::Value { index } => {
-            let mut bytes = vec![0u8; MAX_VALUE_BYTES];
-            let mut size = bytes.len() as u32;
-            let mut kind = 0;
-            let status = unsafe {
-                RegEnumValueW(
-                    key.0,
-                    index as u32,
-                    Some(PWSTR(name.as_mut_ptr())),
-                    &mut name_len,
-                    None,
-                    Some(&mut kind),
-                    Some(bytes.as_mut_ptr()),
-                    Some(&mut size),
-                )
-            };
-            if status == ERROR_NO_MORE_ITEMS {
-                return Ok(Entry::End {});
-            }
-            if status != ERROR_SUCCESS {
-                return Err(native_error(status, false));
-            }
-            bytes.truncate(size as usize);
-            Ok(Entry::Value {
-                name: string(&name, name_len)?,
-                value: WindowsRegistryValue {
-                    r#type: kind.into(),
-                    bytes,
-                },
-            })
-        }
+    }
+    if !values.is_empty() {
+        Ok(Entry::Values { items: values })
+    } else if !subkeys.is_empty() {
+        Ok(Entry::Subkeys { items: subkeys })
+    } else {
+        Ok(Entry::End {})
     }
 }
 
@@ -625,13 +693,14 @@ mod tests {
     #[test]
     fn query_metadata_and_enumerate_private_fixture() {
         let root = TestKey::new();
-        let query = |query| {
+        let request = |query, count| {
             respond(UserWindowsRegistryReq::QueryKey {
                 request: QueryWindowsRegistryKeyReq {
                     hive: WindowsRegistryHive::CurrentUser,
                     key: root.0.clone(),
                     view: WindowsRegistryView::View64,
                     query,
+                    count,
                 }
                 .encode(),
             })
@@ -644,6 +713,7 @@ mod tests {
         };
         use WindowsRegistryEntry as Entry;
         use WindowsRegistryQuery as Query;
+        let query = |item| request(item, None);
         assert!(matches!(
             query(Query::Subkey { index: 0 }),
             Ok(Entry::End {})
@@ -699,6 +769,63 @@ mod tests {
             query(Query::Value { index: 1 << 32 }),
             Err(WindowsRegistryError::Invalid { .. })
         ));
+        assert!(matches!(
+            request(Query::Subkey { index: 0 }, Some(64)),
+            Ok(Entry::Subkeys { items }) if items.len() == 1 && items[0].name == name && items[0].time_high > 0
+        ));
+        assert!(matches!(
+            request(Query::Value { index: 1 }, Some(64)),
+            Ok(Entry::End {})
+        ));
+        for (kind, count) in [
+            (Query::Info {}, 1),
+            (Query::Value { index: 0 }, 0),
+            (Query::Subkey { index: 0 }, 65),
+            (
+                Query::Value {
+                    index: u32::MAX as u64,
+                },
+                2,
+            ),
+        ] {
+            assert!(matches!(
+                request(kind, Some(count)),
+                Err(WindowsRegistryError::Invalid { .. })
+            ));
+        }
+        // Exercise the byte bound and verify continuation against individual
+        // queries without assuming Windows returns a particular name order.
+        for i in 0..18 {
+            write_value(WriteWindowsRegistryValueReq {
+                target: root.target(&format!("page-{i}")),
+                value: WindowsRegistryValue {
+                    r#type: 3,
+                    bytes: vec![i; MAX_VALUE_BYTES],
+                },
+            })
+            .unwrap();
+        }
+        let mut index = 0;
+        let mut pages = 0;
+        loop {
+            let result = request(Query::Value { index }, Some(64)).unwrap();
+            assert!(result.encode().len() <= MAX_TOTAL_VALUE_BYTES);
+            let Entry::Values { items } = result else {
+                assert!(matches!(result, Entry::End {}));
+                break;
+            };
+            assert!(!items.is_empty());
+            pages += 1;
+            for item in items {
+                assert!(matches!(
+                    query(Query::Value { index }),
+                    Ok(Entry::Value { name, value }) if name==item.name && value==item.value
+                ));
+                index += 1;
+            }
+        }
+        assert_eq!(index, 19);
+        assert!(pages > 1);
     }
 
     #[test]

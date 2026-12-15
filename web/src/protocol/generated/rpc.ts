@@ -200,6 +200,7 @@ export interface QueryWindowsRegistryKeyReq {
   key: string;
   view: WindowsRegistryView;
   query: WindowsRegistryQuery;
+  count?: number;
 }
 
 export type WindowsRegistryQuery =
@@ -213,7 +214,21 @@ export type WindowsRegistryEntry =
   | { type: "info"; className: string; subkeyCount: number; maxSubkeyNameLength: number; maxSubkeyClassLength: number; valueCount: number; maxValueNameLength: number; maxValueDataLength: number; timeLow: number; timeHigh: number }
   | { type: "subkey"; name: string; className: string; timeLow: number; timeHigh: number }
   | { type: "value"; name: string; value: WindowsRegistryValue }
+  | { type: "subkeys"; items: WindowsRegistrySubkey[] }
+  | { type: "values"; items: WindowsRegistryNamedValue[] }
 ;
+
+export interface WindowsRegistrySubkey {
+  name: string;
+  className: string;
+  timeLow: number;
+  timeHigh: number;
+}
+
+export interface WindowsRegistryNamedValue {
+  name: string;
+  value: WindowsRegistryValue;
+}
 
 export interface MutateWindowsRegistryKeyReq {
   hive: WindowsRegistryHive;
@@ -4678,6 +4693,7 @@ export function encodeQueryWindowsRegistryKeyReqValue(value: QueryWindowsRegistr
   fields.set(2, text(required(value.key, "QueryWindowsRegistryKeyReq.key")));
   fields.set(3, encodeWindowsRegistryViewValue(required(value.view, "QueryWindowsRegistryKeyReq.view")));
   fields.set(4, encodeWindowsRegistryQueryValue(required(value.query, "QueryWindowsRegistryKeyReq.query")));
+  if (value.count !== undefined) fields.set(5, u53(value.count));
   return fields;
 }
 
@@ -4688,6 +4704,7 @@ export function decodeQueryWindowsRegistryKeyReqValue(value: CborValue): QueryWi
     key: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
     view: fieldOrDefault(fields.get(3), (value) => decodeWindowsRegistryViewValue(value), () => WindowsRegistryView.View32),
     query: fieldOrDefault(fields.get(4), (value) => decodeWindowsRegistryQueryValue(value), () => defaultWindowsRegistryQuery()),
+    count: optionalField(fields.get(5), (value) => integer(value)),
   };
 }
 
@@ -4764,6 +4781,16 @@ export function encodeWindowsRegistryEntryValue(value: WindowsRegistryEntry): Cb
       fields.set(2, encodeWindowsRegistryValueValue(required(value.value, "WindowsRegistryEntry.Value.value")));
       return [4, fields];
     }
+    case "subkeys": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, required(value.items, "WindowsRegistryEntry.Subkeys.items").map((item) => encodeWindowsRegistrySubkeyValue(item)));
+      return [5, fields];
+    }
+    case "values": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, required(value.items, "WindowsRegistryEntry.Values.items").map((item) => encodeWindowsRegistryNamedValueValue(item)));
+      return [6, fields];
+    }
   }
 }
 
@@ -4801,8 +4828,52 @@ export function decodeWindowsRegistryEntryValue(value: CborValue): WindowsRegist
         name: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
         value: fieldOrDefault(fields.get(2), (value) => decodeWindowsRegistryValueValue(value), () => defaultWindowsRegistryValue()),
       };
+    case 5:
+      return {
+        type: "subkeys",
+        items: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => decodeWindowsRegistrySubkeyValue(item)), () => []),
+      };
+    case 6:
+      return {
+        type: "values",
+        items: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => decodeWindowsRegistryNamedValueValue(item)), () => []),
+      };
   }
   throw new Error(`unknown WindowsRegistryEntry variant ${variantId}`);
+}
+
+export function encodeWindowsRegistrySubkeyValue(value: WindowsRegistrySubkey): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.name, "WindowsRegistrySubkey.name")));
+  fields.set(2, text(required(value.className, "WindowsRegistrySubkey.className")));
+  fields.set(3, u53(required(value.timeLow, "WindowsRegistrySubkey.timeLow")));
+  fields.set(4, u53(required(value.timeHigh, "WindowsRegistrySubkey.timeHigh")));
+  return fields;
+}
+
+export function decodeWindowsRegistrySubkeyValue(value: CborValue): WindowsRegistrySubkey {
+  const fields = expectMap(value);
+  return {
+    name: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    className: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+    timeLow: fieldOrDefault(fields.get(3), (value) => integer(value), () => 0),
+    timeHigh: fieldOrDefault(fields.get(4), (value) => integer(value), () => 0),
+  };
+}
+
+export function encodeWindowsRegistryNamedValueValue(value: WindowsRegistryNamedValue): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.name, "WindowsRegistryNamedValue.name")));
+  fields.set(2, encodeWindowsRegistryValueValue(required(value.value, "WindowsRegistryNamedValue.value")));
+  return fields;
+}
+
+export function decodeWindowsRegistryNamedValueValue(value: CborValue): WindowsRegistryNamedValue {
+  const fields = expectMap(value);
+  return {
+    name: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    value: fieldOrDefault(fields.get(2), (value) => decodeWindowsRegistryValueValue(value), () => defaultWindowsRegistryValue()),
+  };
 }
 
 export function encodeMutateWindowsRegistryKeyReqValue(value: MutateWindowsRegistryKeyReq): CborValue {
@@ -15619,6 +15690,22 @@ function defaultWindowsRegistryQuery(): WindowsRegistryQuery {
 function defaultWindowsRegistryEntry(): WindowsRegistryEntry {
   return {
     type: "end",
+  };
+}
+
+function defaultWindowsRegistrySubkey(): WindowsRegistrySubkey {
+  return {
+    name: "",
+    className: "",
+    timeLow: 0,
+    timeHigh: 0,
+  };
+}
+
+function defaultWindowsRegistryNamedValue(): WindowsRegistryNamedValue {
+  return {
+    name: "",
+    value: defaultWindowsRegistryValue(),
   };
 }
 

@@ -140,7 +140,10 @@ union WindowsRegistryError {
 }
 
 @ description
-| Reads metadata or one zero-based child/value of a key as the active user.
+| Reads key metadata, a single child or value, or a contiguous page as the active user.
+| Omitting count preserves a single-item reply. Older servers ignore count.
+| Pages stop at the end of the key, the byte limit, or before a failing item.
+| The next index is the original index plus the number of returned entries.
 | FILETIME is split into two unsigned 32-bit words to preserve all bits.
 @ id - 131
 @ stream - unary
@@ -155,6 +158,9 @@ struct QueryWindowsRegistryKeyReq {
   view: WindowsRegistryView,
   @ id - 4
   query: WindowsRegistryQuery,
+  @ id - 5
+  @ description - Up to 64 consecutive entries from the given index. Invalid for metadata.
+  count?: u53,
 }
 
 union WindowsRegistryQuery {
@@ -214,6 +220,34 @@ union WindowsRegistryEntry {
     @ id - 2
     value: WindowsRegistryValue,
   ),
+  @ id - 5
+  Subkeys(
+    @ id - 1
+    items: WindowsRegistrySubkey[],
+  ),
+  @ id - 6
+  Values(
+    @ id - 1
+    items: WindowsRegistryNamedValue[],
+  ),
+}
+
+struct WindowsRegistrySubkey {
+  @ id - 1
+  name: string,
+  @ id - 2
+  className: string,
+  @ id - 3
+  timeLow: u53,
+  @ id - 4
+  timeHigh: u53,
+}
+
+struct WindowsRegistryNamedValue {
+  @ id - 1
+  name: string,
+  @ id - 2
+  value: WindowsRegistryValue,
 }
 
 @ description

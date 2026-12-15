@@ -150,6 +150,7 @@ mod tests {
                     key: target.key.clone(),
                     view: target.view.clone(),
                     query: rieul_daemon_core::generated::rpc::WindowsRegistryQuery::Info {},
+                    count: None,
                 }
                 .encode(),
             ),

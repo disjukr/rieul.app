@@ -31,6 +31,16 @@ pub fn validate_query(request: &QueryWindowsRegistryKeyReq) -> Result<(), Window
         WindowsRegistryQuery::Info {} => 0,
         WindowsRegistryQuery::Value { index } | WindowsRegistryQuery::Subkey { index } => *index,
     };
+    if let Some(count) = request.count {
+        if matches!(request.query, WindowsRegistryQuery::Info {})
+            || !(1..=MAX_BATCH_VALUES as u64).contains(&count)
+            || index > u32::MAX as u64 + 1 - count
+        {
+            return Err(WindowsRegistryError::Invalid {
+                message: "Invalid Windows registry enumeration range.".into(),
+            });
+        }
+    }
     if index > u32::MAX as u64 {
         return Err(WindowsRegistryError::Invalid {
             message: "Invalid Windows registry index.".into(),
