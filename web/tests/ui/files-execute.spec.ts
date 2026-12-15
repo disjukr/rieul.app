@@ -82,6 +82,16 @@ test("the production build is isolated and serves Execute WASM, workers, and not
   );
   const version = dependencies["@disjukr/execute"];
   const text = await source.text();
+  if (version.startsWith("file:")) {
+    expect(text).toContain("@disjukr/execute (local workspace)");
+    expect(text).toContain("web/package.json");
+    expect(text).toContain("/execute-runtime/licenses/");
+    expect(text).not.toContain("(unmodified)");
+    expect(text).not.toContain(version);
+    const dev = await request.get("/execute-source.txt");
+    expect(await dev.text()).toBe(text);
+    return;
+  }
   expect(text).toContain(`Version: @disjukr/execute ${version} (unmodified)`);
   const tree = "https://github.com/disjukr/execute/tree/";
   if (version.includes("-")) {

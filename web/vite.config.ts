@@ -13,12 +13,42 @@ const isolationHeaders = {
 };
 
 const devAllowedHosts = readDevAllowedHosts();
+const executeSpec = JSON.parse(
+  readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+).dependencies["@disjukr/execute"];
+// A file dependency can contain changes absent from the published tag.
+// Keep the checked-in release notice intact and never expose a local path.
+const localExecuteNotice = executeSpec.startsWith("file:")
+  ? `Execute runtime in Rieul
+
+@disjukr/execute (local workspace)
+The source and build scripts are in the local dependency specified by
+@disjukr/execute in web/package.json. This build is for local preview.
+
+Runtime notices and license texts are served under /execute-runtime/licenses/.
+`
+  : undefined;
 
 export default defineConfig({
   plugins: [
     {
       name: "execute-runtime-assets",
       apply: (_config, env) => !env.isPreview,
+      configureServer(server) {
+        if (!localExecuteNotice) return;
+        server.middlewares.use("/execute-source.txt", (_req, res) => {
+          res.setHeader("Content-Type", "text/plain; charset=utf-8");
+          res.end(localExecuteNotice);
+        });
+      },
+      generateBundle() {
+        if (localExecuteNotice)
+          this.emitFile({
+            type: "asset",
+            fileName: "execute-source.txt",
+            source: localExecuteNotice,
+          });
+      },
       configResolved(config) {
         execFileSync(process.execPath, [
           fileURLToPath(
