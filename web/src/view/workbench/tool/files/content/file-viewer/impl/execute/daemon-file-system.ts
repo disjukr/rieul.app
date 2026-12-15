@@ -1,4 +1,4 @@
-import type { ExecuteFileSystem } from "@disjukr/execute";
+import type { ExecuteFileStat, ExecuteFileSystem } from "@disjukr/execute";
 import {
   callClientStream,
   callServerStream,
@@ -6,11 +6,14 @@ import {
   RpcError,
 } from "../../../../../../../../protocol/client.ts";
 import {
+  createWindowsDirectoryProc,
   type FsEntry,
   FsEntryKind,
+  queryWindowsFileInfoProc,
   readFileProc,
   renamePathsProc,
   subscribeDirectoryProc,
+  WindowsFileQuery,
   writeFileProc,
   WriteFileMode,
   type WriteFileReq,
@@ -100,6 +103,8 @@ export function daemonFileSystem({
   workingDirectory,
   file,
   canRename,
+  canQueryFileInfo,
+  canCreateDirectory,
   webTransport,
   signal,
 }: {
@@ -108,6 +113,8 @@ export function daemonFileSystem({
   workingDirectory?: string;
   file: Blob;
   canRename?: boolean;
+  canQueryFileInfo?: boolean;
+  canCreateDirectory?: boolean;
   webTransport: () => Promise<WebTransport>;
   signal: AbortSignal;
 }): ExecuteFileSystem & Required<Pick<ExecuteFileSystem, "watchDirectory">> {
@@ -251,16 +258,96 @@ export function daemonFileSystem({
     }
   }
 
+  async function queryNativeFile(
+    transport: WebTransport,
+    path: string,
+    query: WindowsFileQuery,
+  ): Promise<ExecuteFileStat | undefined> {
+    signal.throwIfAborted();
+    let info;
+    try {
+      info = await callUnary(transport, queryWindowsFileInfoProc, {
+        path,
+        query,
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (
+        error instanceof RpcError &&
+        (error.code === "notFound" ||
+          error.code === "notDirectory" ||
+          (error.code === "notFile" && query === WindowsFileQuery.Readable))
+      )
+        return;
+      throw error;
+    }
+    signal.throwIfAborted();
+    const result: ExecuteFileStat = {
+      kind: info.directory ? "directory" : "file",
+    };
+    if (info.attributes !== undefined) {
+      if (
+        info.attributes > 0xffffffff ||
+        Boolean(info.attributes & 16) !== info.directory
+      )
+        throw Error("Invalid Windows file attributes.");
+      result.attributes = info.attributes;
+      result.temporary = Boolean(info.attributes & 0x100);
+    }
+    if (!info.directory && info.size !== undefined) result.size = info.size;
+    if (
+      query === WindowsFileQuery.Readable &&
+      (info.directory || info.size === undefined)
+    )
+      throw Error("The daemon did not report the open file size.");
+    if (query === WindowsFileQuery.DriveType) {
+      const types = [
+        undefined,
+        undefined,
+        "removable",
+        "fixed",
+        "network",
+        "optical",
+        "ramdisk",
+      ] as const;
+      const drive =
+        info.driveType === undefined ? undefined : types[info.driveType];
+      if (!info.directory || !drive)
+        throw Error("The guest volume type could not be determined.");
+      result.driveType = drive;
+    }
+    if (query === WindowsFileQuery.SecurityZone) {
+      const zone = info.securityZone;
+      if (
+        info.directory ||
+        !(zone === 0 || zone === 1 || zone === 2 || zone === 3 || zone === 4)
+      )
+        throw Error(
+          "The daemon could not determine the Windows file security zone.",
+        );
+      result.securityZone = zone;
+    }
+    return result;
+  }
+
   const fs: ExecuteFileSystem &
     Required<Pick<ExecuteFileSystem, "watchDirectory">> = {
     // Guest Shell32 verifies that the requested path is a directory before it
-    // registers its watch. A directory snapshot is the daemon's source of truth.
+    // registers its watch. Older daemons use a directory snapshot.
     async stat(path, fields) {
       signal.throwIfAborted();
       const normalized = localWindowsPath(path);
       if (fields?.driveType && (!native || normalized?.length !== 3))
         throw new Error("The guest volume type could not be determined.");
       if (!normalized) return;
+      if (native && canQueryFileInfo) {
+        const query = fields?.driveType
+          ? WindowsFileQuery.DriveType
+          : fields?.securityZone
+            ? WindowsFileQuery.SecurityZone
+            : WindowsFileQuery.Attributes;
+        return queryNativeFile(await webTransport(), normalized, query);
+      }
       const split = normalized.lastIndexOf("\\");
       const parent = normalized.slice(0, Math.max(3, split));
       const name = normalized.slice(split + 1);
@@ -399,6 +486,20 @@ export function daemonFileSystem({
       );
     },
     async probeRead(path) {
+      if (native && canQueryFileInfo) {
+        signal.throwIfAborted();
+        const normalized = localWindowsPath(path);
+        if (!normalized || normalized.length === 3) return;
+        const writing = writes.get(normalized.toLowerCase());
+        if (writing) await writing.catch(() => {});
+        return (
+          await queryNativeFile(
+            await webTransport(),
+            normalized,
+            WindowsFileQuery.Readable,
+          )
+        )?.size;
+      }
       // Verify the open without downloading an entire framework assembly.
       // A user may have direct read access without listing the parent.
       if (native) {
@@ -558,6 +659,29 @@ export function daemonFileSystem({
       }
     },
   };
+  if (native && canCreateDirectory) {
+    fs.createDirectory = async (path) => {
+      signal.throwIfAborted();
+      const normalized = localWindowsPath(path);
+      if (!normalized) throw Error("Unsupported guest directory path.");
+      if (normalized.length === 3) return "exists";
+      const transport = await webTransport();
+      signal.throwIfAborted();
+      try {
+        await callUnary(transport, createWindowsDirectoryProc, {
+          path: normalized,
+        });
+        return "created";
+      } catch (error) {
+        if (error instanceof RpcError) {
+          if (error.code === "alreadyExists") return "exists";
+          if (error.code === "notFound" || error.code === "notDirectory")
+            return "missingParent";
+        }
+        throw error;
+      }
+    };
+  }
   if (native && canRename) {
     // The Windows daemon uses fs::rename, which may replace a destination.
     // Only issue it when the guest explicitly asked for that behavior.

@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeCbor, encodeCbor } from "../src/protocol/cbor.ts";
 import {
+  decodeCreateWindowsDirectoryReqValue,
+  decodeQueryWindowsFileInfoReqValue,
+  encodeWindowsFileInfoValue,
+  encodeWindowsFileErrorValue,
+  type WindowsFileError,
+  type WindowsFileInfo,
+  WindowsFileQuery,
   decodeReadFileReqValue,
   decodeRenamePathsReqValue,
   decodeSubscribeDirectoryReqValue,
@@ -322,4 +329,138 @@ test("preserves Terminal identity only for its registered Apps entry", () => {
       undefined,
     );
   }
+});
+
+test("Windows metadata, read probes and nonrecursive directory creation use native RPCs", async () => {
+  const asked: WindowsFileQuery[] = [];
+  const created: string[] = [];
+  const exe = app + "\\app.exe";
+  const transport = {
+    async createBidirectionalStream() {
+      let response!: ReadableStreamDefaultController<Uint8Array>;
+      return {
+        readable: new ReadableStream<Uint8Array>({
+          start(controller) {
+            response = controller;
+          },
+        }),
+        writable: new WritableStream<Uint8Array>({
+          write(bytes) {
+            const [{ procId, payload }] = decodeReqResMessageSequence(bytes);
+            const value = decodeCbor(payload!);
+            const ok = (info?: WindowsFileInfo) =>
+              response.enqueue(
+                encodeReqResMessageSequence([
+                  {
+                    kind: ReqResMessageKind.ResponseUnaryOk,
+                    payload: info
+                      ? encodeCbor(encodeWindowsFileInfoValue(info))
+                      : undefined,
+                  },
+                ]),
+              );
+            const fail = (type: WindowsFileError["type"]) =>
+              response.enqueue(
+                encodeReqResMessageSequence([
+                  {
+                    kind: ReqResMessageKind.ResponseUnaryError,
+                    errorKind: RpcErrorKind.Method,
+                    error: encodeCbor(
+                      encodeWindowsFileErrorValue({ type, message: type }),
+                    ),
+                  },
+                ]),
+              );
+            if (procId === ProcId.QueryWindowsFileInfo) {
+              const { path, query } = decodeQueryWindowsFileInfoReqValue(value);
+              asked.push(query);
+              if (path.endsWith("gone")) fail("notFound");
+              else if (path.endsWith("private")) fail("permissionDenied");
+              else if (query === WindowsFileQuery.DriveType)
+                ok({ directory: true, driveType: 3 });
+              else if (query === WindowsFileQuery.SecurityZone)
+                ok({
+                  directory: false,
+                  securityZone: path.endsWith("invalid") ? 5 : 3,
+                });
+              else ok({ directory: false, size: 0, attributes: 256 });
+            } else {
+              assert.equal(procId, ProcId.CreateWindowsDirectory);
+              const { path } = decodeCreateWindowsDirectoryReqValue(value);
+              if (path.endsWith("missing")) fail("notFound");
+              else if (path.endsWith("private")) fail("permissionDenied");
+              else if (created.includes(path)) fail("alreadyExists");
+              else {
+                created.push(path);
+                ok();
+              }
+            }
+            response.close();
+          },
+        }),
+      };
+    },
+  } as unknown as WebTransport;
+  const options = {
+    daemonPath: exe,
+    guestPath: exe,
+    file: new Blob(["app"]),
+    webTransport: async () => transport,
+    signal: new AbortController().signal,
+  };
+  assert.equal(daemonFileSystem(options).createDirectory, undefined);
+  const fs = daemonFileSystem({
+    ...options,
+    canQueryFileInfo: true,
+    canCreateDirectory: true,
+  });
+  assert.deepEqual(await fs.stat!("C:\\", { driveType: true }), {
+    kind: "directory",
+    driveType: "fixed",
+  });
+  assert.deepEqual(await fs.stat!(exe, { securityZone: true }), {
+    kind: "file",
+    securityZone: 3,
+  });
+  assert.deepEqual(await fs.stat!(exe), {
+    kind: "file",
+    size: 0,
+    attributes: 256,
+    temporary: true,
+  });
+  assert.equal(await fs.probeRead!(exe), 0);
+  assert.deepEqual(asked, [
+    WindowsFileQuery.DriveType,
+    WindowsFileQuery.SecurityZone,
+    WindowsFileQuery.Attributes,
+    WindowsFileQuery.Readable,
+  ]);
+  assert.equal(await fs.stat!("C:\\gone"), undefined);
+  assert.equal(await fs.probeRead!("C:\\gone"), undefined);
+  await assert.rejects(async () => fs.probeRead!("C:\\private"), {
+    code: "permissionDenied",
+  });
+  await assert.rejects(
+    async () => fs.stat!("C:\\invalid", { securityZone: true }),
+    /security zone/,
+  );
+  assert.equal(await fs.createDirectory!("D:\\History"), "created");
+  assert.equal(await fs.createDirectory!("D:\\History"), "exists");
+  assert.equal(await fs.createDirectory!("D:\\missing"), "missingParent");
+  await assert.rejects(async () => fs.createDirectory!("D:\\private"), {
+    code: "permissionDenied",
+  });
+  await assert.rejects(
+    async () => fs.createDirectory!("C:\\..\\unsafe"),
+    /Unsupported/,
+  );
+  assert.deepEqual(created, ["D:\\History"]);
+  const unix = daemonFileSystem({
+    ...options,
+    daemonPath: "/opt/app.exe",
+    canQueryFileInfo: true,
+    canCreateDirectory: true,
+  });
+  assert.equal(unix.createDirectory, undefined);
+  assert.equal(await unix.stat!("C:\\outside"), undefined);
 });

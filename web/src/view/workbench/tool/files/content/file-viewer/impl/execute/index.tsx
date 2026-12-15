@@ -132,6 +132,12 @@ export function ExecuteViewer(props: {
           workingDirectory: cwd,
           file,
           canRename: info?.supportedProcIds.includes(ProcId.RenamePaths),
+          canQueryFileInfo: info?.supportedProcIds.includes(
+            ProcId.QueryWindowsFileInfo,
+          ),
+          canCreateDirectory: info?.supportedProcIds.includes(
+            ProcId.CreateWindowsDirectory,
+          ),
           webTransport: props.transport,
           signal,
         });
