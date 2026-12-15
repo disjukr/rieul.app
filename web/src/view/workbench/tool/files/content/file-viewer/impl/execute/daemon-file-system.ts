@@ -399,11 +399,16 @@ export function daemonFileSystem({
       );
     },
     async probeRead(path) {
-      // System files already have a live directory entry. Verify that an
-      // actual open succeeds even when the directory itself is readable.
-      if (native && /^C:\\Windows\\(?:System32|Fonts)\\[^\\]+$/i.test(path)) {
-        const info = await this.stat!(path);
-        if (info?.kind === "file" && info.size !== undefined)
+      // Verify the open without downloading an entire framework assembly.
+      // A user may have direct read access without listing the parent.
+      if (native) {
+        const info = await Promise.resolve(this.stat!(path)).catch((error) => {
+          if (error instanceof RpcError && error.code === "permissionDenied")
+            return;
+          throw error;
+        });
+        if (info?.kind === "directory") return;
+        if (info?.size !== undefined)
           return (await this.readRange!(path, 0, 1)) === undefined
             ? undefined
             : info.size;

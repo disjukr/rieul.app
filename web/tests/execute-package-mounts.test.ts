@@ -72,6 +72,7 @@ test("uses the host EXE, cwd and ordered package paths verbatim on Windows", () 
 
 test("reads native System32 and writes the original path through Files, without an overlay", async () => {
   const reads: string[] = [];
+  const ranges: (number | undefined)[] = [];
   const chunks: number[] = [];
   const moves: { from: string; to: string }[] = [];
   const windowsDll = "C:\\Windows\\System32\\combase.dll";
@@ -162,6 +163,7 @@ test("reads native System32 and writes the original path through Files, without 
                   path === windowsDll ? [2, 3] : [0, 1],
                 );
               reads.push(path);
+              ranges.push(length);
               const content = disk.get(path.toLowerCase());
               if (!content) {
                 finish({
@@ -267,6 +269,12 @@ test("reads native System32 and writes the original path through Files, without 
     new TextDecoder().decode(await fs.readRange!(windowsDll, 2, 3)),
     "nti",
   );
+  assert.equal(await fs.probeRead!(data), 11);
+  assert.equal(reads.at(-1), data);
+  assert.equal(ranges.at(-1), 1);
+  disk.delete(data.toLowerCase());
+  assert.equal(await fs.probeRead!(data), undefined);
+  disk.set(data.toLowerCase(), encoder.encode("host-edited"));
   const to = "D:\\Data\\settings.json";
   assert.equal(await fs.moveFile!(data, to, false), "denied");
   assert.equal(await fs.moveFile!(data, windowsDll, true), "notSameDevice");
