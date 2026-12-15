@@ -82,10 +82,59 @@ export function hostRegistry(
     key: RegistryKey,
     query: WindowsRegistryQuery,
     signal: AbortSignal,
+    count?: number,
   ) {
     return request(signal, () =>
-      rpc.queryWindowsRegistryKey(transport, { ...target(key), query }),
+      rpc.queryWindowsRegistryKey(transport, {
+        ...target(key),
+        query,
+        ...(count === undefined ? {} : { count }),
+      }),
     );
+  }
+
+  // A daemon that predates the optional count field returns one item.
+  // Both replies preserve the native zero-based enumeration order.
+  async function subkeys(
+    key: RegistryKey,
+    index: number,
+    signal: AbortSignal,
+    count?: number,
+  ) {
+    const item = await entry(key, { type: "subkey", index }, signal, count);
+    if (!item || item.type === "end") return [];
+    const items =
+      item.type === "subkeys"
+        ? item.items
+        : item.type === "subkey"
+          ? [item]
+          : undefined;
+    if (!items || !items.length || items.length > (count ?? 1))
+      throw Error("Unexpected registry subkey response");
+    return items.map((child) => ({
+      name: child.name,
+      className: child.className,
+      lastWriteTime: fileTime(child),
+    }));
+  }
+
+  async function values(
+    key: RegistryKey,
+    index: number,
+    signal: AbortSignal,
+    count?: number,
+  ) {
+    const item = await entry(key, { type: "value", index }, signal, count);
+    if (!item || item.type === "end") return [];
+    const items =
+      item.type === "values"
+        ? item.items
+        : item.type === "value"
+          ? [item]
+          : undefined;
+    if (!items || !items.length || items.length > (count ?? 1))
+      throw Error("Unexpected registry value response");
+    return items.map(({ name, value }) => ({ name, ...value }));
   }
 
   async function info(key: RegistryKey, signal: AbortSignal) {
@@ -116,22 +165,16 @@ export function hostRegistry(
       );
     },
     async enumerateKey(key, index, signal) {
-      const item = await entry(key, { type: "subkey", index }, signal);
-      if (!item || item.type === "end") return;
-      if (item.type !== "subkey")
-        throw Error("Unexpected registry subkey response");
-      return {
-        name: item.name,
-        className: item.className,
-        lastWriteTime: fileTime(item),
-      };
+      return (await subkeys(key, index, signal))[0];
+    },
+    enumerateKeys(key, index, count, signal) {
+      return subkeys(key, index, signal, count);
     },
     async enumerateValue(key, index, signal) {
-      const item = await entry(key, { type: "value", index }, signal);
-      if (!item || item.type === "end") return;
-      if (item.type !== "value")
-        throw Error("Unexpected registry value response");
-      return { name: item.name, ...item.value };
+      return (await values(key, index, signal))[0];
+    },
+    enumerateValues(key, index, count, signal) {
+      return values(key, index, signal, count);
     },
   };
   if (capabilities.write) {

@@ -107,7 +107,9 @@ const rustBaseline = {
   // Additive Windows registry access and streaming file range batches.
   // Additive Windows API Set schema read at ID 130.
   // Windows registry metadata, enumeration and mutation at IDs 131 and 132.
-  rpc: "d74379adc54ae9b0971fe4220b27ba5d04f661508d23d616bb2e3a7f1698c064",
+  // Windows file metadata and directory creation at IDs 133 and 134.
+  // Optional count at request field 5 and page replies at tags 5 and 6 on ID 131.
+  rpc: "104419bb7e376646ca996aaa49b6d98f443ef23e4838ef2caa3ada75021d0859",
   // Additive user-session Recycle Bin and Apps procedures at IDs 16 and 17.
   // Additive active-user Windows registry operation at ID 18.
   // User-session registry key queries and mutations.

@@ -92,6 +92,72 @@ test("Execute preserves host hives, views, raw default values and FILETIME", asy
   assert.equal(await r.enumerateKey!(key, 1, signal), undefined);
 });
 
+test("Execute accepts contiguous registry pages and legacy one-entry replies", async () => {
+  const r = hostRegistry(transport, signal, full, {
+    ...rpc,
+    async queryWindowsRegistryKey(_, req) {
+      assert.equal(req.view, 32);
+      assert.equal(req.hive, 2);
+      assert.equal(req.key, key.path);
+      assert.equal(req.count, 64);
+      if (req.query.type === "info") throw Error("Unexpected info query");
+      if (req.query.index === 3) return { type: "end" };
+      assert.equal(req.query.index, 1);
+      if (req.query.type === "value")
+        return {
+          type: "values",
+          items: [
+            { name: "한글😀", value },
+            { name: "", value },
+          ],
+        };
+      return {
+        type: "subkeys",
+        items: [
+          { name: "한글", className: "one", ...time },
+          { name: "two", className: "", timeLow: 7, timeHigh: 0 },
+        ],
+      };
+    },
+  });
+  assert.deepEqual(await r.enumerateKeys!(key, 1, 64, signal), [
+    { name: "한글", className: "one", lastWriteTime: 0x8000000000000007n },
+    { name: "two", className: "", lastWriteTime: 7n },
+  ]);
+  assert.deepEqual(await r.enumerateValues!(key, 1, 64, signal), [
+    { name: "한글😀", ...value },
+    { name: "", ...value },
+  ]);
+  assert.deepEqual(await r.enumerateValues!(key, 3, 64, signal), []);
+  const old = hostRegistry(transport, signal, full, rpc);
+  assert.deepEqual(await old.enumerateValues!(key, 0, 64, signal), [
+    { name: "", ...value },
+  ]);
+  assert.deepEqual(await old.enumerateKeys!(key, 0, 64, signal), [
+    { name: "값", className: "", lastWriteTime: 0x8000000000000007n },
+  ]);
+  const malformed = hostRegistry(transport, signal, full, {
+    ...rpc,
+    async queryWindowsRegistryKey() {
+      return {
+        type: "values",
+        items: [
+          { name: "a", value },
+          { name: "b", value },
+        ],
+      };
+    },
+  });
+  await assert.rejects(
+    async () => malformed.enumerateValues!(key, 0, 1, signal),
+    /Unexpected/,
+  );
+  await assert.rejects(
+    async () => malformed.enumerateKeys!(key, 0, 64, signal),
+    /Unexpected/,
+  );
+});
+
 test("Execute passes mutations to the matching capability and preserves deletion outcomes", async () => {
   const readonly = hostRegistry(
     transport,
