@@ -155,6 +155,8 @@ export function hostRegistry(
   }
 
   const registry: ExecuteRegistry = {
+    // The value RPC opens the supplied key under the active user itself.
+    readValueChecksKey: true,
     async hasKey(key, signal) {
       return !!(await info(key, signal));
     },

@@ -55,6 +55,7 @@ test("Execute preserves host hives, views, raw default values and FILETIME", asy
       return value;
     },
   });
+  assert.equal(r.readValueChecksKey, true);
   const hives = [
     "HKEY_CLASSES_ROOT",
     "HKEY_CURRENT_USER",
