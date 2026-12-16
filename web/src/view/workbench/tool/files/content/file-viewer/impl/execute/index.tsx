@@ -16,7 +16,7 @@ import { ProcId } from "../../../../../../../../protocol/generated/rpc.ts";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
 import {
-  executePackageName,
+  registeredPackageGraph,
   daemonFileSystem,
   executeGuestPath,
   localWindowsPath,
@@ -156,7 +156,7 @@ export function ExecuteViewer(props: {
             : canRead || homeDirectory
               ? daemonRegistry(transport, signal, homeDirectory, canRead)
               : undefined;
-        const owner = executePackageName(
+        const graph = registeredPackageGraph(
           path,
           packageFullName,
           packageSearchPaths,
@@ -164,13 +164,12 @@ export function ExecuteViewer(props: {
         const packageData =
           "readRegisteredPackage" in Execute &&
           typeof Execute.readRegisteredPackage === "function" &&
-          owner &&
-          packageSearchPaths?.length
+          graph
             ? await Execute.readRegisteredPackage(
                 fileSystem,
                 path,
-                owner,
-                packageSearchPaths,
+                graph.fullName,
+                graph.searchPaths,
                 registry ? { registry, signal } : undefined,
               )
             : undefined;

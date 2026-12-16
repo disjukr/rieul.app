@@ -51,37 +51,33 @@ export function executeGuestPath(daemonPath: string, name: string): string {
   );
 }
 
-const entryPoints: Readonly<Record<string, string>> = {
-  windowscalculator: "CalculatorApp.exe",
-  windowsnotepad: "Notepad\\Notepad.exe",
-  windowsterminal: "WindowsTerminal.exe",
-  windowsterminalpreview: "WindowsTerminal.exe",
-};
-
-// Older Apps tabs persisted the daemon's registered graph but omitted its
-// owner ID. Match the exact entry point within that graph, never a Files tab.
-export function executePackageName(
+// Only ResolveAppLaunch supplies a registered graph. Older Apps tabs may
+// lack the owner ID. A single containing root then gives us a candidate.
+// Execute still validates its identity and the exact manifest entry point.
+export function registeredPackageGraph(
   exe: string,
   registeredName?: string,
   roots?: readonly string[],
-): string | undefined {
-  const pattern =
-    /^Microsoft\.(WindowsCalculator|WindowsNotepad|WindowsTerminal(?:Preview)?)_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe$/i;
-  for (const root of roots ?? []) {
-    const directory = localWindowsPath(root)?.replace(/\\+$/, "");
-    if (!directory) continue;
-    const name = directory.slice(directory.lastIndexOf("\\") + 1);
-    if (
-      registeredName !== undefined &&
-      registeredName.toLowerCase() !== name.toLowerCase()
-    )
-      continue;
-    const match = pattern.exec(name);
-    if (!match) continue;
-    const file = entryPoints[match[1].toLowerCase()];
-    if (file && (directory + "\\" + file).toLowerCase() === exe.toLowerCase())
-      return name;
+) {
+  const path = localWindowsPath(exe)?.toLowerCase();
+  if (!path?.endsWith(".exe") || !roots?.length || roots.length > 129) return;
+  const searchPaths: string[] = [];
+  let fullName: string | undefined;
+  for (const root of roots) {
+    const directory = localWindowsPath(root);
+    if (!directory || directory.length === 3) return;
+    searchPaths.push(directory);
+    if (!path.startsWith(directory.toLowerCase() + "\\")) continue;
+    if (fullName) return;
+    fullName = directory.slice(directory.lastIndexOf("\\") + 1);
   }
+  if (
+    !fullName ||
+    (registeredName !== undefined &&
+      registeredName.toLowerCase() !== fullName.toLowerCase())
+  )
+    return;
+  return { fullName, searchPaths };
 }
 
 export function packageDllSearch(searchPaths?: readonly string[]) {

@@ -29,7 +29,7 @@ import {
   ReqResMessageKind,
 } from "../src/protocol/wire.ts";
 import {
-  executePackageName,
+  registeredPackageGraph,
   daemonFileSystem,
   executeGuestPath,
   localWindowsPath,
@@ -292,68 +292,60 @@ test("reads native System32 and writes the original path through Files, without 
   assert.deepEqual(moves, [{ from: data, to }]);
 });
 
-test("restores Calculator identity only from a matching Apps package graph", () => {
-  const name = "Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe";
-  const root = "C:\\Program Files\\WindowsApps\\" + name;
-  const exe = root + "\\CalculatorApp.exe";
-  assert.equal(executePackageName(exe, undefined, [first, root]), name);
-  assert.equal(executePackageName(exe, name, [root]), name);
-  assert.equal(executePackageName(exe), undefined);
-  assert.equal(executePackageName(exe, "Other", [root]), undefined);
-  assert.equal(executePackageName(exe, undefined, [first]), undefined);
-  assert.equal(
-    executePackageName(root + "\\other.exe", undefined, [root]),
-    undefined,
-  );
-});
-
-test("preserves the registered Notepad subdirectory without treating Files as Apps", () => {
-  const name = "Microsoft.WindowsNotepad_11.2609.11.0_x64__8wekyb3d8bbwe";
-  const root = "D:\\WindowsApps\\" + name;
-  const exe = root + "\\Notepad\\Notepad.exe";
-  const paths = [first, root + "\\", second];
-  assert.equal(executePackageName(exe, name, paths), name);
-  assert.equal(executePackageName(exe.toLowerCase(), undefined, paths), name);
-  assert.equal(executePackageName(exe), undefined);
-  assert.equal(executePackageName(exe, "Other", paths), undefined);
-  assert.equal(executePackageName(exe, name, [first]), undefined);
-  for (const path of [
-    root + "\\Notepad.exe",
-    root + "\\Other\\Notepad.exe",
-    root + "\\Notepad\\Other.exe",
-    "C:\\Windows\\System32\\notepad.exe",
+test("locates any registered package owner and preserves the graph order", () => {
+  for (const [name, entry] of [
+    ["Example.Viewer_1.2.3.4_x64__123456789abcd", "Tools\\Viewer\\Edit.exe"],
+    ["Studio.Tools_8.0.2.0_x86__abcdefghijklm", "Read.exe"],
+    [
+      "Microsoft.WindowsNotepad_11.2609.11.0_x64__8wekyb3d8bbwe",
+      "Notepad\\Notepad.exe",
+    ],
   ]) {
-    assert.equal(executePackageName(path, name, paths), undefined);
+    const root = "D:\\WindowsApps\\" + name;
+    const exe = root + "\\" + entry;
+    const paths = [first, root + "\\", second];
+    const expected = { fullName: name, searchPaths: [first, root, second] };
+    assert.deepEqual(
+      registeredPackageGraph(exe, name.toUpperCase(), paths),
+      expected,
+    );
+    assert.deepEqual(
+      registeredPackageGraph(exe.toLowerCase(), undefined, paths),
+      expected,
+    );
+    assert.deepEqual(
+      registeredPackageGraph(
+        exe,
+        name,
+        paths.map((p) => p.replaceAll("\\", "/")),
+      ),
+      expected,
+    );
   }
-  const wrong = root.replace("8wekyb3d8bbwe", "other00000000");
-  assert.equal(
-    executePackageName(wrong + "\\Notepad\\Notepad.exe", undefined, [wrong]),
-    undefined,
-  );
 });
 
-test("preserves Terminal identity only for its registered Apps entry", () => {
-  for (const suffix of ["", "Preview"]) {
-    const name =
-      "Microsoft.WindowsTerminal" + suffix + "_1.25.3131.0_x64__8wekyb3d8bbwe";
-    const root = "D:\\WindowsApps\\" + name;
-    const exe = root + "\\WindowsTerminal.exe";
-    const paths = [first, root + "\\", second];
-    assert.equal(executePackageName(exe, name, paths), name);
-    assert.equal(executePackageName(exe.toLowerCase(), undefined, paths), name);
-    assert.equal(executePackageName(exe, "Other", paths), undefined);
-    assert.equal(executePackageName(exe, name), undefined);
-    assert.equal(executePackageName(exe, name, [first]), undefined);
-    assert.equal(
-      executePackageName(root + "\\OpenConsole.exe", name, paths),
-      undefined,
-    );
-    const wrong = root.replace("8wekyb3d8bbwe", "other00000000");
-    assert.equal(
-      executePackageName(wrong + "\\WindowsTerminal.exe", undefined, [wrong]),
-      undefined,
-    );
-  }
+test("never infers package data for Files or accepts an unrelated or ambiguous graph", () => {
+  const name = "Example.Reader_1.2.3.4_x64__123456789abcd";
+  const root = "D:\\WindowsApps\\" + name;
+  const exe = root + "\\bin\\Read.exe";
+  assert.equal(registeredPackageGraph(exe), undefined);
+  assert.equal(registeredPackageGraph(exe, name, []), undefined);
+  assert.equal(registeredPackageGraph(exe, "Other", [root]), undefined);
+  assert.equal(registeredPackageGraph(exe, name, [first]), undefined);
+  for (const paths of [
+    [root, root + "\\bin"],
+    [root, "D:\\"],
+    [root, ".."],
+  ])
+    assert.equal(registeredPackageGraph(exe, undefined, paths), undefined);
+  for (const path of [
+    root + ".other\\bin\\Read.exe",
+    root + "\\..\\Read.exe",
+    root + "\\bin\\Read.dll",
+    root + "\\bin\\Read.exe:stream",
+    "C:\\Windows\\System32\\notepad.exe",
+  ])
+    assert.equal(registeredPackageGraph(path, name, [root]), undefined);
 });
 
 test("Windows metadata, read probes and nonrecursive directory creation use native RPCs", async () => {

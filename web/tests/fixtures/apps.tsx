@@ -63,15 +63,44 @@ const sampleApps: AppEntry[] = new URLSearchParams(location.search).has("many")
 const catalogBehavior = new URLSearchParams(location.search).get("catalog");
 const withLaunch = new URLSearchParams(location.search).has("launch");
 const withPackageContext = new URLSearchParams(location.search).has("package");
-const packageRoot = String.raw`C:\Program Files\WindowsApps\Example.Viewer_1.0.0.0_x64__publisher`;
-const frameworkRoot = String.raw`C:\Program Files\WindowsApps\Example.Framework_2.0.0.0_x64__publisher`;
-const packagedExe = packageRoot + "\\Viewer\\viewer.exe";
+const packageRoot = String.raw`C:\Program Files\WindowsApps\Example.Viewer_1.0.0.0_x64__123456789abcd`;
+const frameworkRoot = String.raw`C:\Program Files\WindowsApps\Example.Framework_2.0.0.0_x64__123456789abcd`;
+const manifestFiles = new Map<string, Uint8Array>();
+for (const [root, name, version, body] of [
+  [
+    packageRoot,
+    "Example.Viewer",
+    "1.0.0.0",
+    '<Applications><Application Id="Read" Executable="Viewer/viewer.exe"/><Application Id="Edit" Executable="Viewer/edit.exe"/></Applications>',
+  ],
+  [
+    frameworkRoot,
+    "Example.Framework",
+    "2.0.0.0",
+    "<Properties><Framework>true</Framework></Properties>",
+  ],
+]) {
+  manifestFiles.set(
+    root + "\\AppxManifest.xml",
+    new TextEncoder().encode(
+      `<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+        <Identity Name="${name}" Version="${version}" ProcessorArchitecture="x64" Publisher="CN=Example"/>
+        ${body}
+      </Package>`,
+    ),
+  );
+}
+const packagedExe =
+  packageRoot +
+  (new URLSearchParams(location.search).has("unregistered")
+    ? "\\Viewer\\helper.exe"
+    : "\\Viewer\\viewer.exe");
 const packagedLaunch = {
   type: "windowsPe" as const,
   exe: packagedExe,
   args: [],
   packageContext: {
-    packageFullName: "Example.Viewer_1.0.0.0_x64__publisher",
+    packageFullName: "Example.Viewer_1.0.0.0_x64__123456789abcd",
     searchPaths: [packageRoot, frameworkRoot],
   },
 };
@@ -89,7 +118,7 @@ const packaged: AppEntry = {
   type: "system",
   id: "system:packaged",
   name: "Packaged viewer",
-  osAppId: "Example.Viewer_publisher",
+  osAppId: "Example.Viewer_123456789abcd",
   extensions: [],
 };
 Object.assign(window, {
@@ -217,7 +246,7 @@ const transport = {
                   ? launchExecutable
                   : path.toLowerCase() === launchDataPath.toLowerCase()
                     ? launchData
-                    : undefined;
+                    : manifestFiles.get(path);
             if (!content) {
               reader.enqueue(
                 encodeReqResMessageSequence([

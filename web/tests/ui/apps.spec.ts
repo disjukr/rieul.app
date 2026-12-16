@@ -251,8 +251,8 @@ test("restores Apps launch package paths returned by ResolveAppLaunch", async ({
       );
     });
   const expectedPaths = [
-    String.raw`C:\Program Files\WindowsApps\Example.Viewer_1.0.0.0_x64__publisher`,
-    String.raw`C:\Program Files\WindowsApps\Example.Framework_2.0.0.0_x64__publisher`,
+    String.raw`C:\Program Files\WindowsApps\Example.Viewer_1.0.0.0_x64__123456789abcd`,
+    String.raw`C:\Program Files\WindowsApps\Example.Framework_2.0.0.0_x64__123456789abcd`,
   ];
   await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
   expect(await packagePaths()).toEqual(expectedPaths);
@@ -266,6 +266,16 @@ test("restores Apps launch package paths returned by ResolveAppLaunch", async ({
           .fixtureAppLaunches,
     ),
   ).toEqual([]);
+});
+
+test("rejects an undeclared helper in a real Apps graph", async ({ page }) => {
+  await page.goto("/tests/fixtures/apps.html?launch&package&unregistered");
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await page.getByRole("button", { name: "Run Packaged viewer" }).click();
+  await expect(
+    page.getByLabel("Execute viewer").getByRole("alert"),
+  ).toContainText("launch executable is not uniquely declared");
+  await expect(page.getByLabel("Program output")).toHaveCount(0);
 });
 
 for (const nested of [false, true]) {
