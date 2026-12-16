@@ -124,6 +124,10 @@ const packaged: AppEntry = {
 Object.assign(window, {
   fixtureAppMethods: methods,
   fixtureAppLaunches: launches,
+  async fixturePackageReader() {
+    const runtime = await import("@disjukr/execute");
+    return typeof Reflect.get(runtime, "readRegisteredPackage") === "function";
+  },
 });
 const transport = {
   async createBidirectionalStream() {

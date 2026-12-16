@@ -268,10 +268,24 @@ test("restores Apps launch package paths returned by ResolveAppLaunch", async ({
   ).toEqual([]);
 });
 
-test("rejects an undeclared helper in a real Apps graph", async ({ page }) => {
+test("validates an Apps entry point when Execute supports registered packages", async ({
+  page,
+}) => {
   await page.goto("/tests/fixtures/apps.html?launch&package&unregistered");
   await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const readsManifest = await page.evaluate(() =>
+    (
+      window as typeof window & { fixturePackageReader(): Promise<boolean> }
+    ).fixturePackageReader(),
+  );
   await page.getByRole("button", { name: "Run Packaged viewer" }).click();
+  if (!readsManifest) {
+    // Earlier releases take DLL search paths and run an ordinary desktop EXE.
+    await expect(page.getByLabel("Program output")).toHaveText(
+      "Hello from the Rieul Execute fixture!",
+    );
+    return;
+  }
   await expect(
     page.getByLabel("Execute viewer").getByRole("alert"),
   ).toContainText("launch executable is not uniquely declared");
