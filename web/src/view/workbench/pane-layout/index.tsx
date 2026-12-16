@@ -1,7 +1,7 @@
 import { style } from "../../../zyzz.config.ts";
 import type { LayoutState } from "../../../state/layout.ts";
 import type { TabSplitDropSide } from "./tab-drag.ts";
-import { createMemo, createSignal, For, onCleanup } from "solid-js";
+import { createMemo, createSignal, For, mapArray, onCleanup } from "solid-js";
 import { WorkbenchPaneIdContext } from "../../../state/workbench-context.ts";
 
 import { useBunja } from "bunja/solid";
@@ -245,53 +245,47 @@ export function WorkbenchPaneLayout() {
     document.addEventListener("keydown", key);
   }
   const topRight = createMemo(() => topRightLeaf(layout()));
+  // A split can replace a leaf with a whole branch. Own the view by pane ID
+  // so moving it through the layout keeps its tab contents and workers alive.
+  const paneViews = mapArray(
+    () => Object.values(layout().nodes).filter((node) => node.type === "leaf"),
+    (node) => {
+      const paneId = node().paneId;
+      const view = (
+        <WorkbenchPaneIdContext value={() => paneId}>
+          <WorkbenchPaneView
+            canSplit
+            nodeId={node().id}
+            draggingTabId={drag()?.tabId}
+            topRight={topRight() === node().id}
+            tabDropTarget={
+              target()?.paneId === paneId && target()?.position
+                ? ({
+                    position: target()!.position!,
+                    tabId: target()?.tabId,
+                  } as WorkbenchTabDropTarget)
+                : undefined
+            }
+            tabSplitDropSide={
+              target()?.paneId === paneId ? target()?.side : undefined
+            }
+          />
+        </WorkbenchPaneIdContext>
+      );
+      return [paneId, view] as const;
+    },
+    { keyed: (node) => node.paneId },
+  );
+  const byPane = createMemo(() => new Map(paneViews()));
   function Node(props: { id: string }) {
-    const node = createMemo(() => layout().nodes[props.id]);
-    const identity = createMemo(() => {
-      const value = node();
-      return value?.type === "leaf" ? value.paneId : value?.type;
-    });
-    return (
-      <>
-        {(() => {
-          const value = identity();
-          const current =
-            value === "branch"
-              ? undefined
-              : {
-                  type: "leaf" as const,
-                  id: props.id,
-                  paneId: value!,
-                };
-          if (!value) return null;
-          if (current)
-            return (
-              <WorkbenchPaneIdContext value={() => current.paneId}>
-                <WorkbenchPaneView
-                  canSplit
-                  nodeId={current.id}
-                  draggingTabId={drag()?.tabId}
-                  topRight={topRight() === current.id}
-                  tabDropTarget={
-                    target()?.paneId === current.paneId && target()?.position
-                      ? ({
-                          position: target()!.position!,
-                          tabId: target()?.tabId,
-                        } as WorkbenchTabDropTarget)
-                      : undefined
-                  }
-                  tabSplitDropSide={
-                    target()?.paneId === current.paneId
-                      ? target()?.side
-                      : undefined
-                  }
-                />
-              </WorkbenchPaneIdContext>
-            );
-          return <Branch id={props.id} />;
-        })()}
-      </>
+    const branch = createMemo(
+      () => layout().nodes[props.id]?.type === "branch",
     );
+    const view = createMemo(() => {
+      const node = layout().nodes[props.id];
+      return node?.type === "leaf" ? byPane().get(node.paneId) : undefined;
+    });
+    return <>{branch() ? <Branch id={props.id} /> : view()}</>;
   }
   function Branch(props: { id: string }) {
     const node = createMemo(() => layout().nodes[props.id] as BranchNode);

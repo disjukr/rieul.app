@@ -42,6 +42,35 @@ test("Files runs the selected PE in the same tab and reruns it on reload", async
   await expect(page.getByRole("grid", { name: "Files" })).toBeVisible();
 });
 
+test("Splitting and resizing a pane preserves its running Execute desktop", async ({
+  page,
+}) => {
+  await page.goto(fixture + "&glass");
+  await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
+  const original = page.locator('section[data-pane-id="pane"]');
+  const output = original.getByLabel("Program output");
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
+  const desktop = await original.locator(".execute-desktop").elementHandle();
+  if (!desktop) throw Error("Missing Execute desktop");
+  const width = () => desktop.evaluate((element) => element.clientWidth);
+  const initial = await width();
+
+  await original.getByRole("button", { name: "Split right" }).click();
+  const divider = page.getByRole("separator", { name: "Resize panes" });
+  await expect(divider).toBeVisible();
+  expect(await desktop.evaluate((element) => element.isConnected)).toBe(true);
+  const split = await width();
+  expect(split).toBeLessThan(initial);
+  await divider.press("ArrowRight");
+  await expect.poll(width).toBeGreaterThan(split);
+
+  await page.getByRole("button", { name: "Pane actions" }).last().click();
+  await page.getByRole("menuitem", { name: "Close pane" }).click();
+  await expect(divider).toHaveCount(0);
+  await expect.poll(width).toBe(initial);
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
+});
+
 for (const [name, message] of [
   ["invalid.exe", "This file is not a Windows PE executable."],
   ["oversized.exe", "Execute can open Windows executables up to 64 MiB."],
