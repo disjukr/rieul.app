@@ -307,6 +307,31 @@ test("restores Calculator identity only from a matching Apps package graph", () 
   );
 });
 
+test("preserves the registered Notepad subdirectory without treating Files as Apps", () => {
+  const name = "Microsoft.WindowsNotepad_11.2609.11.0_x64__8wekyb3d8bbwe";
+  const root = "D:\\WindowsApps\\" + name;
+  const exe = root + "\\Notepad\\Notepad.exe";
+  const paths = [first, root + "\\", second];
+  assert.equal(executePackageName(exe, name, paths), name);
+  assert.equal(executePackageName(exe.toLowerCase(), undefined, paths), name);
+  assert.equal(executePackageName(exe), undefined);
+  assert.equal(executePackageName(exe, "Other", paths), undefined);
+  assert.equal(executePackageName(exe, name, [first]), undefined);
+  for (const path of [
+    root + "\\Notepad.exe",
+    root + "\\Other\\Notepad.exe",
+    root + "\\Notepad\\Other.exe",
+    "C:\\Windows\\System32\\notepad.exe",
+  ]) {
+    assert.equal(executePackageName(path, name, paths), undefined);
+  }
+  const wrong = root.replace("8wekyb3d8bbwe", "other00000000");
+  assert.equal(
+    executePackageName(wrong + "\\Notepad\\Notepad.exe", undefined, [wrong]),
+    undefined,
+  );
+});
+
 test("preserves Terminal identity only for its registered Apps entry", () => {
   for (const suffix of ["", "Preview"]) {
     const name =

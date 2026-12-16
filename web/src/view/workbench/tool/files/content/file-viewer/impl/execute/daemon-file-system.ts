@@ -51,6 +51,13 @@ export function executeGuestPath(daemonPath: string, name: string): string {
   );
 }
 
+const entryPoints: Readonly<Record<string, string>> = {
+  windowscalculator: "CalculatorApp.exe",
+  windowsnotepad: "Notepad\\Notepad.exe",
+  windowsterminal: "WindowsTerminal.exe",
+  windowsterminalpreview: "WindowsTerminal.exe",
+};
+
 // Older Apps tabs persisted the daemon's registered graph but omitted its
 // owner ID. Match the exact entry point within that graph, never a Files tab.
 export function executePackageName(
@@ -59,7 +66,7 @@ export function executePackageName(
   roots?: readonly string[],
 ): string | undefined {
   const pattern =
-    /^Microsoft\.(WindowsCalculator|WindowsTerminal(?:Preview)?)_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe$/i;
+    /^Microsoft\.(WindowsCalculator|WindowsNotepad|WindowsTerminal(?:Preview)?)_\d+\.\d+\.\d+\.\d+_x64__8wekyb3d8bbwe$/i;
   for (const root of roots ?? []) {
     const directory = localWindowsPath(root)?.replace(/\\+$/, "");
     if (!directory) continue;
@@ -71,11 +78,8 @@ export function executePackageName(
       continue;
     const match = pattern.exec(name);
     if (!match) continue;
-    const file =
-      match[1].toLowerCase() === "windowscalculator"
-        ? "CalculatorApp.exe"
-        : "WindowsTerminal.exe";
-    if ((directory + "\\" + file).toLowerCase() === exe.toLowerCase())
+    const file = entryPoints[match[1].toLowerCase()];
+    if (file && (directory + "\\" + file).toLowerCase() === exe.toLowerCase())
       return name;
   }
 }
