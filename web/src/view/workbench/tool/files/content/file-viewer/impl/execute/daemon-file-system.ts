@@ -21,6 +21,25 @@ import {
 import { openDirectoryWatch } from "./directory-watch.ts";
 import { readDaemonFile } from "./read-executable.ts";
 
+// Keep the adapter's optional capabilities visible with older Execute types.
+interface DaemonFileStat extends ExecuteFileStat {
+  securityZone?: 0 | 1 | 2 | 3 | 4;
+}
+
+interface DaemonFileSystem extends ExecuteFileSystem {
+  stat(
+    path: string,
+    fields?: { temporary?: true; driveType?: true; securityZone?: true },
+  ): Promise<DaemonFileStat | undefined>;
+  probeRead(path: string): Promise<number | undefined>;
+  readRange(
+    path: string,
+    offset: number,
+    count: number,
+  ): Promise<ArrayBuffer | undefined>;
+  watchDirectory: NonNullable<ExecuteFileSystem["watchDirectory"]>;
+}
+
 const guestAppDirectory = "C:\\Rieul\\";
 const guestWorkingDirectory = "C:\\RieulCwd\\";
 const writeChunkSize = 64 * 1024;
@@ -117,7 +136,7 @@ export function daemonFileSystem({
   canCreateDirectory?: boolean;
   webTransport: () => Promise<WebTransport>;
   signal: AbortSignal;
-}): ExecuteFileSystem & Required<Pick<ExecuteFileSystem, "watchDirectory">> {
+}): DaemonFileSystem {
   const native = localWindowsPath(daemonPath) !== undefined;
   const mounts = [
     { guest: guestAppDirectory, daemon: daemonParent(daemonPath) },
@@ -262,7 +281,7 @@ export function daemonFileSystem({
     transport: WebTransport,
     path: string,
     query: WindowsFileQuery,
-  ): Promise<ExecuteFileStat | undefined> {
+  ): Promise<DaemonFileStat | undefined> {
     signal.throwIfAborted();
     let info;
     try {
@@ -282,7 +301,7 @@ export function daemonFileSystem({
       throw error;
     }
     signal.throwIfAborted();
-    const result: ExecuteFileStat = {
+    const result: DaemonFileStat = {
       kind: info.directory ? "directory" : "file",
     };
     if (info.attributes !== undefined) {
@@ -330,8 +349,7 @@ export function daemonFileSystem({
     return result;
   }
 
-  const fs: ExecuteFileSystem &
-    Required<Pick<ExecuteFileSystem, "watchDirectory">> = {
+  const fs: DaemonFileSystem = {
     // Guest Shell32 verifies that the requested path is a directory before it
     // registers its watch. Older daemons use a directory snapshot.
     async stat(path, fields) {
@@ -503,14 +521,14 @@ export function daemonFileSystem({
       // Verify the open without downloading an entire framework assembly.
       // A user may have direct read access without listing the parent.
       if (native) {
-        const info = await Promise.resolve(this.stat!(path)).catch((error) => {
+        const info = await Promise.resolve(this.stat(path)).catch((error) => {
           if (error instanceof RpcError && error.code === "permissionDenied")
             return;
           throw error;
         });
         if (info?.kind === "directory") return;
         if (info?.size !== undefined)
-          return (await this.readRange!(path, 0, 1)) === undefined
+          return (await this.readRange(path, 0, 1)) === undefined
             ? undefined
             : info.size;
       }
