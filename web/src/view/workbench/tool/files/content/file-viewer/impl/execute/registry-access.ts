@@ -2,8 +2,6 @@ import type {
   ExecuteRegistry,
   RegistryHive,
   RegistryKey,
-  RegistrySubkey,
-  RegistryValue,
 } from "@disjukr/execute";
 import { RpcError } from "../../../../../../../../protocol/client.ts";
 import {
@@ -18,19 +16,13 @@ import {
   type WindowsRegistryQuery,
 } from "../../../../../../../../protocol/generated/rpc.ts";
 
-// These extensions are optional for Execute clients that only read one entry.
-type ReadPage<T> = (
-  key: RegistryKey,
-  index: number,
-  count: number,
-  signal: AbortSignal,
-) => Promise<readonly T[]>;
-
-interface DaemonRegistry extends ExecuteRegistry {
-  readValueChecksKey: true;
-  enumerateKeys: ReadPage<RegistrySubkey>;
-  enumerateValues: ReadPage<RegistryValue & { name: string }>;
-}
+type DaemonRegistry = ExecuteRegistry &
+  Required<
+    Pick<
+      ExecuteRegistry,
+      "readValueChecksKey" | "enumerateKeys" | "enumerateValues"
+    >
+  >;
 
 const roots: Record<RegistryHive, WindowsRegistryHive> = {
   HKEY_CLASSES_ROOT: WindowsRegistryHive.ClassesRoot,

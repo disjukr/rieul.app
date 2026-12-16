@@ -21,24 +21,13 @@ import {
 import { openDirectoryWatch } from "./directory-watch.ts";
 import { readDaemonFile } from "./read-executable.ts";
 
-// Keep the adapter's optional capabilities visible with older Execute types.
-interface DaemonFileStat extends ExecuteFileStat {
-  securityZone?: 0 | 1 | 2 | 3 | 4;
-}
-
-interface DaemonFileSystem extends ExecuteFileSystem {
-  stat(
-    path: string,
-    fields?: { temporary?: true; driveType?: true; securityZone?: true },
-  ): Promise<DaemonFileStat | undefined>;
-  probeRead(path: string): Promise<number | undefined>;
-  readRange(
-    path: string,
-    offset: number,
-    count: number,
-  ): Promise<ArrayBuffer | undefined>;
-  watchDirectory: NonNullable<ExecuteFileSystem["watchDirectory"]>;
-}
+type DaemonFileSystem = ExecuteFileSystem &
+  Required<
+    Pick<
+      ExecuteFileSystem,
+      "stat" | "probeRead" | "readRange" | "watchDirectory"
+    >
+  >;
 
 const guestAppDirectory = "C:\\Rieul\\";
 const guestWorkingDirectory = "C:\\RieulCwd\\";
@@ -281,7 +270,7 @@ export function daemonFileSystem({
     transport: WebTransport,
     path: string,
     query: WindowsFileQuery,
-  ): Promise<DaemonFileStat | undefined> {
+  ): Promise<ExecuteFileStat | undefined> {
     signal.throwIfAborted();
     let info;
     try {
@@ -301,7 +290,7 @@ export function daemonFileSystem({
       throw error;
     }
     signal.throwIfAborted();
-    const result: DaemonFileStat = {
+    const result: ExecuteFileStat = {
       kind: info.directory ? "directory" : "file",
     };
     if (info.attributes !== undefined) {

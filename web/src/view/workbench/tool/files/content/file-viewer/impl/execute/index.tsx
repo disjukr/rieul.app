@@ -1,6 +1,6 @@
-import * as Execute from "@disjukr/execute";
 import {
   ExecuteDesktop,
+  readRegisteredPackage,
   type DesktopShortcut,
   type ExecuteFileSystem,
   type ExecuteRegistry,
@@ -161,18 +161,15 @@ export function ExecuteViewer(props: {
           packageFullName,
           packageSearchPaths,
         );
-        const packageData =
-          "readRegisteredPackage" in Execute &&
-          typeof Execute.readRegisteredPackage === "function" &&
-          graph
-            ? await Execute.readRegisteredPackage(
-                fileSystem,
-                path,
-                graph.fullName,
-                graph.searchPaths,
-                registry ? { registry, signal } : undefined,
-              )
-            : undefined;
+        const packageData = graph
+          ? await readRegisteredPackage(
+              fileSystem,
+              path,
+              graph.fullName,
+              graph.searchPaths,
+              registry ? { registry, signal } : undefined,
+            )
+          : undefined;
         signal.throwIfAborted();
         setState({
           phase: "ready",
@@ -184,7 +181,6 @@ export function ExecuteViewer(props: {
             cwd: workingDirectory,
             packageData,
           },
-          // Older Execute versions ignore the optional overrides.
           options: { dllSearch, apiSetSchema },
           registry,
         });

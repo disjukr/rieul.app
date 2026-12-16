@@ -1,5 +1,11 @@
 import { expect, test } from "@playwright/test";
 
+type AppsFixtureWindow = typeof window & {
+  fixtureAppMethods: number[];
+  fixtureAppLaunches: string[];
+  fixtureCompleteCatalog(): void;
+};
+
 test("launches Apps from the rail and manages custom metadata on a daemon without launch support", async ({
   page,
 }) => {
@@ -97,10 +103,7 @@ test("opens the Apps tab on an older daemon without invoking unsupported RPCs", 
     page.getByRole("button", { name: "Add custom app" }),
   ).toHaveCount(0);
   expect(
-    await page.evaluate(
-      () =>
-        (window as Window & { fixtureAppMethods?: number[] }).fixtureAppMethods,
-    ),
+    await page.evaluate(() => (window as AppsFixtureWindow).fixtureAppMethods),
   ).toEqual([]);
 });
 test("keeps the Apps toolbar fixed as its responsive catalog scrolls", async ({
@@ -151,9 +154,13 @@ test("shows a cached catalog before revalidating and keeps it on failure", async
   await expect(catalog).toHaveAttribute("aria-busy", "true");
   await expect(catalog.getByText("Fresh editor")).toHaveCount(0);
   await page.waitForFunction(
-    () => typeof (window as any).fixtureCompleteCatalog === "function",
+    () =>
+      typeof (window as AppsFixtureWindow).fixtureCompleteCatalog ===
+      "function",
   );
-  await page.evaluate(() => (window as any).fixtureCompleteCatalog());
+  await page.evaluate(() =>
+    (window as AppsFixtureWindow).fixtureCompleteCatalog(),
+  );
   await expect(catalog.getByText("Fresh editor")).toBeVisible();
   await expect(catalog.getByText("System editor")).toHaveCount(0);
 
@@ -177,17 +184,23 @@ test("Apps tabs share an in-flight revalidation, but a later refresh makes a new
     tabs.locator('button[title="Refresh apps"][disabled]'),
   ).toHaveCount(3);
   await page.waitForFunction(
-    () => typeof (window as any).fixtureCompleteCatalog === "function",
+    () =>
+      typeof (window as AppsFixtureWindow).fixtureCompleteCatalog ===
+      "function",
   );
   const calls = () =>
-    page.evaluate(() => (window as any).fixtureAppMethods.length as number);
+    page.evaluate(() => (window as AppsFixtureWindow).fixtureAppMethods.length);
   expect(await calls()).toBe(1);
-  await page.evaluate(() => (window as any).fixtureCompleteCatalog());
+  await page.evaluate(() =>
+    (window as AppsFixtureWindow).fixtureCompleteCatalog(),
+  );
   await expect(tabs.getByText("Fresh editor", { exact: true })).toHaveCount(3);
 
   await page.getByRole("button", { name: "Refresh apps", exact: true }).click();
   await expect.poll(calls).toBe(2);
-  await page.evaluate(() => (window as any).fixtureCompleteCatalog());
+  await page.evaluate(() =>
+    (window as AppsFixtureWindow).fixtureCompleteCatalog(),
+  );
   await expect(
     page.getByRole("button", { name: "Refresh apps", exact: true }),
   ).toBeEnabled();
@@ -217,11 +230,7 @@ test("resolves and runs a supported app in a new Execute tab", async ({
     "Hello from the Rieul Execute fixture!",
   );
   const calls = () =>
-    page.evaluate(
-      () =>
-        (window as Window & { fixtureAppLaunches?: string[] })
-          .fixtureAppLaunches,
-    );
+    page.evaluate(() => (window as AppsFixtureWindow).fixtureAppLaunches);
   expect(await calls()).toEqual(["system:packaged", "system:editor"]);
 
   await page.reload();
@@ -260,32 +269,16 @@ test("restores Apps launch package paths returned by ResolveAppLaunch", async ({
   await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
   expect(await packagePaths()).toEqual(expectedPaths);
   expect(
-    await page.evaluate(
-      () =>
-        (window as Window & { fixtureAppLaunches?: string[] })
-          .fixtureAppLaunches,
-    ),
+    await page.evaluate(() => (window as AppsFixtureWindow).fixtureAppLaunches),
   ).toEqual([]);
 });
 
-test("validates an Apps entry point when Execute supports registered packages", async ({
+test("rejects an undeclared helper in a registered Apps graph", async ({
   page,
 }) => {
   await page.goto("/tests/fixtures/apps.html?launch&package&unregistered");
   await page.getByRole("button", { name: "Apps", exact: true }).click();
-  const readsManifest = await page.evaluate(() =>
-    (
-      window as typeof window & { fixturePackageReader(): Promise<boolean> }
-    ).fixturePackageReader(),
-  );
   await page.getByRole("button", { name: "Run Packaged viewer" }).click();
-  if (!readsManifest) {
-    // Earlier releases take DLL search paths and run an ordinary desktop EXE.
-    await expect(page.getByLabel("Program output")).toHaveText(
-      "Hello from the Rieul Execute fixture!",
-    );
-    return;
-  }
   await expect(
     page.getByLabel("Execute viewer").getByRole("alert"),
   ).toContainText("launch executable is not uniquely declared");
