@@ -38,45 +38,130 @@ impl HostRpcHandler {
             }
 
             let mut started = false;
+            let mut output = ItemOutput::Batch(&mut send);
             for (index, request) in request.items.into_iter().enumerate() {
-                let index = index as u64;
-                let Some(opened) =
-                    until_stopped(send.stopped(), FileRange::open(files.as_ref(), request)).await
-                else {
-                    return Ok(());
-                };
-                let terminal = match opened {
-                    Err(error) => ReadFilesEvent::Failed {
-                        index,
-                        error: item_error(error),
-                    },
-                    Ok(mut range) => loop {
-                        let Some(next) = until_stopped(send.stopped(), range.next()).await else {
-                            return Ok(());
-                        };
-                        match next {
-                            Ok(Some(ReadFileChunk { offset, bytes })) => {
-                                let chunk = ReadFilesEvent::Chunk {
-                                    index,
-                                    offset,
-                                    bytes,
-                                };
-                                send_payload(&mut send, &mut started, chunk.encode()).await?;
-                            }
-                            Ok(None) => break ReadFilesEvent::Complete { index },
-                            Err(error) => {
-                                break ReadFilesEvent::Failed {
-                                    index,
-                                    error: item_error(error),
-                                };
-                            }
-                        }
-                    },
-                };
-                send_payload(&mut send, &mut started, terminal.encode()).await?;
+                if !output
+                    .read(files.as_ref(), &mut started, index as u64, request)
+                    .await?
+                {
+                    break;
+                }
             }
             Ok(())
         })
+    }
+
+    pub(super) fn read_file_ranges_rpc(
+        &mut self,
+        mut request: ReadFileReq,
+    ) -> RpcHandlerFuture<'_, Result<()>> {
+        Box::pin(async move {
+            let responses = self.bidi_responses.take().expect("bidi response stream");
+            let mut output = ItemOutput::Duplex(&responses);
+            let mut started = false;
+            let mut index = 0;
+            loop {
+                // The bidi pump cancels this future if the client stops reading.
+                output
+                    .read(self.files.as_ref(), &mut started, index, request)
+                    .await?;
+                // Do not hold update admission indefinitely for a suspended viewer.
+                let next = tokio::time::timeout(
+                    std::time::Duration::from_secs(30),
+                    self.next_request_stream_chunk(),
+                )
+                .await;
+                let payload = match next {
+                    Ok(Ok(Some(bytes))) => bytes,
+                    Ok(Err(err)) => return Err(err),
+                    Ok(Ok(None)) | Err(_) => return Ok(()),
+                };
+                if !super::is_authenticated(&self.session_state).await {
+                    responses
+                        .send(super::stream_generic_error_message(
+                            super::ProcId::ReadFileRanges.as_u64(),
+                            super::RpcErrorCode::Unauthorized,
+                            "valid paired client credentials are required",
+                        ))
+                        .await?;
+                    return Ok(());
+                }
+                index += 1;
+                anyhow::ensure!(index <= MAX_U53, "too many file ranges");
+                request = ReadFileReq::decode(&payload)?;
+            }
+        })
+    }
+}
+
+// Batch and duplex share the same file service, range checks and per-item
+// errors. The batch owns its QUIC stream. The bidi pump owns the duplex
+// stream and drops the handler when the response direction is cancelled.
+enum ItemOutput<'a> {
+    Batch(&'a mut web_transport_quinn::SendStream),
+    Duplex(&'a super::bidi::Responses),
+}
+
+impl ItemOutput<'_> {
+    async fn wait<T>(&self, operation: impl Future<Output = T>) -> Option<T> {
+        match self {
+            Self::Batch(send) => until_stopped(send.stopped(), operation).await,
+            Self::Duplex(_) => Some(operation.await),
+        }
+    }
+
+    async fn emit(&mut self, started: &mut bool, event: ReadFilesEvent) -> Result<()> {
+        let message = payload_message(started, event.encode());
+        match self {
+            Self::Batch(send) => write_reqres_message(send, message).await?,
+            Self::Duplex(tx) => tx.send(message).await?,
+        }
+        Ok(())
+    }
+
+    async fn read(
+        &mut self,
+        files: &dyn FileService,
+        started: &mut bool,
+        index: u64,
+        request: ReadFileReq,
+    ) -> Result<bool> {
+        let Some(opened) = self.wait(FileRange::open(files, request)).await else {
+            return Ok(false);
+        };
+        let terminal = match opened {
+            Err(error) => ReadFilesEvent::Failed {
+                index,
+                error: item_error(error),
+            },
+            Ok(mut range) => loop {
+                let Some(next) = self.wait(range.next()).await else {
+                    return Ok(false);
+                };
+                match next {
+                    Ok(Some(ReadFileChunk { offset, bytes })) => {
+                        self.emit(
+                            started,
+                            ReadFilesEvent::Chunk {
+                                index,
+                                offset,
+                                bytes,
+                            },
+                        )
+                        .await?;
+                    }
+                    Ok(None) => break ReadFilesEvent::Complete { index },
+                    Err(error) => {
+                        break ReadFilesEvent::Failed {
+                            index,
+                            error: item_error(error),
+                        }
+                    }
+                }
+            },
+        };
+        self.emit(started, terminal).await?;
+        Ok(true)
     }
 }
 
@@ -122,13 +207,16 @@ async fn send_payload(
     started: &mut bool,
     payload: Vec<u8>,
 ) -> Result<()> {
-    let message = if *started {
+    write_reqres_message(send, payload_message(started, payload)).await
+}
+
+fn payload_message(started: &mut bool, payload: Vec<u8>) -> ReqResMessage {
+    if *started {
         stream_chunk_payload_message(payload)
     } else {
         *started = true;
         stream_start_payload_message(payload)
-    };
-    write_reqres_message(send, message).await
+    }
 }
 
 async fn until_stopped<T>(stopped: impl Future, operation: impl Future<Output = T>) -> Option<T> {
@@ -260,6 +348,104 @@ mod tests {
             offset,
             length,
         }
+    }
+
+    #[tokio::test]
+    async fn duplex_range_reader_requires_pairing() -> Result<()> {
+        let fixture = Fixture::new().await;
+        let (mut send, recv) = fixture.session.open_bi().await?;
+        let mut denied = ReqResMessageReader::new(recv);
+        write_reqres_message(
+            &mut send,
+            ReqResMessage::RequestStreamStart {
+                proc_id: ProcId::ReadFileRanges.as_u64(),
+                payload: Some(file("missing", None, None).encode()),
+            },
+        )
+        .await?;
+        assert!(matches!(
+            next(&mut denied).await?,
+            Some(ReqResMessage::ResponseStreamErrorEnd {
+                error_kind: RpcErrorKind::System,
+                error,
+            }) if RpcErrorPayload::decode(&error).unwrap().code == RpcErrorCode::Unauthorized
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn duplex_reopens_each_range_and_continues_after_missing_file() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("live");
+        tokio::fs::write(&path, b"first").await?;
+        let fixture = Fixture::with_files(native_read_fixture_files(dir.path().to_owned())).await;
+        fixture.authenticate().await;
+        let (mut send, recv) = fixture.session.open_bi().await?;
+        let mut reader = ReqResMessageReader::new(recv);
+        write_reqres_message(
+            &mut send,
+            ReqResMessage::RequestStreamStart {
+                proc_id: ProcId::ReadFileRanges.as_u64(),
+                payload: Some(file("live", Some(1), Some(3)).encode()),
+            },
+        )
+        .await?;
+        let Some(ReqResMessage::ResponseStreamStart {
+            payload: Some(bytes),
+        }) = next(&mut reader).await?
+        else {
+            panic!("expected first range without a request FIN");
+        };
+        assert!(
+            matches!(ReadFilesEvent::decode(&bytes)?, ReadFilesEvent::Chunk { index:0, offset:1, bytes } if bytes==b"irs")
+        );
+        async fn event(reader: &mut ReqResMessageReader) -> Result<ReadFilesEvent> {
+            let Some(ReqResMessage::ResponseStreamChunk { payload }) = next(reader).await? else {
+                panic!("expected a range event");
+            };
+            Ok(ReadFilesEvent::decode(&payload)?)
+        }
+        assert!(matches!(
+            event(&mut reader).await?,
+            ReadFilesEvent::Complete { index: 0 }
+        ));
+        tokio::fs::write(&path, b"new").await?;
+        for request in [
+            file("missing", None, Some(1)),
+            file("live", Some(1), Some(20)),
+            file("live", None, Some(0)),
+        ] {
+            write_reqres_message(
+                &mut send,
+                ReqResMessage::RequestStreamChunk {
+                    payload: request.encode(),
+                },
+            )
+            .await?;
+        }
+        send.finish()?;
+        assert!(matches!(
+            event(&mut reader).await?,
+            ReadFilesEvent::Failed {
+                index: 1,
+                error: ReadFilesItemError::ReadError {
+                    error: ReadFileError::NotFound { .. }
+                }
+            }
+        ));
+        assert!(
+            matches!(event(&mut reader).await?, ReadFilesEvent::Chunk { index:2, offset:1, bytes } if bytes==b"ew")
+        );
+        assert!(matches!(
+            event(&mut reader).await?,
+            ReadFilesEvent::Complete { index: 2 }
+        ));
+        assert!(matches!(
+            event(&mut reader).await?,
+            ReadFilesEvent::Complete { index: 3 }
+        ));
+        assert!(next(&mut reader).await?.is_none());
+        Ok(())
     }
 
     #[tokio::test]

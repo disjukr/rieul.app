@@ -1300,6 +1300,7 @@ fn build_rpc_handlers(
         .subscribe_directory(HostRpcHandler::subscribe_directory_rpc)
         .read_file(HostRpcHandler::read_file_rpc)
         .read_files(HostRpcHandler::read_files_rpc)
+        .read_file_ranges(HostRpcHandler::read_file_ranges_rpc)
         .write_file(HostRpcHandler::write_file_rpc)
         .create_nodes(HostRpcHandler::create_nodes_rpc)
         .rename_paths(HostRpcHandler::rename_paths_rpc)

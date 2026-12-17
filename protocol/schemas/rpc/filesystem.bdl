@@ -49,6 +49,17 @@ proc ReadFile = ReadFileReq -> ReadFileChunk throws ReadFileError
 proc ReadFiles = ReadFilesReq -> ReadFilesEvent throws ReadFilesError
 
 @ description
+| Reads ranges as they become known. Send one ReadFileReq per request frame.
+| The server opens each file independently under the same access rules as
+| ReadFile. ReadFilesEvent indices start at zero. Complete or Failed ends
+| each item before the next item begins. After Failed, discard any bytes
+| for that item. Closing the request stream finishes outstanding replies.
+| The server can close the stream after 30 seconds without a new request.
+@ id - 136
+@ stream - bidi
+proc ReadFileRanges = ReadFileReq -> ReadFilesEvent throws ReadFilesError
+
+@ description
 | Writes file bytes. Parent directories must already exist. The request stream
 | MUST begin with exactly one WriteFileReq.WriteFileStart message. All
 | following request messages MUST be WriteFileReq.WriteFileChunk. WriteFileStart

@@ -8,6 +8,7 @@ import {
   WindowsRegistryHive,
   WindowsRegistryView,
   encodeReadFilesEventValue,
+  readFileRangesProc,
   readFilesProc,
   readWindowsRegistryValueProc,
   readWindowsRegistryValuesProc,
@@ -21,12 +22,14 @@ test("files and Windows registry RPC IDs and stream modes are additive", () => {
       writeWindowsRegistryValueProc,
       readWindowsRegistryValuesProc,
       readFilesProc,
+      readFileRangesProc,
     ].map(({ id, stream }) => [id, stream]),
     [
       [126, "unary"],
       [127, "unary"],
       [128, "unary"],
       [129, "server"],
+      [136, "bidi"],
     ],
   );
 });

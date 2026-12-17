@@ -43,6 +43,7 @@ export const rpcCategoryById: Record<ProcId, RpcCategoryId> = {
   [ProcId.SubscribeDirectory]: "files",
   [ProcId.ReadFile]: "files",
   [ProcId.ReadFiles]: "files",
+  [ProcId.ReadFileRanges]: "files",
   [ProcId.QueryWindowsFileInfo]: "files",
   [ProcId.CreateWindowsDirectory]: "files",
   [ProcId.MutateWindowsFile]: "files",

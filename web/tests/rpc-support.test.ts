@@ -22,7 +22,7 @@ test("every current schema RPC belongs to exactly one stable category", () => {
     result.categories.map((c) => [c.id, c.total]),
     [
       ["screen", 17],
-      ["files", 14],
+      ["files", 15],
       ["windowsRegistry", 5],
       ["apps", 5],
       ["sockets", 3],

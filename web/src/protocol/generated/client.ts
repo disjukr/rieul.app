@@ -142,6 +142,7 @@ import {
   queryWindowsFileInfoProc,
   createWindowsDirectoryProc,
   mutateWindowsFileProc,
+  readFileRangesProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -860,4 +861,8 @@ export function createWindowsDirectory(transport: WebTransport, request: CreateW
 
 export function mutateWindowsFile(transport: WebTransport, request: MutateWindowsFileReq): Promise<undefined> {
   return callUnary(transport, mutateWindowsFileProc, request);
+}
+
+export function readFileRanges(transport: WebTransport, first: ReadFileReq): Promise<RpcBidiCall<ReadFileReq, ReadFilesEvent>> {
+  return callBidi(transport, readFileRangesProc, first);
 }

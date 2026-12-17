@@ -136,6 +136,7 @@ export enum ProcId {
   QueryWindowsFileInfo = 133,
   CreateWindowsDirectory = 134,
   MutateWindowsFile = 135,
+  ReadFileRanges = 136,
 }
 
 export enum WindowsRegistryHive {
@@ -4352,6 +4353,18 @@ export const mutateWindowsFileProc: ProcCodec<MutateWindowsFileReq, undefined, W
   decodeError: decodeWindowsFileErrorValue,
 };
 
+export const readFileRangesProc: ProcCodec<ReadFileReq, ReadFilesEvent, ReadFilesError> = {
+  id: ProcId.ReadFileRanges,
+  name: "ReadFileRanges",
+  stream: "bidi",
+  requestType: "ReadFileReq",
+  responseType: "ReadFilesEvent",
+  errorType: "ReadFilesError",
+  encodeRequest: encodeReadFileReqValue,
+  decodeResponse: decodeReadFilesEventValue,
+  decodeError: decodeReadFilesErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4486,6 +4499,7 @@ export const procs = {
   [ProcId.QueryWindowsFileInfo]: queryWindowsFileInfoProc,
   [ProcId.CreateWindowsDirectory]: createWindowsDirectoryProc,
   [ProcId.MutateWindowsFile]: mutateWindowsFileProc,
+  [ProcId.ReadFileRanges]: readFileRangesProc,
 } as const;
 
 export function encodeWindowsRegistryHiveValue(value: WindowsRegistryHive): CborValue {
