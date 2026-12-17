@@ -22,6 +22,7 @@ import {
 } from "../../../../../../../../protocol/generated/rpc.ts";
 import { openDirectoryWatch } from "./directory-watch.ts";
 import { readDaemonFile } from "./read-executable.ts";
+import { shortRangeReader } from "./short-range-reader.ts";
 
 type DaemonFileSystem = ExecuteFileSystem &
   Required<
@@ -115,6 +116,7 @@ export function daemonFileSystem({
   canRename,
   canMutateFile,
   canQueryFileInfo,
+  canReadFileRanges,
   canCreateDirectory,
   webTransport,
   signal,
@@ -126,6 +128,7 @@ export function daemonFileSystem({
   canRename?: boolean;
   canMutateFile?: boolean;
   canQueryFileInfo?: boolean;
+  canReadFileRanges?: boolean;
   canCreateDirectory?: boolean;
   webTransport: () => Promise<WebTransport>;
   signal: AbortSignal;
@@ -342,6 +345,7 @@ export function daemonFileSystem({
     return result;
   }
 
+  const readShort = canReadFileRanges ? shortRangeReader(signal) : undefined;
   const fs: DaemonFileSystem = {
     // Guest Shell32 verifies that the requested path is a directory before it
     // registers its watch. Older daemons use a directory snapshot.
@@ -538,6 +542,12 @@ export function daemonFileSystem({
       try {
         const hostPath = await resolvePath(transport, normalized, false);
         if (!hostPath) return;
+        const short = readShort?.(transport, {
+          path: hostPath,
+          offset,
+          length: count,
+        });
+        if (short) return await short;
         const parts: Uint8Array<ArrayBuffer>[] = [];
         let total = 0;
         for await (const chunk of callServerStream(

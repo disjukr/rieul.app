@@ -137,6 +137,9 @@ export function ExecuteViewer(props: {
           canMutateFile: info?.supportedProcIds.includes(
             ProcId.MutateWindowsFile,
           ),
+          canReadFileRanges: info?.supportedProcIds.includes(
+            ProcId.ReadFileRanges,
+          ),
           canQueryFileInfo: info?.supportedProcIds.includes(
             ProcId.QueryWindowsFileInfo,
           ),

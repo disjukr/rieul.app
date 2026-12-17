@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { decodeCbor, encodeCbor } from "../src/protocol/cbor.ts";
+import {
+  decodeReadFileReqValue,
+  encodeReadFileChunkValue,
+  encodeReadFilesEventValue,
+  type ReadFileReq,
+  type ReadFilesEvent,
+  ProcId,
+} from "../src/protocol/generated/rpc.ts";
+import {
+  decodeReqResMessageSequence,
+  encodeReqResMessage,
+  ReqResMessageKind as Kind,
+} from "../src/protocol/wire.ts";
+import { daemonFileSystem } from "../src/view/workbench/tool/files/content/file-viewer/impl/execute/daemon-file-system.ts";
+
+const path = "C:\\data\\test.bin";
+
+function fixture(enabled = true) {
+  const controller = new AbortController();
+  const requests: ReadFileReq[] = [];
+  const ids: number[] = [];
+  let cancelled = 0;
+  let send: (event: ReadFilesEvent) => void;
+  const transport = {
+    async createBidirectionalStream() {
+      let inbound!: ReadableStreamDefaultController<Uint8Array>;
+      let started = false;
+      const respond = (payload: Parameters<typeof encodeCbor>[0]) => {
+        inbound.enqueue(
+          encodeReqResMessage({
+            kind: started ? Kind.ResponseStreamChunk : Kind.ResponseStreamStart,
+            payload: encodeCbor(payload),
+          }),
+        );
+        started = true;
+      };
+      return {
+        readable: new ReadableStream<Uint8Array>({
+          start(next) {
+            inbound = next;
+          },
+          cancel() {
+            cancelled++;
+          },
+        }),
+        writable: new WritableStream<Uint8Array>({
+          write(data) {
+            const [frame] = decodeReqResMessageSequence(data);
+            if (
+              frame.kind === Kind.RequestStreamStart ||
+              frame.kind === Kind.RequestUnary
+            ) {
+              assert(frame.procId !== undefined);
+              ids.push(frame.procId);
+            } else {
+              assert.equal(frame.kind, Kind.RequestStreamChunk);
+            }
+            const req = decodeReadFileReqValue(decodeCbor(frame.payload!));
+            requests.push(req);
+            if (frame.kind === Kind.RequestUnary) {
+              respond(
+                encodeReadFileChunkValue({
+                  offset: req.offset!,
+                  bytes: Uint8Array.of(9),
+                }),
+              );
+              inbound.close();
+            } else {
+              send = (event) => respond(encodeReadFilesEventValue(event));
+            }
+          },
+        }),
+      };
+    },
+  } as unknown as WebTransport;
+  const fs = daemonFileSystem({
+    daemonPath: "C:\\data\\app.exe",
+    guestPath: "C:\\data\\app.exe",
+    workingDirectory: "C:\\data",
+    file: new Blob([]),
+    canReadFileRanges: enabled,
+    webTransport: async () => transport,
+    signal: controller.signal,
+  });
+  return {
+    fs,
+    requests,
+    ids,
+    send: (event: ReadFilesEvent) => send(event),
+    cancelled: () => cancelled,
+    dispose: () => controller.abort(),
+  };
+}
+
+test("small file reads reopen through a single reader, including short reads and EOF", async () => {
+  const f = fixture();
+  try {
+    const first = f.fs.readRange(path, 2, 5);
+    await setImmediate();
+    f.send({ type: "chunk", index: 0, offset: 2, bytes: Uint8Array.of(1, 2) });
+    f.send({ type: "chunk", index: 0, offset: 4, bytes: Uint8Array.of(3) });
+    f.send({ type: "complete", index: 0 });
+    assert.deepEqual(new Uint8Array((await first)!), Uint8Array.of(1, 2, 3));
+
+    const second = f.fs.readRange(path, 2, 5);
+    await setImmediate();
+    f.send({ type: "complete", index: 1 });
+    assert.equal((await second)?.byteLength, 0);
+
+    const missing = f.fs.readRange(path, 5, 10);
+    await setImmediate();
+    f.send({
+      type: "failed",
+      index: 2,
+      error: {
+        type: "readError",
+        error: { type: "notFound", message: "missing" },
+      },
+    });
+    assert.equal(await missing, undefined);
+    assert.deepEqual(f.ids, [ProcId.ReadFileRanges]);
+    assert.deepEqual(f.requests, [
+      { path, offset: 2, length: 5 },
+      { path, offset: 2, length: 5 },
+      { path, offset: 5, length: 10 },
+    ]);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("concurrent and large reads and older daemons keep ordinary ReadFile streams", async () => {
+  const legacy = fixture(false);
+  const f = fixture();
+  try {
+    assert.equal((await legacy.fs.readRange(path, 7, 1))?.byteLength, 1);
+    assert.deepEqual(legacy.ids, [ProcId.ReadFile]);
+    const pending = f.fs.readRange(path, 2, 10);
+    await setImmediate();
+    assert.equal((await f.fs.readRange(path, 7, 1))?.byteLength, 1);
+    f.send({ type: "complete", index: 0 });
+    assert.equal((await pending)?.byteLength, 0);
+    assert.equal((await f.fs.readRange(path, 0, 65537))?.byteLength, 1);
+    assert.deepEqual(f.ids, [
+      ProcId.ReadFileRanges,
+      ProcId.ReadFile,
+      ProcId.ReadFile,
+    ]);
+  } finally {
+    f.dispose();
+    legacy.dispose();
+  }
+});
+
+test("failed reads discard partial bytes and never retry an access denial", async () => {
+  const f = fixture();
+  try {
+    const denied = f.fs.readRange(path, 0, 4);
+    await setImmediate();
+    f.send({ type: "chunk", index: 0, offset: 0, bytes: Uint8Array.of(42) });
+    f.send({
+      type: "failed",
+      index: 0,
+      error: {
+        type: "readError",
+        error: { type: "permissionDenied", message: "access denied" },
+      },
+    });
+    await assert.rejects(Promise.resolve(denied), { code: "permissionDenied" });
+    assert.deepEqual(f.ids, [ProcId.ReadFileRanges]);
+    const fresh = f.fs.readRange(path, 0, 4);
+    await setImmediate();
+    f.send({ type: "complete", index: 0 });
+    assert.equal((await fresh)?.byteLength, 0);
+    assert.deepEqual(f.ids, [ProcId.ReadFileRanges, ProcId.ReadFileRanges]);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("idle streams are released between bursts without cancelling an active read", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture();
+  try {
+    const first = f.fs.readRange(path, 0, 1);
+    await setImmediate();
+    f.send({ type: "complete", index: 0 });
+    await first;
+    t.mock.timers.tick(100);
+
+    const second = f.fs.readRange(path, 1, 1);
+    await setImmediate();
+    t.mock.timers.tick(1000);
+    assert.equal(f.cancelled(), 0);
+    f.send({ type: "complete", index: 1 });
+    await second;
+    t.mock.timers.tick(500);
+    await setImmediate();
+    assert.equal(f.cancelled(), 1);
+
+    const next = f.fs.readRange(path, 2, 1);
+    await setImmediate();
+    f.send({ type: "complete", index: 0 });
+    await next;
+    assert.deepEqual(f.ids, [ProcId.ReadFileRanges, ProcId.ReadFileRanges]);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("malformed and cancelled file range replies cannot feed another read", async () => {
+  const f = fixture();
+  for (const bad of [
+    { type: "complete", index: 1 },
+    { type: "chunk", index: 0, offset: 0, bytes: Uint8Array.of(1) },
+    { type: "chunk", index: 0, offset: 1, bytes: Uint8Array.of(1, 2) },
+    { type: "chunk", index: 0, offset: 1, bytes: new Uint8Array() },
+  ] satisfies ReadFilesEvent[]) {
+    const pending = f.fs.readRange(path, 1, 1);
+    await setImmediate();
+    f.send(bad);
+    await assert.rejects(Promise.resolve(pending), /file range/);
+  }
+  const last = f.fs.readRange(path, 1, 1);
+  await setImmediate();
+  f.dispose();
+  await assert.rejects(Promise.resolve(last));
+  assert.equal(f.cancelled(), 5);
+  assert.deepEqual(f.ids, Array(5).fill(ProcId.ReadFileRanges));
+});
