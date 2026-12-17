@@ -59,15 +59,24 @@ The goal is to make remote machine operation more direct and inspectable:
 
 - Browse files and directories.
 - View text files, images, and other supported content.
-- Open a Windows `.exe` in Files and launch its shortcut in the same tab with
-  [Execute](https://github.com/disjukr/execute). The executable runs in the
-  browser and can read its folder on the daemon, including adjacent DLLs.
-  Writes are temporary and stay in the browser tab.
+- Run a Windows `.exe` from Files or Apps in the browser with
+  [Execute](https://github.com/disjukr/execute).
 - Open terminal sessions that survive client refreshes and can be detached like
   tmux sessions.
 - Inspect running processes, view their open file handles and sockets, and kill
   processes when needed.
 - Expose more system-level tools through the same client surface over time.
+
+### Running Windows programs
+
+Only open executables you trust. Execute runs the program in the browser and
+uses the paired daemon for host access. Depending on the operations supported
+by that daemon, a program can read and modify files and Windows registry keys.
+These changes can persist after you close the tab.
+
+When the daemon supports networking, the program can also resolve host names,
+open outbound TCP connections and exchange UDP datagrams from that machine.
+This includes loopback and private networks reachable by the daemon.
 
 ## Roadmap
 
