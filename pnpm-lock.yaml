@@ -42,8 +42,8 @@ importers:
   web:
     dependencies:
       '@disjukr/execute':
-        specifier: 0.2.3
-        version: 0.2.3(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        specifier: 0.2.4
+        version: 0.2.4(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solidjs/web':
         specifier: 2.0.4
         version: 2.0.4(solid-js@2.0.4)
@@ -103,8 +103,8 @@ packages:
   '@cfworker/json-schema@4.1.4':
     resolution: {integrity: sha512-20rPE8EX0dSg6JGOVe31HpqsLYZTDSlcFJZA5mpZqQxcZ71vh/SXCMX+UuHO1mMcZBDKeb752z+3L8IWa+0Svg==}
 
-  '@disjukr/execute@0.2.3':
-    resolution: {integrity: sha512-S/VorDij2Cs4awFl6zXuEDPsD+XjT+CYeon6df+juyvIw4SZ3U/PTlsHAlD7U5HfRohP8sWoFAVPdNE2bxYG6A==}
+  '@disjukr/execute@0.2.4':
+    resolution: {integrity: sha512-W9MQ27WnlpAeF/WCD8AIy3nOgKUve2C9D0Ncob5fsktz4uBMPbzT/Nij8g5Aq+6Y2h1Wc4jHtMosnD8ljYZrnw==}
     hasBin: true
     peerDependencies:
       '@solidjs/web': ^2.0.4
@@ -1987,7 +1987,7 @@ snapshots:
 
   '@cfworker/json-schema@4.1.4': {}
 
-  '@disjukr/execute@0.2.3(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
+  '@disjukr/execute@0.2.4(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
       '@solidjs/web': 2.0.4(solid-js@2.0.4)
       solid-js: 2.0.4
