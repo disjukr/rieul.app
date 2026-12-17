@@ -20,6 +20,38 @@ proc QueryWindowsFileInfo = QueryWindowsFileInfoReq -> WindowsFileInfo throws Wi
 @ stream - unary
 proc CreateWindowsDirectory = CreateWindowsDirectoryReq -> void throws WindowsFileError
 
+@ description
+| Change one file under the paired user's Windows token. MoveFile never
+| crosses volumes and honors replaceExisting atomically. DeleteFile never
+| removes a directory. Only SetAttributes accepts a directory.
+@ id - 135
+@ stream - unary
+proc MutateWindowsFile = MutateWindowsFileReq -> void throws WindowsFileError
+
+struct MutateWindowsFileReq {
+  @ id - 1
+  path: string,
+  @ id - 2
+  mutation: WindowsFileMutation,
+}
+
+union WindowsFileMutation {
+  @ id - 1
+  SetAttributes(
+    @ id - 1
+    attributes: u53,
+  ),
+  @ id - 2
+  MoveFile(
+    @ id - 1
+    destination: string,
+    @ id - 2
+    replaceExisting: bool,
+  ),
+  @ id - 3
+  DeleteFile(),
+}
+
 struct CreateWindowsDirectoryReq {
   @ id - 1
   path: string,

@@ -3,7 +3,10 @@ use crate::terminal_ipc;
 use rieul_daemon_core::{
     generated::{
         ipc::{UserWindowsFileReq, UserWindowsFileRes},
-        rpc::{QueryWindowsFileInfoReq, WindowsFileError, WindowsFileInfo, WindowsFileQuery},
+        rpc::{
+            MutateWindowsFileReq, QueryWindowsFileInfoReq, WindowsFileError, WindowsFileInfo,
+            WindowsFileMutation, WindowsFileQuery,
+        },
     },
     rpc::MAX_U53,
     traits::{ServiceError, MAX_WINDOWS_FILE_REQUEST},
@@ -12,7 +15,11 @@ use std::os::windows::fs::MetadataExt;
 use windows::{
     core::PCWSTR,
     Win32::{
-        Storage::FileSystem::GetDriveTypeW,
+        Foundation::WIN32_ERROR,
+        Storage::FileSystem::{
+            DeleteFileW, GetDriveTypeW, MoveFileExW, SetFileAttributesW, FILE_ATTRIBUTE_NORMAL,
+            FILE_FLAGS_AND_ATTRIBUTES, MOVEFILE_REPLACE_EXISTING, MOVE_FILE_FLAGS,
+        },
         System::Com::{
             CoInitializeEx, CoUninitialize,
             Urlmon::{
@@ -134,6 +141,95 @@ pub(super) async fn create_directory(profile: &str, path: String) -> Result<(), 
     }
 }
 
+fn validate_mutation(req: &MutateWindowsFileReq) -> Result<(), WindowsFileError> {
+    validate_path(&req.path)?;
+    if req.path.len() == 3 {
+        return Err(file_error(ServiceError::InvalidPath));
+    }
+    match &req.mutation {
+        WindowsFileMutation::MoveFile { destination, .. } => {
+            validate_path(destination)?;
+            if destination.len() == 3 || !req.path[..1].eq_ignore_ascii_case(&destination[..1]) {
+                return Err(file_error(ServiceError::InvalidPath));
+            }
+        }
+        WindowsFileMutation::SetAttributes { attributes } => {
+            // Read-only, hidden, system, archive, temporary, offline and
+            // not-content-indexed. NORMAL is represented by an empty set.
+            if attributes & !0x3127 != 0 {
+                return Err(file_error(ServiceError::InvalidPath));
+            }
+        }
+        WindowsFileMutation::DeleteFile {} => {}
+    }
+    Ok(())
+}
+
+pub(super) async fn mutate(
+    profile: &str,
+    request: MutateWindowsFileReq,
+) -> Result<(), WindowsFileError> {
+    validate_mutation(&request)?;
+    let request = UserWindowsFileReq::Mutate {
+        request: request.encode(),
+    };
+    if request.encode().len() > MAX_WINDOWS_FILE_REQUEST {
+        return Err(file_error(ServiceError::InvalidPath));
+    }
+    match dispatch(profile, request).await? {
+        UserWindowsFileRes::Mutated {} => Ok(()),
+        _ => Err(failure()),
+    }
+}
+
+fn win32_error(error: windows::core::Error) -> WindowsFileError {
+    match WIN32_ERROR::from_error(&error) {
+        Some(code) => file_error(map_io_error(std::io::Error::from_raw_os_error(
+            code.0 as i32,
+        ))),
+        None => failure(),
+    }
+}
+
+// Only the interactive user's helper executes a mutation. The broader
+// bulk DeletePaths operation can remove a tree and fs::rename can replace
+// a destination. Neither operation has the required Win32 file contract.
+fn apply_mutation(req: MutateWindowsFileReq) -> Result<(), WindowsFileError> {
+    validate_mutation(&req)?;
+    let source: Vec<_> = req.path.encode_utf16().chain([0]).collect();
+    let name = PCWSTR(source.as_ptr());
+    match req.mutation {
+        WindowsFileMutation::DeleteFile {} => unsafe { DeleteFileW(name) },
+        WindowsFileMutation::SetAttributes { attributes } => {
+            let flags = if attributes == 0 {
+                FILE_ATTRIBUTE_NORMAL
+            } else {
+                FILE_FLAGS_AND_ATTRIBUTES(attributes as u32)
+            };
+            unsafe { SetFileAttributesW(name, flags) }
+        }
+        WindowsFileMutation::MoveFile {
+            destination,
+            replace_existing,
+        } => {
+            let meta = std::fs::symlink_metadata(&req.path)
+                .map_err(map_io_error)
+                .map_err(file_error)?;
+            if !meta.is_file() {
+                return Err(file_error(ServiceError::NotFile));
+            }
+            let target: Vec<_> = destination.encode_utf16().chain([0]).collect();
+            let flags = if replace_existing {
+                MOVEFILE_REPLACE_EXISTING
+            } else {
+                MOVE_FILE_FLAGS(0)
+            };
+            unsafe { MoveFileExW(name, PCWSTR(target.as_ptr()), flags) }
+        }
+    }
+    .map_err(win32_error)
+}
+
 pub(crate) async fn operate_as_active_user(request: UserWindowsFileReq) -> UserWindowsFileRes {
     let result = tokio::task::spawn_blocking(move || {
         if !terminal_ipc::active_user() {
@@ -160,6 +256,12 @@ fn operate(request: UserWindowsFileReq) -> Result<UserWindowsFileRes, WindowsFil
             Ok(UserWindowsFileRes::Info {
                 result: inspect(request)?.encode(),
             })
+        }
+        UserWindowsFileReq::Mutate { request } => {
+            let req = MutateWindowsFileReq::decode(&request)
+                .map_err(|_| file_error(ServiceError::InvalidPath))?;
+            apply_mutation(req)?;
+            Ok(UserWindowsFileRes::Mutated {})
         }
         UserWindowsFileReq::CreateDirectory { path } => {
             validate_path(&path)?;
@@ -364,5 +466,104 @@ mod tests {
             Err(WindowsFileError::AlreadyExists { .. })
         ));
         assert!(matches!(create(&child), Ok(UserWindowsFileRes::Created {})));
+    }
+
+    fn mutate_path(path: &Path, mutation: WindowsFileMutation) -> Result<(), WindowsFileError> {
+        let request = MutateWindowsFileReq {
+            path: path.to_str().unwrap().to_owned(),
+            mutation,
+        }
+        .encode();
+        let result = operate(UserWindowsFileReq::Mutate { request })?;
+        assert!(matches!(result, UserWindowsFileRes::Mutated {}));
+        Ok(())
+    }
+
+    #[test]
+    fn move_honors_replacement_and_delete_only_accepts_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("saved.tmp");
+        let dst = dir.path().join("저장된 게임.dat");
+        let op = |replace_existing| WindowsFileMutation::MoveFile {
+            destination: dst.to_str().unwrap().to_owned(),
+            replace_existing,
+        };
+        std::fs::write(&src, b"first").unwrap();
+        mutate_path(&src, op(false)).unwrap();
+        std::fs::write(&src, b"second").unwrap();
+        assert!(matches!(
+            mutate_path(&src, op(false)),
+            Err(WindowsFileError::AlreadyExists { .. })
+        ));
+        assert_eq!(std::fs::read(&dst).unwrap(), b"first");
+        assert_eq!(std::fs::read(&src).unwrap(), b"second");
+        mutate_path(&src, op(true)).unwrap();
+        assert!(!src.exists());
+        assert!(mutate_path(dir.path(), WindowsFileMutation::DeleteFile {}).is_err());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"second");
+        mutate_path(&dst, WindowsFileMutation::DeleteFile {}).unwrap();
+        assert!(matches!(
+            mutate_path(&dst, WindowsFileMutation::DeleteFile {}),
+            Err(WindowsFileError::NotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn file_attributes_round_trip_without_touching_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("desktop.ini");
+        std::fs::write(&file, b"preserved").unwrap();
+        mutate_path(&file, WindowsFileMutation::SetAttributes { attributes: 6 }).unwrap();
+        assert_eq!(
+            query_path(&file, WindowsFileQuery::Attributes)
+                .unwrap()
+                .attributes
+                .unwrap()
+                & 6,
+            6
+        );
+        mutate_path(&file, WindowsFileMutation::SetAttributes { attributes: 0 }).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"preserved");
+    }
+
+    #[test]
+    fn user_helper_rejects_unsafe_mutation_targets() {
+        use WindowsFileMutation::*;
+        for path in [
+            r"C:\",
+            r"\\server\share\file",
+            r"C:\dir\..\file",
+            r"C:\name:stream",
+            r"C:\NUL",
+        ] {
+            assert!(validate_mutation(&MutateWindowsFileReq {
+                path: path.into(),
+                mutation: DeleteFile {}
+            })
+            .is_err());
+        }
+        for destination in [
+            r"C:\",
+            r"D:\other",
+            r"\\?\C:\device",
+            r"C:\x\..\y",
+            r"C:\file:stream",
+        ] {
+            let req = MutateWindowsFileReq {
+                path: r"C:\file".into(),
+                mutation: MoveFile {
+                    destination: destination.into(),
+                    replace_existing: false,
+                },
+            };
+            assert!(validate_mutation(&req).is_err());
+        }
+        for attributes in [0x10, 0x400, 0x800, 0x1_0000_0001] {
+            let req = MutateWindowsFileReq {
+                path: r"C:\file".into(),
+                mutation: SetAttributes { attributes },
+            };
+            assert!(validate_mutation(&req).is_err());
+        }
     }
 }

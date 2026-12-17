@@ -367,7 +367,7 @@ union UserWindowsRegistryRes {
 }
 
 @ description
-| Execute native file queries and non-recursive directory creation under
+| Execute native file queries and single-entry mutations under
 | the active Windows user's token. Payloads use the public CBOR schema.
 @ id - 19
 @ stream - unary
@@ -386,6 +386,11 @@ union UserWindowsFileReq {
     @ id - 1
     path: string,
   ),
+  @ id - 3
+  Mutate(
+    @ id - 1
+    request: bytes,
+  ),
 }
 
 union UserWindowsFileRes {
@@ -401,4 +406,6 @@ union UserWindowsFileRes {
     @ id - 1
     error: bytes,
   ),
+  @ id - 4
+  Mutated(),
 }

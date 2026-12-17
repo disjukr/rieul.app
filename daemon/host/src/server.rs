@@ -1358,6 +1358,7 @@ fn build_rpc_handlers(
         handlers = handlers
             .query_windows_file_info(HostRpcHandler::query_windows_file_info_rpc)
             .create_windows_directory(HostRpcHandler::create_windows_directory_rpc)
+            .mutate_windows_file(HostRpcHandler::mutate_windows_file_rpc)
             .get_windows_api_set_schema(HostRpcHandler::get_windows_api_set_schema_rpc)
             .read_windows_registry_value(HostRpcHandler::read_windows_registry_value_rpc)
             .write_windows_registry_value(HostRpcHandler::write_windows_registry_value_rpc)
@@ -4640,7 +4641,11 @@ async fn dispatch_unary_rpc(
     }
     if matches!(
         ProcId::from_u64(proc_id),
-        Some(ProcId::QueryWindowsFileInfo | ProcId::CreateWindowsDirectory)
+        Some(
+            ProcId::QueryWindowsFileInfo
+                | ProcId::CreateWindowsDirectory
+                | ProcId::MutateWindowsFile
+        )
     ) && payload.as_deref().is_some_and(|bytes| {
         bytes.len() > rieul_daemon_core::traits::MAX_WINDOWS_FILE_REQUEST
             || !cluster_rpc::bounded_payload(bytes)

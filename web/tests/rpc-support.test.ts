@@ -22,7 +22,7 @@ test("every current schema RPC belongs to exactly one stable category", () => {
     result.categories.map((c) => [c.id, c.total]),
     [
       ["screen", 17],
-      ["files", 13],
+      ["files", 14],
       ["windowsRegistry", 5],
       ["apps", 5],
       ["sockets", 3],
@@ -39,6 +39,7 @@ test("every current schema RPC belongs to exactly one stable category", () => {
   assert.equal(rpcCategoryById[ProcId.SubscribeTrashItems], "files");
   assert.equal(rpcCategoryById[ProcId.QueryWindowsFileInfo], "files");
   assert.equal(rpcCategoryById[ProcId.CreateWindowsDirectory], "files");
+  assert.equal(rpcCategoryById[ProcId.MutateWindowsFile], "files");
   assert.equal(rpcCategoryById[ProcId.ListApps], "apps");
   assert.equal(rpcCategoryById[ProcId.ResolveAppLaunch], "apps");
   assert.equal(rpcCategoryById[ProcId.SocketProxy], "sockets");

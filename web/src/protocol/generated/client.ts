@@ -141,6 +141,7 @@ import {
   mutateWindowsRegistryKeyProc,
   queryWindowsFileInfoProc,
   createWindowsDirectoryProc,
+  mutateWindowsFileProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -242,6 +243,7 @@ import type {
   ListAgentSessionsRes,
   ListAgentSessionTurnsReq,
   ListAgentSessionTurnsRes,
+  MutateWindowsFileReq,
   MutateWindowsRegistryKeyReq,
   PrepareClusterJoinReq,
   PreparePrimaryTransferReq,
@@ -854,4 +856,8 @@ export function queryWindowsFileInfo(transport: WebTransport, request: QueryWind
 
 export function createWindowsDirectory(transport: WebTransport, request: CreateWindowsDirectoryReq): Promise<undefined> {
   return callUnary(transport, createWindowsDirectoryProc, request);
+}
+
+export function mutateWindowsFile(transport: WebTransport, request: MutateWindowsFileReq): Promise<undefined> {
+  return callUnary(transport, mutateWindowsFileProc, request);
 }

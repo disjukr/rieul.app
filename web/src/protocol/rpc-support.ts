@@ -45,6 +45,7 @@ export const rpcCategoryById: Record<ProcId, RpcCategoryId> = {
   [ProcId.ReadFiles]: "files",
   [ProcId.QueryWindowsFileInfo]: "files",
   [ProcId.CreateWindowsDirectory]: "files",
+  [ProcId.MutateWindowsFile]: "files",
   [ProcId.ReadWindowsRegistryValue]: "windowsRegistry",
   [ProcId.WriteWindowsRegistryValue]: "windowsRegistry",
   [ProcId.ReadWindowsRegistryValues]: "windowsRegistry",

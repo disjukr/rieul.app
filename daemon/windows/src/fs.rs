@@ -8,7 +8,7 @@ use rieul_daemon_core::generated::ipc::{
     UserWindowsRegistryRes,
 };
 use rieul_daemon_core::generated::rpc::{
-    AppEntry, AppsList, MutateWindowsRegistryKeyReq, QueryWindowsFileInfoReq,
+    AppEntry, AppsList, MutateWindowsFileReq, MutateWindowsRegistryKeyReq, QueryWindowsFileInfoReq,
     QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
     WindowsFileInfo, WindowsPackageContext, WindowsRegistryEntry, WindowsRegistryError,
     WindowsRegistryMutationResult, WriteWindowsRegistryValueReq,
@@ -169,6 +169,10 @@ impl FileService for WindowsFileService {
 
     fn create_windows_directory(&self, path: String) -> WindowsFileFuture<'_, ()> {
         Box::pin(windows_file::create_directory(&self.profile, path))
+    }
+
+    fn mutate_windows_file(&self, request: MutateWindowsFileReq) -> WindowsFileFuture<'_, ()> {
+        Box::pin(windows_file::mutate(&self.profile, request))
     }
 
     fn query_windows_registry_key(

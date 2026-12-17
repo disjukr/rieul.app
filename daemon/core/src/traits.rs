@@ -2,10 +2,10 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::generated::rpc::{
-    MutateWindowsRegistryKeyReq, QueryWindowsFileInfoReq, QueryWindowsRegistryKeyReq,
-    ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes, WindowsFileError, WindowsFileInfo,
-    WindowsPackageContext, WindowsRegistryEntry, WindowsRegistryError,
-    WindowsRegistryMutationResult, WriteWindowsRegistryValueReq,
+    MutateWindowsFileReq, MutateWindowsRegistryKeyReq, QueryWindowsFileInfoReq,
+    QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
+    WindowsFileError, WindowsFileInfo, WindowsPackageContext, WindowsRegistryEntry,
+    WindowsRegistryError, WindowsRegistryMutationResult, WriteWindowsRegistryValueReq,
 };
 use crate::rpc::{
     CreateNodeOp, DeleteMode, FsEntry, ProcessModuleInfo, ProcessResourceInUseInfo,
@@ -91,6 +91,13 @@ pub trait FileService: Send + Sync {
         Box::pin(async {
             Err(WindowsFileError::Failed {
                 message: "Native Windows directory creation is unavailable.".into(),
+            })
+        })
+    }
+    fn mutate_windows_file(&self, _request: MutateWindowsFileReq) -> WindowsFileFuture<'_, ()> {
+        Box::pin(async {
+            Err(WindowsFileError::Failed {
+                message: "Native Windows file mutations are unavailable.".into(),
             })
         })
     }

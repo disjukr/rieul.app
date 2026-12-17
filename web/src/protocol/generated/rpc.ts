@@ -135,6 +135,7 @@ export enum ProcId {
   MutateWindowsRegistryKey = 132,
   QueryWindowsFileInfo = 133,
   CreateWindowsDirectory = 134,
+  MutateWindowsFile = 135,
 }
 
 export enum WindowsRegistryHive {
@@ -248,6 +249,17 @@ export type WindowsRegistryMutationResult =
   | { type: "opened" }
   | { type: "deleted" }
   | { type: "hasSubkeys" }
+;
+
+export interface MutateWindowsFileReq {
+  path: string;
+  mutation: WindowsFileMutation;
+}
+
+export type WindowsFileMutation =
+  | { type: "setAttributes"; attributes: number }
+  | { type: "moveFile"; destination: string; replaceExisting: boolean }
+  | { type: "deleteFile" }
 ;
 
 export interface CreateWindowsDirectoryReq {
@@ -4328,6 +4340,18 @@ export const createWindowsDirectoryProc: ProcCodec<CreateWindowsDirectoryReq, un
   decodeError: decodeWindowsFileErrorValue,
 };
 
+export const mutateWindowsFileProc: ProcCodec<MutateWindowsFileReq, undefined, WindowsFileError> = {
+  id: ProcId.MutateWindowsFile,
+  name: "MutateWindowsFile",
+  stream: "unary",
+  requestType: "MutateWindowsFileReq",
+  responseType: "void",
+  errorType: "WindowsFileError",
+  encodeRequest: encodeMutateWindowsFileReqValue,
+  decodeResponse: decodeVoidValue,
+  decodeError: decodeWindowsFileErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4461,6 +4485,7 @@ export const procs = {
   [ProcId.MutateWindowsRegistryKey]: mutateWindowsRegistryKeyProc,
   [ProcId.QueryWindowsFileInfo]: queryWindowsFileInfoProc,
   [ProcId.CreateWindowsDirectory]: createWindowsDirectoryProc,
+  [ProcId.MutateWindowsFile]: mutateWindowsFileProc,
 } as const;
 
 export function encodeWindowsRegistryHiveValue(value: WindowsRegistryHive): CborValue {
@@ -4975,6 +5000,63 @@ export function decodeWindowsRegistryMutationResultValue(value: CborValue): Wind
       };
   }
   throw new Error(`unknown WindowsRegistryMutationResult variant ${variantId}`);
+}
+
+export function encodeMutateWindowsFileReqValue(value: MutateWindowsFileReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.path, "MutateWindowsFileReq.path")));
+  fields.set(2, encodeWindowsFileMutationValue(required(value.mutation, "MutateWindowsFileReq.mutation")));
+  return fields;
+}
+
+export function decodeMutateWindowsFileReqValue(value: CborValue): MutateWindowsFileReq {
+  const fields = expectMap(value);
+  return {
+    path: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    mutation: fieldOrDefault(fields.get(2), (value) => decodeWindowsFileMutationValue(value), () => defaultWindowsFileMutation()),
+  };
+}
+
+export function encodeWindowsFileMutationValue(value: WindowsFileMutation): CborValue {
+  switch (value.type) {
+    case "setAttributes": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, u53(required(value.attributes, "WindowsFileMutation.SetAttributes.attributes")));
+      return [1, fields];
+    }
+    case "moveFile": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.destination, "WindowsFileMutation.MoveFile.destination")));
+      fields.set(2, bool(required(value.replaceExisting, "WindowsFileMutation.MoveFile.replaceExisting")));
+      return [2, fields];
+    }
+    case "deleteFile": {
+      const fields = new Map<number, CborValue>();
+      return [3, fields];
+    }
+  }
+}
+
+export function decodeWindowsFileMutationValue(value: CborValue): WindowsFileMutation {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "setAttributes",
+        attributes: fieldOrDefault(fields.get(1), (value) => integer(value), () => 0),
+      };
+    case 2:
+      return {
+        type: "moveFile",
+        destination: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+        replaceExisting: fieldOrDefault(fields.get(2), (value) => boolValue(value), () => false),
+      };
+    case 3:
+      return {
+        type: "deleteFile",
+      };
+  }
+  throw new Error(`unknown WindowsFileMutation variant ${variantId}`);
 }
 
 export function encodeCreateWindowsDirectoryReqValue(value: CreateWindowsDirectoryReq): CborValue {
@@ -15727,6 +15809,20 @@ function defaultWindowsRegistryMutation(): WindowsRegistryMutation {
 function defaultWindowsRegistryMutationResult(): WindowsRegistryMutationResult {
   return {
     type: "created",
+  };
+}
+
+function defaultMutateWindowsFileReq(): MutateWindowsFileReq {
+  return {
+    path: "",
+    mutation: defaultWindowsFileMutation(),
+  };
+}
+
+function defaultWindowsFileMutation(): WindowsFileMutation {
+  return {
+    type: "setAttributes",
+    attributes: 0,
   };
 }
 
