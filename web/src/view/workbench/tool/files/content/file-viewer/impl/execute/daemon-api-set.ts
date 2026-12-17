@@ -3,7 +3,7 @@ import {
   ProcId,
   type DaemonInfo,
 } from "../../../../../../../../protocol/generated/rpc.ts";
-import { peMachineAmd64 } from "./read-executable.ts";
+import { peMachineAmd64, peMachineI386 } from "./read-executable.ts";
 
 const schemas = new WeakMap<WebTransport, Promise<Uint8Array | undefined>>();
 const schemaWaitMs = 2_500;
@@ -16,7 +16,7 @@ export async function daemonApiSetSchema(
   // The Windows-only RPC is the capability signal. DaemonInfo.os is a
   // display string (for example, "Windows 11 Pro ..."), not a platform ID.
   if (
-    machine !== peMachineAmd64 ||
+    (machine !== peMachineAmd64 && machine !== peMachineI386) ||
     !info?.supportedProcIds.includes(ProcId.GetWindowsApiSetSchema)
   )
     return undefined;
