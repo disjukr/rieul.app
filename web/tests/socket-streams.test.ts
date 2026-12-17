@@ -6,6 +6,8 @@ import {
   type CborValue,
 } from "../src/protocol/cbor.ts";
 import {
+  decodeResolveHostReqValue,
+  encodeResolveHostResValue,
   decodeSocketProxyRequestValue,
   decodeUdpAssociationRequestValue,
   encodeSocketProxyResponseValue,
@@ -13,6 +15,7 @@ import {
   ProcId,
   UdpAddressFamily,
 } from "../src/protocol/generated/rpc.ts";
+import { daemonNetwork } from "../src/view/workbench/tool/files/content/file-viewer/impl/execute/network-access.ts";
 import { connectTcp, openUdp } from "../src/protocol/socket-streams.ts";
 import {
   decodeReqResMessageSequence,
@@ -39,7 +42,10 @@ function fixture() {
     },
     readClosed: read.closed,
     respond(
-      kind: Kind.ResponseStreamStart | Kind.ResponseStreamChunk,
+      kind:
+        | Kind.ResponseStreamStart
+        | Kind.ResponseStreamChunk
+        | Kind.ResponseUnaryOk,
       value: CborValue,
     ) {
       return write.write(
@@ -183,3 +189,54 @@ test(
     await Promise.all([rejected, closed]);
   },
 );
+
+test("Execute uses advertised network procedures and the viewer lifetime", async () => {
+  const rpc = fixture();
+  const viewer = new AbortController();
+  const guest = new AbortController();
+  assert.equal(daemonNetwork(rpc.transport, viewer.signal, []), undefined);
+  const network = daemonNetwork(rpc.transport, viewer.signal, [
+    ProcId.ResolveHost,
+    ProcId.SocketProxy,
+  ])!;
+  await assert.rejects(network.openUdp(4, guest.signal), {
+    code: "unsupported",
+  });
+  const lookup = network.resolve("example.test", {
+    family: 6,
+    signal: guest.signal,
+  });
+  const query = await rpc.read();
+  assert.equal(query?.procId, ProcId.ResolveHost);
+  assert.deepEqual(decodeResolveHostReqValue(decodeCbor(query!.payload!)), {
+    host: "example.test",
+    family: 6,
+  });
+  const addresses = ["fe80::2%4", "::1"];
+  await rpc.respond(
+    Kind.ResponseUnaryOk,
+    encodeResolveHostResValue({ addresses }),
+  );
+  await rpc.finish();
+  assert.deepEqual(await lookup, addresses);
+  viewer.abort();
+  await assert.rejects(
+    network.connectTcp({ ip: "::1", port: 90 }, guest.signal),
+    { name: "AbortError" },
+  );
+});
+
+test("Closing Execute cancels a pending UDP association", async () => {
+  const rpc = fixture();
+  const viewer = new AbortController();
+  const guest = new AbortController();
+  const network = daemonNetwork(rpc.transport, viewer.signal, [
+    ProcId.AssociateUdpSocket,
+  ])!;
+  const rejected = assert.rejects(network.openUdp(4, guest.signal), /closed/);
+  const start = await rpc.read();
+  assert.equal(start?.procId, ProcId.AssociateUdpSocket);
+  const closed = assert.rejects(rpc.readClosed, /closed/);
+  viewer.abort(new Error("viewer closed"));
+  await Promise.all([rejected, closed]);
+});

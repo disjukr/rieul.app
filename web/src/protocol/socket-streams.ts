@@ -1,4 +1,5 @@
 import { callBidi, type RpcBidiCall } from "./client.ts";
+import { resolveHost } from "./generated/client.ts";
 import {
   associateUdpSocketProc,
   socketProxyProc,
@@ -117,6 +118,20 @@ function receive<Request, Response, Value>(
     },
     { highWaterMark: 0 },
   );
+}
+
+export async function resolveAddresses(
+  transport: WebTransport,
+  host: string,
+  family: 4 | 6 | undefined,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const response = await abortable(
+    resolveHost(transport, { host, family }),
+    signal,
+  );
+  return response.addresses;
 }
 
 export async function connectTcp(

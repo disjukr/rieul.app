@@ -24,6 +24,7 @@ import {
   packageDllSearch,
 } from "./daemon-file-system.ts";
 import { daemonApiSetSchema } from "./daemon-api-set.ts";
+import { daemonNetwork } from "./network-access.ts";
 import { hostRegistry } from "./registry-access.ts";
 import { daemonRegistry } from "./daemon-registry.ts";
 import { readExecutable } from "./read-executable.ts";
@@ -37,6 +38,7 @@ type ExecutableState =
       shortcut: DesktopShortcut;
       registry?: ExecuteRegistry;
       options: {
+        network?: ReturnType<typeof daemonNetwork>;
         dllSearch?: ReturnType<typeof packageDllSearch>;
         apiSetSchema?: Uint8Array;
       };
@@ -184,7 +186,11 @@ export function ExecuteViewer(props: {
             cwd: workingDirectory,
             packageData,
           },
-          options: { dllSearch, apiSetSchema },
+          options: {
+            dllSearch,
+            apiSetSchema,
+            network: daemonNetwork(transport, signal, info?.supportedProcIds),
+          },
           registry,
         });
       })().catch((error: unknown) => {
