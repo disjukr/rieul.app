@@ -100,8 +100,11 @@ test("the production build is isolated and serves Execute WASM, workers, and not
   expect(Array.from((await wasm.body()).subarray(0, 4))).toEqual([
     0, 97, 115, 109,
   ]);
-  const worker = await request.get(`${base}/execute-runtime/process-worker.js`);
-  expect(worker.headers()["content-type"]).toMatch(/javascript/);
+  for (const script of ["process-worker.js", "pcm-loop.js"]) {
+    const response = await request.get(`${base}/execute-runtime/${script}`);
+    expect(response.ok()).toBe(true);
+    expect(response.headers()["content-type"]).toMatch(/javascript/);
+  }
   const notice = await request.get(`${base}/execute-runtime/licenses/LICENSE`);
   expect(notice.ok()).toBe(true);
   expect(await notice.text()).toContain("MIT License");
