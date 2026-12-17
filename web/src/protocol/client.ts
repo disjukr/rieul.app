@@ -308,12 +308,13 @@ async function sendUnary<Request, Response, ErrorPayload>(
     payload,
   }]);
   const writer = stream.writable.getWriter();
-  await writer.write(request);
-  await writer.close();
-
-  const bytes = await readAll(stream.readable);
-  const messages = decodeReqResMessageSequence(bytes);
-  return decodeUnaryResponse(proc, messages);
+  try {
+    await writer.write(request);
+    const bytes = await readAll(stream.readable, writer);
+    return decodeUnaryResponse(proc, decodeReqResMessageSequence(bytes));
+  } finally {
+    writer.releaseLock();
+  }
 }
 
 async function sendClientStream<Request, Response, ErrorPayload>(
@@ -398,9 +399,9 @@ async function* streamServerEvents<Request, Response, ErrorPayload>(
   try {
     signal?.throwIfAborted();
     await writer.write(request);
-    await writer.close();
+    const read = finishRequest(writer, reader);
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await read();
       if (done) {
         completed = true;
         break;
@@ -526,17 +527,42 @@ export function rpcErrorCode(value: RpcErrorCode): string {
   }
 }
 
+// The daemon consumes the request FIN before dispatching a unary request.
+// WebTransport can deliver the reply well before close() confirms the FIN.
+// Start reading immediately, but wake a blocked read if sending fails.
+function finishRequest(
+  writer: WritableStreamDefaultWriter<Uint8Array>,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+) {
+  let failure: { cause: unknown } | undefined;
+  void writer.close().catch((cause) => {
+    failure = { cause };
+    void reader.cancel(cause).catch(() => {});
+  });
+  return async () => {
+    const chunk = await reader.read();
+    if (failure) throw failure.cause;
+    return chunk;
+  };
+}
+
 async function readAll(
   readable: ReadableStream<Uint8Array>,
+  request?: WritableStreamDefaultWriter<Uint8Array>,
 ): Promise<Uint8Array> {
   const reader = readable.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    total += value.length;
+  try {
+    const read = request ? finishRequest(request, reader) : () => reader.read();
+    while (true) {
+      const { done, value } = await read();
+      if (done) break;
+      chunks.push(value);
+      total += value.length;
+    }
+  } finally {
+    reader.releaseLock();
   }
   const out = new Uint8Array(total);
   let offset = 0;
