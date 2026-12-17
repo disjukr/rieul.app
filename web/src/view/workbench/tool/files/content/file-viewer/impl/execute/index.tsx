@@ -132,6 +132,9 @@ export function ExecuteViewer(props: {
           workingDirectory: cwd,
           file,
           canRename: info?.supportedProcIds.includes(ProcId.RenamePaths),
+          canMutateFile: info?.supportedProcIds.includes(
+            ProcId.MutateWindowsFile,
+          ),
           canQueryFileInfo: info?.supportedProcIds.includes(
             ProcId.QueryWindowsFileInfo,
           ),

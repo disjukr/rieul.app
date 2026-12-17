@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { decodeCbor, encodeCbor } from "../src/protocol/cbor.ts";
 import {
   decodeCreateWindowsDirectoryReqValue,
+  decodeMutateWindowsFileReqValue,
+  type MutateWindowsFileReq,
   decodeQueryWindowsFileInfoReqValue,
   encodeWindowsFileInfoValue,
   encodeWindowsFileErrorValue,
@@ -348,8 +350,9 @@ test("never infers package data for Files or accepts an unrelated or ambiguous g
     assert.equal(registeredPackageGraph(path, name, [root]), undefined);
 });
 
-test("Windows metadata, read probes and nonrecursive directory creation use native RPCs", async () => {
+test("Windows metadata, read probes and single-entry operations use native RPCs", async () => {
   const asked: WindowsFileQuery[] = [];
+  const mutations: MutateWindowsFileReq[] = [];
   const created: string[] = [];
   const exe = app + "\\app.exe";
   const transport = {
@@ -401,6 +404,19 @@ test("Windows metadata, read probes and nonrecursive directory creation use nati
                   securityZone: path.endsWith("invalid") ? 5 : 3,
                 });
               else ok({ directory: false, size: 0, attributes: 256 });
+            } else if (procId === ProcId.MutateWindowsFile) {
+              const req = decodeMutateWindowsFileReqValue(value);
+              mutations.push(req);
+              const { path, mutation } = req;
+              if (path.endsWith("gone")) fail("notFound");
+              else if (path.endsWith("private")) fail("permissionDenied");
+              else if (
+                mutation.type === "moveFile" &&
+                mutation.destination.endsWith("occupied") &&
+                !mutation.replaceExisting
+              )
+                fail("alreadyExists");
+              else ok();
             } else {
               assert.equal(procId, ProcId.CreateWindowsDirectory);
               const { path } = decodeCreateWindowsDirectoryReqValue(value);
@@ -472,12 +488,97 @@ test("Windows metadata, read probes and nonrecursive directory creation use nati
     /Unsupported/,
   );
   assert.deepEqual(created, ["D:\\History"]);
+  const files = daemonFileSystem({
+    ...options,
+    canQueryFileInfo: true,
+    canMutateFile: true,
+  });
+  assert.equal(
+    await files.setFileAttributes!("C:/data/desktop.ini", 6),
+    "updated",
+  );
+  assert.equal(
+    await files.moveFile!("c:/data/first", "C:/data/second", false),
+    "moved",
+  );
+  assert.equal(
+    await files.moveFile!("c:/data/first", "C:/data/occupied", false),
+    "exists",
+  );
+  assert.equal(
+    await files.moveFile!("c:/data/first", "C:/data/occupied", true),
+    "moved",
+  );
+  assert.equal(await files.deleteFile!("C:/data/second"), "deleted");
+  assert.deepEqual(mutations, [
+    {
+      path: "C:\\data\\desktop.ini",
+      mutation: { type: "setAttributes", attributes: 6 },
+    },
+    {
+      path: "C:\\data\\first",
+      mutation: {
+        type: "moveFile",
+        destination: "C:\\data\\second",
+        replaceExisting: false,
+      },
+    },
+    {
+      path: "C:\\data\\first",
+      mutation: {
+        type: "moveFile",
+        destination: "C:\\data\\occupied",
+        replaceExisting: false,
+      },
+    },
+    {
+      path: "C:\\data\\first",
+      mutation: {
+        type: "moveFile",
+        destination: "C:\\data\\occupied",
+        replaceExisting: true,
+      },
+    },
+    { path: "C:\\data\\second", mutation: { type: "deleteFile" } },
+  ]);
+  assert.equal(await files.deleteFile!("C:/data/gone"), "missing");
+  assert.equal(await files.deleteFile!("C:/data/private"), "denied");
+  assert.equal(await files.setFileAttributes!("C:/data/private", 1), "denied");
+  const sent = mutations.length;
+  assert.equal(await files.setFileAttributes!("C:/data/item", 0x10), "denied");
+  assert.equal(
+    await files.setFileAttributes!("C:/data/item", 0x1_0000_0001),
+    "denied",
+  );
+  assert.equal(
+    await files.moveFile!("C:/data/first", "D:/other", false),
+    "notSameDevice",
+  );
+  assert.equal(
+    await files.moveFile!("C:/data/first", "C:/../other", true),
+    "denied",
+  );
+  for (const path of [
+    "C:\\",
+    "\\\\server\\share\\item",
+    "C:\\nul",
+    "C:\\..\\item",
+    "C:/data/item:stream",
+  ])
+    assert.equal(await files.deleteFile!(path), "denied");
+  assert.equal(mutations.length, sent);
+  assert.equal(fs.deleteFile, undefined);
+  assert.equal(fs.setFileAttributes, undefined);
   const unix = daemonFileSystem({
     ...options,
     daemonPath: "/opt/app.exe",
+    canMutateFile: true,
     canQueryFileInfo: true,
     canCreateDirectory: true,
   });
   assert.equal(unix.createDirectory, undefined);
+  assert.equal(unix.deleteFile, undefined);
+  assert.equal(unix.moveFile, undefined);
+  assert.equal(unix.setFileAttributes, undefined);
   assert.equal(await unix.stat!("C:\\outside"), undefined);
 });

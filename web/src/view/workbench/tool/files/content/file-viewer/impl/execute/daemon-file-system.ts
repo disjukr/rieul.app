@@ -7,6 +7,8 @@ import {
 } from "../../../../../../../../protocol/client.ts";
 import {
   createWindowsDirectoryProc,
+  mutateWindowsFileProc,
+  type WindowsFileMutation,
   type FsEntry,
   FsEntryKind,
   queryWindowsFileInfoProc,
@@ -111,6 +113,7 @@ export function daemonFileSystem({
   workingDirectory,
   file,
   canRename,
+  canMutateFile,
   canQueryFileInfo,
   canCreateDirectory,
   webTransport,
@@ -121,6 +124,7 @@ export function daemonFileSystem({
   workingDirectory?: string;
   file: Blob;
   canRename?: boolean;
+  canMutateFile?: boolean;
   canQueryFileInfo?: boolean;
   canCreateDirectory?: boolean;
   webTransport: () => Promise<WebTransport>;
@@ -689,7 +693,92 @@ export function daemonFileSystem({
       }
     };
   }
-  if (native && canRename) {
+  if (native && canMutateFile) {
+    // Keep mutations ordered with uploads to either endpoint. A successful
+    // rename must invalidate both names and any cached launch snapshot.
+    async function mutate(path: string, mutation: WindowsFileMutation) {
+      signal.throwIfAborted();
+      const keys = [path.toLowerCase()];
+      if (mutation.type === "moveFile")
+        keys.push(mutation.destination.toLowerCase());
+      const pending = keys.map((key) => writes.get(key)?.catch(() => {}));
+      const task = (async () => {
+        await Promise.all(pending);
+        signal.throwIfAborted();
+        const transport = await webTransport();
+        signal.throwIfAborted();
+        await callUnary(transport, mutateWindowsFileProc, { path, mutation });
+        for (const key of keys) {
+          if (key === initialPath) initialFile = undefined;
+          reads.delete(key);
+        }
+      })();
+      for (const key of keys) writes.set(key, task);
+      try {
+        await task;
+        return "ok";
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof RpcError) return error.code;
+        throw error;
+      } finally {
+        for (const key of keys)
+          if (writes.get(key) === task) writes.delete(key);
+      }
+    }
+    fs.setFileAttributes = async (path, attributes) => {
+      const name = localWindowsPath(path);
+      if (
+        !name ||
+        name.length === 3 ||
+        !Number.isInteger(attributes) ||
+        attributes < 0 ||
+        attributes > 0x3127 ||
+        attributes & ~0x3127
+      )
+        return "denied";
+      const result = await mutate(name, { type: "setAttributes", attributes });
+      return result === "ok"
+        ? "updated"
+        : result === "notFound"
+          ? "missing"
+          : "denied";
+    };
+    fs.deleteFile = async (path) => {
+      const name = localWindowsPath(path);
+      if (!name || name.length === 3) return "denied";
+      // DeletePaths can remove a whole directory. Never use it for DeleteFile.
+      const result = await mutate(name, { type: "deleteFile" });
+      return result === "ok"
+        ? "deleted"
+        : result === "notFound"
+          ? "missing"
+          : "denied";
+    };
+    fs.moveFile = async (source, destination, replaceExisting) => {
+      const from = localWindowsPath(source);
+      const to = localWindowsPath(destination);
+      if (!from || !to || from.length === 3 || to.length === 3) return "denied";
+      if (from[0] !== to[0]) return "notSameDevice";
+      const result = await mutate(from, {
+        type: "moveFile",
+        destination: to,
+        replaceExisting,
+      });
+      switch (result) {
+        case "ok":
+          return "moved";
+        case "alreadyExists":
+          return "exists";
+        case "notFound":
+          return (await fs.stat(from)) ? "missingParent" : "missing";
+        case "notDirectory":
+          return "missingParent";
+        default:
+          return "denied";
+      }
+    };
+  } else if (native && canRename) {
     // The Windows daemon uses fs::rename, which may replace a destination.
     // Only issue it when the guest explicitly asked for that behavior.
     fs.moveFile = async (source, destination, replaceExisting) => {
