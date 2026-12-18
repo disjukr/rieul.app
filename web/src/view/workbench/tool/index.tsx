@@ -13,11 +13,44 @@ import { TerminalTool } from "./terminal/index.tsx";
 import { WindowsTool } from "./windows/index.tsx";
 const ExecuteTool = lazy(() => import("./execute.tsx"));
 
+function sameStrings(left?: string[], right?: string[]) {
+  return (
+    left === right ||
+    (!!left &&
+      !!right &&
+      left.length === right.length &&
+      left.every((value, index) => value === right[index]))
+  );
+}
+
 export function WorkbenchToolContent() {
   const tabState = useBunja(workbenchTabBunja);
   const tab = () => tabState().tab();
   const tool = createMemo(() => tab()?.tool);
   const managementPage = createMemo(() => tab()?.daemonManagementPage);
+  // A tab selection or a storage update can replace the entire tab object.
+  // Only a change to the launch request should replace a running desktop.
+  const launch = createMemo(
+    () => {
+      const current = tab();
+      if (current?.tool !== "execute" || !current.executePath) return;
+      return {
+        path: current.executePath,
+        args: current.executeArgs,
+        cwd: current.executeCwd,
+        packageFullName: current.executePackageFullName,
+        packageSearchPaths: current.executePackageSearchPaths,
+      };
+    },
+    {
+      equals: (a, b) =>
+        a?.path === b?.path &&
+        a?.cwd === b?.cwd &&
+        a?.packageFullName === b?.packageFullName &&
+        sameStrings(a?.args, b?.args) &&
+        sameStrings(a?.packageSearchPaths, b?.packageSearchPaths),
+    },
+  );
   const openDaemon = () => tabState().setDaemonManagementPage(undefined);
   return (
     <>
@@ -50,8 +83,8 @@ export function WorkbenchToolContent() {
           return <DaemonTool managementLinks={<DaemonManagementLinks />} />;
         }
         if (tool() === "execute") {
-          const path = tab()?.executePath;
-          return path ? (
+          const request = launch();
+          return request ? (
             <Loading
               fallback={
                 <div {...styles.div()} role="status">
@@ -59,13 +92,7 @@ export function WorkbenchToolContent() {
                 </div>
               }
             >
-              <ExecuteTool
-                path={path}
-                args={tab()?.executeArgs}
-                cwd={tab()?.executeCwd}
-                packageFullName={tab()?.executePackageFullName}
-                packageSearchPaths={tab()?.executePackageSearchPaths}
-              />
+              <ExecuteTool {...request} />
             </Loading>
           ) : null;
         }

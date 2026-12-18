@@ -265,6 +265,42 @@ test("restores Apps launch package paths returned by ResolveAppLaunch", async ({
   ];
   await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
   expect(await packagePaths()).toEqual(expectedPaths);
+  const desktop = await page.locator(".execute-desktop").elementHandle();
+  if (!desktop) throw new Error("Missing Execute desktop");
+  await page.getByRole("tab", { name: "Apps", exact: true }).click();
+  await expect(output).toBeHidden();
+  await page.getByRole("tab", { name: "Packaged viewer" }).click();
+  await expect(output).toBeVisible();
+  expect(await desktop.evaluate((node) => node.isConnected)).toBe(true);
+  // Another window saves a new title and the same launch arguments.
+  const updateTab = (change: { title?: string; executeArgs?: string[] }) =>
+    page.evaluate((update) => {
+      const key = "rieul.workbench.fixture.v1";
+      const state = JSON.parse(localStorage.getItem(key)!);
+      const tabs = state.panes.flatMap(
+        (pane: { tabs: unknown[] }) => pane.tabs,
+      );
+      const app = tabs.find((tab: { tool: string }) => tab.tool === "execute");
+      Object.assign(app, update);
+      const value = JSON.stringify(state);
+      localStorage.setItem(key, value);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key,
+          newValue: value,
+          storageArea: localStorage,
+        }),
+      );
+    }, change);
+  await updateTab({ title: "Renamed viewer" });
+  await expect(page.getByRole("tab", { name: "Renamed viewer" })).toBeVisible();
+  expect(await desktop.evaluate((node) => node.isConnected)).toBe(true);
+  // A different command line still starts a fresh session.
+  await updateTab({ executeArgs: ["other-document"] });
+  await expect
+    .poll(() => desktop.evaluate((node) => node.isConnected))
+    .toBe(false);
+  await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
   await page.reload();
   await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
   expect(await packagePaths()).toEqual(expectedPaths);
