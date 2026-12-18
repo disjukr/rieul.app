@@ -9,6 +9,8 @@
 | Readable opens the file for reading and reports its size from that handle.
 | SecurityZone asks Windows to evaluate the file including its saved origin.
 | DriveType takes a drive root and returns the GetDriveTypeW code.
+| Attributes may also request the volume serial reported by the file handle.
+| Older clients and providers omit this optional field.
 @ id - 133
 @ stream - unary
 proc QueryWindowsFileInfo = QueryWindowsFileInfoReq -> WindowsFileInfo throws WindowsFileError
@@ -63,6 +65,9 @@ struct QueryWindowsFileInfoReq {
 
   @ id - 2
   query: WindowsFileQuery,
+
+  @ id - 3
+  volumeSerialNumber?: bool,
 }
 
 enum WindowsFileQuery {
@@ -94,6 +99,9 @@ struct WindowsFileInfo {
 
   @ id - 5
   securityZone?: u53,
+
+  @ id - 6
+  volumeSerialNumber?: u53,
 }
 
 union WindowsFileError {

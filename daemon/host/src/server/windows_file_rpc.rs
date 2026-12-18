@@ -91,6 +91,7 @@ mod tests {
                 QueryWindowsFileInfoReq {
                     path: path.clone(),
                     query: WindowsFileQuery::Attributes,
+                    volume_serial_number: Some(true),
                 }
                 .encode(),
             ),

@@ -11,14 +11,19 @@ use rieul_daemon_core::{
     rpc::MAX_U53,
     traits::{ServiceError, MAX_WINDOWS_FILE_REQUEST},
 };
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::{
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawHandle,
+};
 use windows::{
     core::PCWSTR,
     Win32::{
-        Foundation::WIN32_ERROR,
+        Foundation::{HANDLE, WIN32_ERROR},
         Storage::FileSystem::{
-            DeleteFileW, GetDriveTypeW, MoveFileExW, SetFileAttributesW, FILE_ATTRIBUTE_NORMAL,
-            FILE_FLAGS_AND_ATTRIBUTES, MOVEFILE_REPLACE_EXISTING, MOVE_FILE_FLAGS,
+            DeleteFileW, GetDriveTypeW, GetFileInformationByHandle, MoveFileExW,
+            SetFileAttributesW, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_NORMAL,
+            FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+            MOVEFILE_REPLACE_EXISTING, MOVE_FILE_FLAGS,
         },
         System::Com::{
             CoInitializeEx, CoUninitialize,
@@ -274,7 +279,11 @@ fn operate(request: UserWindowsFileReq) -> Result<UserWindowsFileRes, WindowsFil
 }
 
 fn inspect(request: QueryWindowsFileInfoReq) -> Result<WindowsFileInfo, WindowsFileError> {
-    let QueryWindowsFileInfoReq { path, query } = request;
+    let QueryWindowsFileInfoReq {
+        path,
+        query,
+        volume_serial_number,
+    } = request;
     validate_path(&path)?;
     if query == WindowsFileQuery::DriveType {
         if path.len() != 3 {
@@ -292,7 +301,21 @@ fn inspect(request: QueryWindowsFileInfoReq) -> Result<WindowsFileInfo, WindowsF
             _ => Err(failure()),
         };
     }
-    let meta = if query == WindowsFileQuery::Readable {
+    // Resolve mount points and junctions under the same user token as other
+    // file requests. Never infer the volume from a drive-letter prefix.
+    let volume_file = if query == WindowsFileQuery::Attributes && volume_serial_number == Some(true)
+    {
+        std::fs::File::options()
+            .access_mode(FILE_READ_ATTRIBUTES.0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+            .open(&path)
+            .ok()
+    } else {
+        None
+    };
+    let meta = if let Some(file) = &volume_file {
+        file.metadata()
+    } else if query == WindowsFileQuery::Readable {
         std::fs::File::open(&path).and_then(|file| file.metadata())
     } else {
         std::fs::metadata(&path)
@@ -315,6 +338,12 @@ fn inspect(request: QueryWindowsFileInfoReq) -> Result<WindowsFileInfo, WindowsF
         size: meta.is_file().then_some(meta.len()),
         attributes: Some(meta.file_attributes().into()),
         security_zone,
+        volume_serial_number: volume_file.and_then(|file| {
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
+                .ok()
+                .map(|()| u64::from(info.dwVolumeSerialNumber))
+        }),
         ..Default::default()
     })
 }
@@ -357,9 +386,18 @@ mod tests {
         path: &Path,
         query: WindowsFileQuery,
     ) -> Result<WindowsFileInfo, WindowsFileError> {
+        query_info(path, query, None)
+    }
+
+    fn query_info(
+        path: &Path,
+        query: WindowsFileQuery,
+        volume_serial_number: Option<bool>,
+    ) -> Result<WindowsFileInfo, WindowsFileError> {
         let request = QueryWindowsFileInfoReq {
             path: path.to_str().unwrap().to_owned(),
             query,
+            volume_serial_number,
         }
         .encode();
         let UserWindowsFileRes::Info { result } =
@@ -393,6 +431,41 @@ mod tests {
         assert!(validate_path(r"C:\").is_ok());
         assert!(validate_path(r"C:\폴더\com10.txt").is_ok());
         assert!(validate_path(&format!("C:\\{}", "z".repeat(MAX_PATH_UNITS))).is_err());
+    }
+
+    #[test]
+    fn volume_number_is_opt_in_for_file_and_directory_attributes() {
+        use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("volume.txt");
+        std::fs::write(&file, []).unwrap();
+        let root = Path::new(&dir.path().to_str().unwrap()[..3]);
+        let wide: Vec<_> = root.to_str().unwrap().encode_utf16().chain([0]).collect();
+        let mut serial = 0;
+        unsafe {
+            GetVolumeInformationW(
+                PCWSTR(wide.as_ptr()),
+                None,
+                Some(&mut serial),
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        for path in [root, dir.path(), &file] {
+            let query = WindowsFileQuery::Attributes;
+            let base = query_path(path, query).unwrap();
+            assert!(base.volume_serial_number.is_none());
+            let info = query_info(path, query, Some(true)).unwrap();
+            assert!(info.volume_serial_number == Some(u64::from(serial)));
+            assert_eq!(base.directory, info.directory);
+            assert_eq!(base.size, info.size);
+            assert_eq!(base.attributes, info.attributes);
+        }
+        let plain = query_info(&file, WindowsFileQuery::Readable, Some(true)).unwrap();
+        assert!(plain.volume_serial_number.is_none());
     }
 
     #[test]

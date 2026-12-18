@@ -25,13 +25,20 @@ import { readDaemonFile } from "./read-executable.ts";
 import { joinFileRange } from "./file-range.ts";
 import { shortRangeReader } from "./short-range-reader.ts";
 
-type DaemonFileSystem = ExecuteFileSystem &
+// Execute requests this field for handle information only. A peer that
+// predates the optional metadata keeps using the virtual drive identity.
+type FileStat = ExecuteFileStat & { volumeSerialNumber?: number };
+type StatFields = NonNullable<
+  Parameters<NonNullable<ExecuteFileSystem["stat"]>>[1]
+> & {
+  volumeSerialNumber?: true;
+};
+type DaemonFileSystem = Omit<ExecuteFileSystem, "stat"> &
   Required<
-    Pick<
-      ExecuteFileSystem,
-      "stat" | "probeRead" | "readRange" | "watchDirectory"
-    >
-  >;
+    Pick<ExecuteFileSystem, "probeRead" | "readRange" | "watchDirectory">
+  > & {
+    stat(path: string, fields?: StatFields): Promise<FileStat | undefined>;
+  };
 
 const guestAppDirectory = "C:\\Rieul\\";
 const guestWorkingDirectory = "C:\\RieulCwd\\";
@@ -278,13 +285,15 @@ export function daemonFileSystem({
     transport: WebTransport,
     path: string,
     query: WindowsFileQuery,
-  ): Promise<ExecuteFileStat | undefined> {
+    volumeSerialNumber?: true,
+  ): Promise<FileStat | undefined> {
     signal.throwIfAborted();
     let info;
     try {
       info = await callUnary(transport, queryWindowsFileInfoProc, {
         path,
         query,
+        volumeSerialNumber,
       });
     } catch (error) {
       signal.throwIfAborted();
@@ -298,9 +307,14 @@ export function daemonFileSystem({
       throw error;
     }
     signal.throwIfAborted();
-    const result: ExecuteFileStat = {
+    const result: FileStat = {
       kind: info.directory ? "directory" : "file",
     };
+    if (volumeSerialNumber && info.volumeSerialNumber !== undefined) {
+      if (info.volumeSerialNumber < 0 || info.volumeSerialNumber > 0xffffffff)
+        throw Error("Invalid Windows volume serial number.");
+      result.volumeSerialNumber = info.volumeSerialNumber;
+    }
     if (info.attributes !== undefined) {
       if (
         info.attributes > 0xffffffff ||
@@ -362,7 +376,14 @@ export function daemonFileSystem({
           : fields?.securityZone
             ? WindowsFileQuery.SecurityZone
             : WindowsFileQuery.Attributes;
-        return queryNativeFile(await webTransport(), normalized, query);
+        return queryNativeFile(
+          await webTransport(),
+          normalized,
+          query,
+          query === WindowsFileQuery.Attributes
+            ? fields?.volumeSerialNumber
+            : undefined,
+        );
       }
       const split = normalized.lastIndexOf("\\");
       const parent = normalized.slice(0, Math.max(3, split));

@@ -392,7 +392,8 @@ test("Windows metadata, read probes and single-entry operations use native RPCs"
                 ]),
               );
             if (procId === ProcId.QueryWindowsFileInfo) {
-              const { path, query } = decodeQueryWindowsFileInfoReqValue(value);
+              const { path, query, volumeSerialNumber } =
+                decodeQueryWindowsFileInfoReqValue(value);
               asked.push(query);
               if (path.endsWith("gone")) fail("notFound");
               else if (path.endsWith("private")) fail("permissionDenied");
@@ -402,6 +403,15 @@ test("Windows metadata, read probes and single-entry operations use native RPCs"
                 ok({
                   directory: false,
                   securityZone: path.endsWith("invalid") ? 5 : 3,
+                });
+              else if (volumeSerialNumber && !path.endsWith("legacy"))
+                ok({
+                  directory: path.length === 3,
+                  volumeSerialNumber: path.endsWith("invalid")
+                    ? 0x100000000
+                    : path.length === 3
+                      ? 0
+                      : 0xfedcba98,
                 });
               else ok({ directory: false, size: 0, attributes: 256 });
             } else if (procId === ProcId.MutateWindowsFile) {
@@ -470,6 +480,28 @@ test("Windows metadata, read probes and single-entry operations use native RPCs"
   ]);
   assert.equal(await fs.stat!("C:\\gone"), undefined);
   assert.equal(await fs.probeRead!("C:\\gone"), undefined);
+  const handleFields = { temporary: true, volumeSerialNumber: true } as const;
+  assert.deepEqual(await fs.stat("C:\\", handleFields), {
+    kind: "directory",
+    volumeSerialNumber: 0,
+  });
+  assert.deepEqual(await fs.stat(exe, handleFields), {
+    kind: "file",
+    volumeSerialNumber: 0xfedcba98,
+  });
+  assert.deepEqual(await fs.stat("C:\\legacy", handleFields), {
+    kind: "file",
+    size: 0,
+    attributes: 256,
+    temporary: true,
+  });
+  await assert.rejects(
+    fs.stat("C:\\invalid", handleFields),
+    /Invalid Windows volume serial number/,
+  );
+  await assert.rejects(fs.stat("C:\\private", handleFields), {
+    code: "permissionDenied",
+  });
   await assert.rejects(async () => fs.probeRead!("C:\\private"), {
     code: "permissionDenied",
   });
