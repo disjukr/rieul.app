@@ -6,6 +6,7 @@ import {
   decodeReadFileReqValue,
   encodeReadFileChunkValue,
   encodeReadFilesEventValue,
+  type ReadFileChunk,
   type ReadFileReq,
   type ReadFilesEvent,
   ProcId,
@@ -19,7 +20,7 @@ import { daemonFileSystem } from "../src/view/workbench/tool/files/content/file-
 
 const path = "C:\\data\\test.bin";
 
-function fixture(enabled = true) {
+function fixture(enabled = true, chunks?: ReadFileChunk[]) {
   const controller = new AbortController();
   const requests: ReadFileReq[] = [];
   const ids: number[] = [];
@@ -62,12 +63,10 @@ function fixture(enabled = true) {
             const req = decodeReadFileReqValue(decodeCbor(frame.payload!));
             requests.push(req);
             if (frame.kind === Kind.RequestUnary) {
-              respond(
-                encodeReadFileChunkValue({
-                  offset: req.offset!,
-                  bytes: Uint8Array.of(9),
-                }),
-              );
+              const reply = chunks ?? [
+                { offset: req.offset!, bytes: Uint8Array.of(9) },
+              ];
+              for (const chunk of reply) respond(encodeReadFileChunkValue(chunk));
               inbound.close();
             } else {
               send = (event) => respond(encodeReadFilesEventValue(event));
@@ -153,6 +152,48 @@ test("concurrent and large reads and older daemons keep ordinary ReadFile stream
   } finally {
     f.dispose();
     legacy.dispose();
+  }
+});
+
+test("ordinary reads join multiple chunks and return only bytes before EOF", async () => {
+  const prefix = new Uint8Array(65536).fill(19);
+  const f = fixture(true, [
+    { offset: 3, bytes: prefix },
+    { offset: 65539, bytes: Uint8Array.of(7, 8) },
+  ]);
+  try {
+    const data = await f.fs.readRange(path, 3, 1024 * 1024);
+    assert(data);
+    const bytes = new Uint8Array(data);
+    assert.equal(bytes.length, 65538);
+    assert.deepEqual(bytes.subarray(0, prefix.length), prefix);
+    assert.deepEqual(bytes.subarray(prefix.length), Uint8Array.of(7, 8));
+    assert.deepEqual(f.ids, [ProcId.ReadFile]);
+  } finally {
+    f.dispose();
+  }
+});
+
+test("ordinary reads reject gaps or excess chunks and allow an empty result", async () => {
+  const empty = fixture(false, []);
+  try {
+    assert.equal((await empty.fs.readRange(path, 7, 100))?.byteLength, 0);
+  } finally {
+    empty.dispose();
+  }
+  for (const offset of [8, 9]) {
+    const f = fixture(false, [
+      { offset: 7, bytes: Uint8Array.of(1) },
+      { offset, bytes: Uint8Array.of(2, 3) },
+    ]);
+    try {
+      await assert.rejects(
+        Promise.resolve(f.fs.readRange(path, 7, offset === 8 ? 2 : 4)),
+        /Invalid file range/,
+      );
+    } finally {
+      f.dispose();
+    }
   }
 });
 
