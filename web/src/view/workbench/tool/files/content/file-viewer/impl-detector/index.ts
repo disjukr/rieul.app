@@ -69,17 +69,9 @@ const textExtensions = new Set([
   "yml",
 ]);
 
-const markdownExtensions = new Set([
-  "markdown",
-  "md",
-  "mdown",
-  "mkd",
-  "mkdn",
-]);
+const markdownExtensions = new Set(["markdown", "md", "mdown", "mkd", "mkdn"]);
 
-const pdfExtensions = new Set([
-  "pdf",
-]);
+const pdfExtensions = new Set(["pdf"]);
 
 const imageExtensions = new Set([
   "avif",
@@ -93,9 +85,7 @@ const imageExtensions = new Set([
   "webp",
 ]);
 
-const markdownFilenames = new Set([
-  "readme",
-]);
+const markdownFilenames = new Set(["readme"]);
 
 const textFilenames = new Set([
   ".editorconfig",
@@ -110,7 +100,8 @@ const textFilenames = new Set([
 export async function detectFileViewerImpl(
   machine: Machine | undefined,
   fsEntry: FsEntry,
-  transport: WebTransport,
+  webTransport: () => Promise<WebTransport>,
+  signal: AbortSignal,
 ): Promise<DetectFileViewerImplResult> {
   const nameHint = detectFileViewerImplFromName(fsEntry);
   if (!machine || nameHint === "execute") {
@@ -120,6 +111,9 @@ export async function detectFileViewerImpl(
     };
   }
 
+  // A name-only decision must not depend on reconnecting to the daemon.
+  const transport = await webTransport();
+  signal.throwIfAborted();
   try {
     const initialBytes = await readFileBytes(transport, fsEntry.path, {
       offset: 0,
@@ -153,9 +147,9 @@ function detectFileViewerImplFromBytes(
     if (byte < 32 && !isTextControl) controls++;
   }
   return sample.length > 0 &&
-      controls / sample.length > binaryControlRatioThreshold
+    controls / sample.length > binaryControlRatioThreshold
     ? "hex"
-    : nameHint ?? "text";
+    : (nameHint ?? "text");
 }
 
 function detectFileViewerImplFromName(

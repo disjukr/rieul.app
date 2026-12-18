@@ -223,6 +223,7 @@ if (withRegistry) {
 const watchFixture = {
   opened: 0,
   canceled: 0,
+  offline: false,
   refreshFile(_size?: number) {},
   emitSnapshot() {},
   emitPatch() {},
@@ -575,7 +576,10 @@ const overrides = [
             }
           : daemonInfo,
       })[0],
-      webTransport: async () => transport,
+      webTransport: async () => {
+        if (watchFixture.offline) throw new Error("Fixture disconnected");
+        return transport;
+      },
     }),
   ),
   override(

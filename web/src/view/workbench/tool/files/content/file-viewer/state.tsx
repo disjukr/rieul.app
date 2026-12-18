@@ -101,32 +101,30 @@ export const fileViewerBunja = bunja(() => {
   });
   bunja.effect(() => {
     const currentMachine = untrack(machine.machine);
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     void (async () => {
-      const transport = await rpcSession.webTransport();
-      if (cancelled) return;
       const result = await detectFileViewerImpl(
         currentMachine,
         fsEntry,
-        transport,
+        rpcSession.webTransport,
+        signal,
       );
-      if (cancelled) return;
+      if (signal.aborted) return;
       setState({
         phase: "ready",
         initialBytes: result.initialBytes,
         impl: result.impl,
       });
     })().catch((error: unknown) => {
-      if (!cancelled) {
+      if (!signal.aborted) {
         setState({
           phase: "error",
           message: error instanceof Error ? error.message : String(error),
         });
       }
     });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   });
   return {
     fsEntry,
