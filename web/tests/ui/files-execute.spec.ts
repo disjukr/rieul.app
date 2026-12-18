@@ -383,6 +383,18 @@ test("the Files EXE viewer bridges an actual guest watch and cancels it on close
   await page.evaluate(() => window.executeWatchFixture.emitSnapshot());
   await expect(output).toContainText("Guest directory watch ready");
   await expect(output).not.toContainText("Guest received directory rescan");
+
+  const desktop = await viewer.locator(".execute-desktop").elementHandle();
+  if (!desktop) throw new Error("Missing Execute desktop");
+  await page.evaluate(() => window.executeWatchFixture.refreshFile());
+  await page.evaluate(() => window.executeWatchFixture.refreshFile(917));
+  await expect(page.getByText("917 B", { exact: true })).toBeVisible();
+  expect(await desktop.evaluate((element) => element.isConnected)).toBe(true);
+  expect(await page.evaluate(() => window.executeWatchFixture.opened)).toBe(1);
+  expect(await page.evaluate(() => window.executeWatchFixture.canceled)).toBe(
+    0,
+  );
+
   await page.evaluate(() => window.executeWatchFixture.emitPatch());
   await expect(output).toContainText("Guest received directory rescan");
   await page.getByRole("button", { name: "Back", exact: true }).click();

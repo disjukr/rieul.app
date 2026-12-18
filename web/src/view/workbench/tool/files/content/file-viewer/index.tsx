@@ -10,8 +10,25 @@ import { fileViewerBunja } from "./state.tsx";
 
 export function FileViewer() {
   const viewer = useBunja(fileViewerBunja);
-  const state = () => viewer().state();
-  const impl = () => viewer().impl();
+  // The directory stream may replace an entry with a fresh object for the
+  // same path. Keep an open Execute instance through the new detection pass.
+  const view = createMemo(
+    () => ({
+      path: viewer().fsEntry.path,
+      state: viewer().state(),
+      impl: viewer().impl(),
+    }),
+    {
+      equals: (previous, next) =>
+        previous.path === next.path &&
+        previous.state.phase === "ready" &&
+        previous.impl === "execute" &&
+        next.state.phase !== "error" &&
+        (next.impl === "execute" || next.impl === undefined),
+    },
+  );
+  const state = () => view().state;
+  const impl = () => view().impl;
   const Impl = createMemo(() => {
     const value = impl();
     return value ? getFileViewerImpl(value).Component : undefined;

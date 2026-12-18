@@ -7,7 +7,7 @@ import {
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import { useBunja } from "bunja/solid";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 import {
   getDaemonInfo,
   getDaemonEnvironment,
@@ -46,11 +46,16 @@ type ExecutableState =
 
 export default function ExecuteFileViewer() {
   const viewer = useBunja(fileViewerBunja);
+  // File metadata belongs to the image opened at launch. A directory
+  // refresh can change the on-disk file while that image is running.
+  const image = createMemo(() => viewer().fsEntry, {
+    equals: (previous, next) => previous.path === next.path,
+  });
   return (
     <ExecuteViewer
-      path={viewer().fsEntry.path}
-      name={viewer().fsEntry.name}
-      size={viewer().fsEntry.size}
+      path={image().path}
+      name={image().name}
+      size={image().size}
       transport={() => viewer().webTransport()}
     />
   );

@@ -223,6 +223,7 @@ if (withRegistry) {
 const watchFixture = {
   opened: 0,
   canceled: 0,
+  refreshFile(_size?: number) {},
   emitSnapshot() {},
   emitPatch() {},
 };
@@ -610,8 +611,20 @@ const overrides = [
   }),
   override(explorerBunja, () => {
     const nav = bunja.use(explorerNavigationBunja);
+    // Like explorerBunja, resolve the open path against new directory rows.
+    const [refreshed, setRefreshed] = createSignal<FsEntry>();
+    watchFixture.refreshFile = (size) => {
+      const entry = nav.openedFile();
+      if (!entry) throw new Error("No open file to refresh");
+      setRefreshed({ ...entry, size: size ?? entry.size });
+    };
     return {
       ...nav,
+      openedFile: createMemo(() => {
+        const entry = nav.openedFile();
+        const update = refreshed();
+        return update && update.path === entry?.path ? update : entry;
+      }),
       visibleRows: createMemo<FsEntry[]>(() =>
         nav.currentPath() === home ? entries : [],
       ),
