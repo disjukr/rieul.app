@@ -67,8 +67,11 @@ impl FileService for MacFileService {
         &self,
         path: String,
         offset: u64,
+        first_read: usize,
     ) -> BoxFutureResult<'_, Box<dyn ReadFileSource>> {
-        Box::pin(rieul_daemon_host::file_reader::open(path, offset))
+        Box::pin(rieul_daemon_host::file_reader::open(
+            path, offset, first_read,
+        ))
     }
 
     fn write_file<'a>(

@@ -242,7 +242,10 @@ struct FileRange {
 impl FileRange {
     async fn open(files: &dyn FileService, request: ReadFileReq) -> Result<Self, ServiceError> {
         let offset = request.offset.unwrap_or(0);
-        let source = files.open_file_reader(request.path, offset).await?;
+        let first_read = Self::chunk_size(offset, request.length);
+        let source = files
+            .open_file_reader(request.path, offset, first_read)
+            .await?;
         Ok(Self {
             source,
             offset,
@@ -250,18 +253,22 @@ impl FileRange {
         })
     }
 
-    async fn next(&mut self) -> Result<Option<ReadFileChunk>, RangeReadError> {
-        let remaining = self.remaining.unwrap_or(u64::MAX);
-        if remaining == 0 {
-            return Ok(None);
-        }
+    fn chunk_size(offset: u64, remaining: Option<u64>) -> usize {
         // Read at most one byte after the wire offset range to tell EOF
         // from an unreadable remainder, without reporting an invalid offset.
-        let addressable = (MAX_U53 + 1).saturating_sub(self.offset);
-        let count = remaining
+        let addressable = (MAX_U53 + 1).saturating_sub(offset);
+        remaining
+            .unwrap_or(u64::MAX)
             .min(addressable.max(1))
-            .min(READ_FILE_CHUNK_SIZE as u64);
-        let mut bytes = vec![0; count as usize];
+            .min(READ_FILE_CHUNK_SIZE as u64) as usize
+    }
+
+    async fn next(&mut self) -> Result<Option<ReadFileChunk>, RangeReadError> {
+        let len = Self::chunk_size(self.offset, self.remaining);
+        if len == 0 {
+            return Ok(None);
+        }
+        let mut bytes = vec![0; len];
         let count = self
             .source
             .read_chunk(&mut bytes)
@@ -270,7 +277,7 @@ impl FileRange {
         if count == 0 {
             return Ok(None);
         }
-        if addressable == 0 {
+        if self.offset > MAX_U53 {
             return Err(RangeReadError::InvalidOffset);
         }
         bytes.truncate(count);

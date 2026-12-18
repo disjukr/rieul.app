@@ -351,8 +351,11 @@ impl FileService for WindowsFileService {
         &self,
         path: String,
         offset: u64,
+        first_read: usize,
     ) -> BoxFutureResult<'_, Box<dyn ReadFileSource>> {
-        Box::pin(rieul_daemon_host::file_reader::open(path, offset))
+        Box::pin(rieul_daemon_host::file_reader::open(
+            path, offset, first_read,
+        ))
     }
 
     fn write_file<'a>(
@@ -1061,7 +1064,7 @@ mod tests {
         let rows = files.list_directory(runtime.clone()).await.unwrap();
         assert!(rows.iter().any(|row| Path::new(&row.path) == dll));
         let mut file = files
-            .open_file_reader(dll.to_str().unwrap().into(), 0)
+            .open_file_reader(dll.to_str().unwrap().into(), 0, 2)
             .await
             .unwrap();
         let mut magic = [0; 2];

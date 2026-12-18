@@ -146,10 +146,13 @@ pub trait FileService: Send + Sync {
     }
     fn roots(&self) -> BoxFutureResult<'_, Vec<FsEntry>>;
     fn list_directory(&self, path: String) -> BoxFutureResult<'_, Vec<FsEntry>>;
+    /// Each range gets an independent cursor. A provider may prefetch at
+    /// most first_read bytes when opening a regular file.
     fn open_file_reader(
         &self,
         path: String,
         offset: u64,
+        first_read: usize,
     ) -> BoxFutureResult<'_, Box<dyn ReadFileSource>>;
     fn write_file<'a>(
         &'a self,

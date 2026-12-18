@@ -114,7 +114,7 @@ const ROOTS_SUBSCRIPTION_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const TRASH_SUBSCRIPTION_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const QUIC_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
-const READ_FILE_CHUNK_SIZE: usize = 64 * 1024;
+pub(crate) const READ_FILE_CHUNK_SIZE: usize = 64 * 1024;
 
 type SharedSystemConfig = Arc<Mutex<SystemConfig>>;
 type SharedClientCredentials = Arc<Mutex<ClientCredentials>>;
@@ -7920,6 +7920,7 @@ mod tests {
             &self,
             path: String,
             offset: u64,
+            first_read: usize,
         ) -> BoxFutureResult<'_, Box<dyn ReadFileSource>> {
             Box::pin(async move {
                 let Some(root) = &self.native_root else {
@@ -7931,8 +7932,12 @@ mod tests {
                 {
                     return Err(ServiceError::InvalidPath);
                 }
-                crate::file_reader::open(root.join(path).to_string_lossy().into_owned(), offset)
-                    .await
+                crate::file_reader::open(
+                    root.join(path).to_string_lossy().into_owned(),
+                    offset,
+                    first_read,
+                )
+                .await
             })
         }
 
