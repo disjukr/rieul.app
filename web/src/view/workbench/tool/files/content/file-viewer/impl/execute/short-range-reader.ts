@@ -8,6 +8,7 @@ import {
   type ReadFileReq,
   type ReadFilesEvent,
 } from "../../../../../../../../protocol/generated/rpc.ts";
+import { joinFileRange } from "./file-range.ts";
 
 const idleMs = 500;
 
@@ -58,7 +59,7 @@ export function shortRangeReader(signal: AbortSignal) {
       }
       signal.throwIfAborted();
       const index = channel.index++;
-      const bytes = new Uint8Array(request.length);
+      const parts: Uint8Array[] = [];
       let received = 0;
       for (;;) {
         const { done, value } = await channel.rx.read();
@@ -77,18 +78,16 @@ export function shortRangeReader(signal: AbortSignal) {
           // Release the call and the daemon's admission guard between bursts.
           channel.lastUsed = performance.now();
           idle = setTimeout(discard, idleMs);
-          return received === bytes.length
-            ? bytes.buffer
-            : bytes.buffer.slice(0, received);
+          return joinFileRange(parts, received);
         }
         if (
           value.offset !== request.offset + received ||
           !value.bytes.length ||
-          value.bytes.length > bytes.length - received
+          value.bytes.length > request.length - received
         ) {
           throw new Error("Invalid file range from the daemon.");
         }
-        bytes.set(value.bytes, received);
+        parts.push(value.bytes);
         received += value.bytes.length;
       }
     } catch (error) {

@@ -16,6 +16,7 @@ import {
   encodeReqResMessage,
   ReqResMessageKind as Kind,
 } from "../src/protocol/wire.ts";
+import { joinFileRange } from "../src/view/workbench/tool/files/content/file-viewer/impl/execute/file-range.ts";
 import { daemonFileSystem } from "../src/view/workbench/tool/files/content/file-viewer/impl/execute/daemon-file-system.ts";
 
 const path = "C:\\data\\test.bin";
@@ -94,6 +95,38 @@ function fixture(enabled = true, chunks?: ReadFileChunk[]) {
     dispose: () => controller.abort(),
   };
 }
+
+test("file ranges reuse only exact, independently transferable buffers", () => {
+  const data = Uint8Array.of(1, 2, 3, 4);
+  assert.equal(joinFileRange([data], 4), data.buffer);
+  const part = joinFileRange([data.subarray(1, 3)], 2);
+  assert.notEqual(part, data.buffer);
+  assert.deepEqual(new Uint8Array(part), Uint8Array.of(2, 3));
+  const shared = new Uint8Array(new SharedArrayBuffer(2));
+  shared.set([7, 8]);
+  const copy = joinFileRange([shared], 2);
+  assert.ok(copy instanceof ArrayBuffer);
+  assert.deepEqual(new Uint8Array(copy), Uint8Array.of(7, 8));
+});
+
+test("a full short range still waits for completion and rejects excess data", async () => {
+  const f = fixture();
+  try {
+    const pending = Promise.resolve(f.fs.readRange(path, 7, 2));
+    await setImmediate();
+    f.send({ type: "chunk", index: 0, offset: 7, bytes: Uint8Array.of(1, 2) });
+    await setImmediate();
+    f.send({ type: "chunk", index: 0, offset: 9, bytes: Uint8Array.of(3) });
+    await assert.rejects(pending, /file range/);
+    const retry = f.fs.readRange(path, 7, 2);
+    await setImmediate();
+    f.send({ type: "chunk", index: 0, offset: 7, bytes: Uint8Array.of(4, 5) });
+    f.send({ type: "complete", index: 0 });
+    assert.deepEqual(new Uint8Array((await retry)!), Uint8Array.of(4, 5));
+  } finally {
+    f.dispose();
+  }
+});
 
 test("small file reads reopen through a single reader, including short reads and EOF", async () => {
   const f = fixture();
