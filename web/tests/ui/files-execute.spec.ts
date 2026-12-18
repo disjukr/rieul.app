@@ -198,6 +198,16 @@ for (const platform of ["macOS", "Windows"]) {
         : "/Users/fixture/deeply-nested-project-directory/another-long-directory/temporary.bin";
     expect(writes?.length).toBeGreaterThan(0);
     expect([...new Set(writes)]).toEqual([expectedPath]);
+    const savedSize = await page.evaluate(
+      (filePath) =>
+        (
+          window as Window & {
+            executeFixtureEntries?: { path: string; size?: number }[];
+          }
+        ).executeFixtureEntries?.find(({ path }) => path === filePath)?.size,
+      expectedPath,
+    );
+    expect(savedSize).toBe(1);
   });
 }
 

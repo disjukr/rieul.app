@@ -191,6 +191,7 @@ if (withExecute)
   Object.assign(window, {
     executeFixtureReads: readPaths,
     executeFixtureWrites: writePaths,
+    executeFixtureEntries: sidecarRows,
   });
 const lookupPath = (path: string) =>
   windowsPaths
@@ -489,7 +490,10 @@ const transport = {
             offset += bytes.length;
           }
           sidecarFiles.set(writePath, file);
-          if (!sidecarRows.some(({ path }) => path === writePath)) {
+          const existing = sidecarRows.find(({ path }) => path === writePath);
+          if (existing) {
+            existing.size = size;
+          } else {
             sidecarRows.push({
               name: writePath.split(/[\\/]/).at(-1)!,
               path: writePath,
