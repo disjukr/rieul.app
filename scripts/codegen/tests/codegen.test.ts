@@ -118,7 +118,8 @@ const rustBaseline = {
   // Additive active-user Windows registry operation at ID 18.
   // User-session registry key queries and mutations.
   // Extend Windows file IPC at ID 19 with a mutation request and response.
-  ipc: "2b2497e563b19e00f25626d6e1cf1e73865292943575dbbb4416089bf294d221",
+  // Optional Windows shortcut arguments at ReadUserAppsRes.Items tag 3.
+  ipc: "34643f68c2f6ea5908c5ce22e788cf7417eedd35428ddd9106fdbda97b02aa00",
 };
 for (const [schema, hash] of Object.entries(rustBaseline))
   test(`Node Rust codegen preserves ${schema} baseline and is deterministic`, async () =>
