@@ -92,6 +92,7 @@ mod tests {
                     path: path.clone(),
                     query: WindowsFileQuery::Attributes,
                     volume_serial_number: Some(true),
+                    read_revision: None,
                 }
                 .encode(),
             ),

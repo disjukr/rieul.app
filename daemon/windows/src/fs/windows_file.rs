@@ -20,10 +20,11 @@ use windows::{
     Win32::{
         Foundation::{HANDLE, WIN32_ERROR},
         Storage::FileSystem::{
-            DeleteFileW, GetDriveTypeW, GetFileInformationByHandle, MoveFileExW,
-            SetFileAttributesW, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_NORMAL,
-            FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
-            MOVEFILE_REPLACE_EXISTING, MOVE_FILE_FLAGS,
+            DeleteFileW, FileBasicInfo, FileIdInfo, GetDriveTypeW, GetFileInformationByHandle,
+            GetFileInformationByHandleEx, MoveFileExW, SetFileAttributesW,
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_NORMAL, FILE_BASIC_INFO,
+            FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_READ, MOVEFILE_REPLACE_EXISTING, MOVE_FILE_FLAGS,
         },
         System::Com::{
             CoInitializeEx, CoUninitialize,
@@ -278,11 +279,45 @@ fn operate(request: UserWindowsFileReq) -> Result<UserWindowsFileRes, WindowsFil
     }
 }
 
+// A successful check covers the same file handle as the size and access
+// probe. Only report a revision when Windows excludes writers, including
+// existing ones. Providers without file IDs or change time stay uncached.
+fn read_revision(file: &std::fs::File) -> Option<String> {
+    let handle = HANDLE(file.as_raw_handle());
+    let mut id = FILE_ID_INFO::default();
+    let mut basic = FILE_BASIC_INFO::default();
+    unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileIdInfo,
+            (&raw mut id).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+        .ok()?;
+        GetFileInformationByHandleEx(
+            handle,
+            FileBasicInfo,
+            (&raw mut basic).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+        .ok()?;
+    }
+    let index = u128::from_le_bytes(id.FileId.Identifier);
+    if index == 0 || basic.ChangeTime == 0 || basic.LastWriteTime == 0 {
+        return None;
+    }
+    Some(format!(
+        "{:016x}:{index:032x}:{:016x}:{:016x}:{:016x}",
+        id.VolumeSerialNumber, basic.CreationTime, basic.LastWriteTime, basic.ChangeTime,
+    ))
+}
+
 fn inspect(request: QueryWindowsFileInfoReq) -> Result<WindowsFileInfo, WindowsFileError> {
     let QueryWindowsFileInfoReq {
         path,
         query,
         volume_serial_number,
+        read_revision: want_revision,
     } = request;
     validate_path(&path)?;
     if query == WindowsFileQuery::DriveType {
@@ -313,10 +348,26 @@ fn inspect(request: QueryWindowsFileInfoReq) -> Result<WindowsFileInfo, WindowsF
     } else {
         None
     };
+    let mut revision = None;
     let meta = if let Some(file) = &volume_file {
         file.metadata()
     } else if query == WindowsFileQuery::Readable {
-        std::fs::File::open(&path).and_then(|file| file.metadata())
+        let snapshot = if want_revision == Some(true) {
+            std::fs::File::options()
+                .read(true)
+                .share_mode(FILE_SHARE_READ.0)
+                .open(&path)
+                .ok()
+        } else {
+            None
+        };
+        if let Some(file) = snapshot {
+            revision = read_revision(&file);
+            file.metadata()
+        } else {
+            // A concurrent writer precludes byte reuse but need not prevent a read.
+            std::fs::File::open(&path).and_then(|file| file.metadata())
+        }
     } else {
         std::fs::metadata(&path)
     }
@@ -338,6 +389,7 @@ fn inspect(request: QueryWindowsFileInfoReq) -> Result<WindowsFileInfo, WindowsF
         size: meta.is_file().then_some(meta.len()),
         attributes: Some(meta.file_attributes().into()),
         security_zone,
+        read_revision: revision,
         volume_serial_number: volume_file.and_then(|file| {
             let mut info = BY_HANDLE_FILE_INFORMATION::default();
             unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
@@ -398,6 +450,7 @@ mod tests {
             path: path.to_str().unwrap().to_owned(),
             query,
             volume_serial_number,
+            read_revision: None,
         }
         .encode();
         let UserWindowsFileRes::Info { result } =
@@ -466,6 +519,54 @@ mod tests {
         }
         let plain = query_info(&file, WindowsFileQuery::Readable, Some(true)).unwrap();
         assert!(plain.volume_serial_number.is_none());
+    }
+
+    #[test]
+    fn read_revision_requires_a_readable_file_without_writers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.dll");
+        let probe = || {
+            let request = QueryWindowsFileInfoReq {
+                path: path.to_str().unwrap().to_owned(),
+                query: WindowsFileQuery::Readable,
+                read_revision: Some(true),
+                ..Default::default()
+            }
+            .encode();
+            let UserWindowsFileRes::Info { result } =
+                operate(UserWindowsFileReq::QueryInfo { request }).unwrap()
+            else {
+                panic!("unexpected response")
+            };
+            WindowsFileInfo::decode(&result).unwrap()
+        };
+        std::fs::write(&path, b"first").unwrap();
+        assert_eq!(
+            query_path(&path, WindowsFileQuery::Readable)
+                .unwrap()
+                .read_revision,
+            None
+        );
+        let first = probe().read_revision.unwrap();
+        assert_eq!(probe().read_revision, Some(first.clone()));
+
+        let writer = std::fs::File::options().write(true).open(&path).unwrap();
+        let open = probe();
+        assert_eq!(open.size, Some(5));
+        assert_eq!(open.read_revision, None);
+        drop(writer);
+
+        // Keep size and last-write time equal when replacing the file.
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::rename(&path, dir.path().join("old.dll")).unwrap();
+        std::fs::write(&path, b"other").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert_ne!(probe().read_revision.unwrap(), first);
     }
 
     #[test]

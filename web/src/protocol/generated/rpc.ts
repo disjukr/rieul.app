@@ -271,6 +271,7 @@ export interface QueryWindowsFileInfoReq {
   path: string;
   query: WindowsFileQuery;
   volumeSerialNumber?: boolean;
+  readRevision?: boolean;
 }
 
 export enum WindowsFileQuery {
@@ -287,6 +288,7 @@ export interface WindowsFileInfo {
   driveType?: number;
   securityZone?: number;
   volumeSerialNumber?: number;
+  readRevision?: string;
 }
 
 export type WindowsFileError =
@@ -5093,6 +5095,7 @@ export function encodeQueryWindowsFileInfoReqValue(value: QueryWindowsFileInfoRe
   fields.set(1, text(required(value.path, "QueryWindowsFileInfoReq.path")));
   fields.set(2, encodeWindowsFileQueryValue(required(value.query, "QueryWindowsFileInfoReq.query")));
   if (value.volumeSerialNumber !== undefined) fields.set(3, bool(value.volumeSerialNumber));
+  if (value.readRevision !== undefined) fields.set(4, bool(value.readRevision));
   return fields;
 }
 
@@ -5102,6 +5105,7 @@ export function decodeQueryWindowsFileInfoReqValue(value: CborValue): QueryWindo
     path: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
     query: fieldOrDefault(fields.get(2), (value) => decodeWindowsFileQueryValue(value), () => WindowsFileQuery.Attributes),
     volumeSerialNumber: optionalField(fields.get(3), (value) => boolValue(value)),
+    readRevision: optionalField(fields.get(4), (value) => boolValue(value)),
   };
 }
 
@@ -5123,6 +5127,7 @@ export function encodeWindowsFileInfoValue(value: WindowsFileInfo): CborValue {
   if (value.driveType !== undefined) fields.set(4, u53(value.driveType));
   if (value.securityZone !== undefined) fields.set(5, u53(value.securityZone));
   if (value.volumeSerialNumber !== undefined) fields.set(6, u53(value.volumeSerialNumber));
+  if (value.readRevision !== undefined) fields.set(7, text(value.readRevision));
   return fields;
 }
 
@@ -5135,6 +5140,7 @@ export function decodeWindowsFileInfoValue(value: CborValue): WindowsFileInfo {
     driveType: optionalField(fields.get(4), (value) => integer(value)),
     securityZone: optionalField(fields.get(5), (value) => integer(value)),
     volumeSerialNumber: optionalField(fields.get(6), (value) => integer(value)),
+    readRevision: optionalField(fields.get(7), (value) => textValue(value)),
   };
 }
 

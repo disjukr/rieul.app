@@ -10,7 +10,9 @@
 | SecurityZone asks Windows to evaluate the file including its saved origin.
 | DriveType takes a drive root and returns the GetDriveTypeW code.
 | Attributes may also request the volume serial reported by the file handle.
-| Older clients and providers omit this optional field.
+| Readable may request an opaque revision to compare on the same connection.
+| Use it with the byte length and recheck read access before reusing data.
+| Omitted revisions, including on older providers, preclude reuse.
 @ id - 133
 @ stream - unary
 proc QueryWindowsFileInfo = QueryWindowsFileInfoReq -> WindowsFileInfo throws WindowsFileError
@@ -68,6 +70,9 @@ struct QueryWindowsFileInfoReq {
 
   @ id - 3
   volumeSerialNumber?: bool,
+
+  @ id - 4
+  readRevision?: bool,
 }
 
 enum WindowsFileQuery {
@@ -102,6 +107,9 @@ struct WindowsFileInfo {
 
   @ id - 6
   volumeSerialNumber?: u53,
+
+  @ id - 7
+  readRevision?: string,
 }
 
 union WindowsFileError {
