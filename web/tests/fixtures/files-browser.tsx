@@ -86,7 +86,7 @@ const entries: FsEntry[] = [
             : name === "registry.exe"
               ? registryProgram.length
               : name === "oversized.exe"
-                ? 65 * 1024 * 1024
+                ? 385 * 1024 * 1024
                 : name.endsWith(".png")
                   ? png.length
                   : text.length,

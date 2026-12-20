@@ -3,8 +3,10 @@ import { readFileProc } from "../../../../../../../../protocol/generated/rpc.ts"
 
 export const peMachineI386 = 0x14c;
 export const peMachineAmd64 = 0x8664;
-export const executableLimit = 64 * 1024 * 1024;
-const sizeError = "Execute can open Windows executables up to 64 MiB.";
+// Electron links Chromium and Node into one large PE. Keep the same bound
+// for launches from Files (known size) and Apps (streamed without metadata).
+export const executableLimit = 384 * 1024 * 1024;
+const blobPartSize = 4 * 1024 * 1024;
 
 export async function readDaemonFile(
   transport: WebTransport,
@@ -13,12 +15,16 @@ export async function readDaemonFile(
   signal: AbortSignal,
   limit: number | null = executableLimit,
 ): Promise<Blob> {
-  const fileSizeError = "Execute can read files up to 64 MiB.";
+  const sizeError = `Execute can open Windows executables up to ${(limit ?? executableLimit) / 1024 / 1024} MiB.`;
   if (limit !== null && size !== undefined && size > limit)
-    throw new Error(fileSizeError);
+    throw new Error(sizeError);
 
   signal.throwIfAborted();
-  const parts: Uint8Array<ArrayBuffer>[] = [];
+  // Hand batches to immutable Blob storage as we go. Otherwise making one
+  // Blob at EOF retains a full second copy of the program on the JS heap.
+  const parts: Blob[] = [];
+  const batch: Uint8Array<ArrayBuffer>[] = [];
+  let batched = 0;
   let total = 0;
   for await (const { offset, bytes } of callServerStream(
     transport,
@@ -29,11 +35,20 @@ export async function readDaemonFile(
     if (offset !== total)
       throw new Error("The executable download was incomplete.");
     total += bytes.length;
-    if (limit !== null && total > limit) throw new Error(fileSizeError);
-    parts.push(new Uint8Array(bytes));
+    if (limit !== null && total > limit) throw new Error(sizeError);
+    if (!bytes.length) continue;
+    batch.push(new Uint8Array(bytes));
+    batched += bytes.length;
+    if (batched >= blobPartSize) {
+      parts.push(new Blob(batch));
+      batch.length = 0;
+      batched = 0;
+    }
   }
 
   signal.throwIfAborted();
+  if (!parts.length) return new Blob(batch);
+  if (batched) parts.push(new Blob(batch));
   return new Blob(parts);
 }
 
@@ -43,7 +58,6 @@ export async function readExecutable(
   size: number | undefined,
   signal: AbortSignal,
 ): Promise<{ file: Blob; machine: number }> {
-  if (size !== undefined && size > executableLimit) throw new Error(sizeError);
   const file = await readDaemonFile(transport, path, size, signal);
 
   const header = new DataView(await file.slice(0, 64).arrayBuffer());

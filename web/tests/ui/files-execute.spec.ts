@@ -73,7 +73,7 @@ test("Splitting and resizing a pane preserves its running Execute desktop", asyn
 
 for (const [name, message] of [
   ["invalid.exe", "This file is not a Windows PE executable."],
-  ["oversized.exe", "Execute can open Windows executables up to 64 MiB."],
+  ["oversized.exe", "Execute can open Windows executables up to 384 MiB."],
 ] as const) {
   test(`Files explains why ${name} cannot run`, async ({ page }) => {
     await page.goto(fixture);
