@@ -6,8 +6,9 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use base64::prelude::*;
+use rieul_daemon_core::generated::ipc::WindowsAppShortcut;
 use rieul_daemon_core::generated::rpc::AppEntry;
-use rieul_daemon_core::traits::ServiceError;
+use rieul_daemon_core::traits::{ServiceError, SystemApps};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_ATTRIBUTE_REPARSE_POINT};
@@ -85,7 +86,7 @@ fn powershell() -> Result<Command, ServiceError> {
     Ok(command)
 }
 
-pub async fn list() -> Result<Vec<AppEntry>, ServiceError> {
+pub async fn list() -> Result<SystemApps, ServiceError> {
     // A fixed bootstrap reads the bundled script from stdin, not a file or
     // caller-provided data. This avoids Windows' 32k command-line limit.
     const BOOTSTRAP: &str = "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))))";
@@ -130,7 +131,7 @@ pub async fn list() -> Result<Vec<AppEntry>, ServiceError> {
 async fn read_inventory(
     input: impl AsyncRead + Unpin,
     deadline: tokio::time::Instant,
-) -> Result<(Vec<AppEntry>, bool), ServiceError> {
+) -> Result<(SystemApps, bool), ServiceError> {
     const LIMIT: usize = 9 * 1024 * 1024;
     const LINE_LIMIT: u64 = 64 * 1024;
     let mut reader = BufReader::new(input);
@@ -147,7 +148,7 @@ async fn read_inventory(
                 Ok(Err(error)) => return Err(io_error(error)),
                 Err(_) => {
                     let apps = decode_rows(rows);
-                    return if apps.is_empty() {
+                    return if apps.entries.is_empty() {
                         Err(ServiceError::OperationFailed(
                             "Windows app discovery timed out".into(),
                         ))
@@ -172,7 +173,7 @@ async fn read_inventory(
             Some(index) if index == rows.len() && index < MAX_SYSTEM_APPS => rows.push(value),
             Some(index) if index < rows.len() => {
                 // Enrichment can update just these optional fields, not identity.
-                for key in ["icon", "extensions", "launchExecutable"] {
+                for key in ["icon", "extensions", "launchExecutable", "launchArguments"] {
                     if let Some(field) = value.get(key) {
                         rows[index][key] = field.clone();
                     }
@@ -189,8 +190,47 @@ async fn read_inventory(
     ))
 }
 
-fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
-    rows.into_iter()
+fn shortcut_arguments(text: &str) -> Option<Vec<String>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+
+    if text.contains('\0') {
+        return None;
+    }
+    // The shortcut supplies only the tail. The first token has different
+    // quoting rules, so supply and then discard a dummy executable name.
+    let command: Vec<u16> = "app "
+        .encode_utf16()
+        .chain(text.encode_utf16())
+        .chain([0])
+        .collect();
+    let mut count = 0;
+    // SAFETY: command is NUL-terminated. Windows returns count NUL-terminated
+    // strings in one allocation, released after copying all the arguments.
+    unsafe {
+        let argv = CommandLineToArgvW(command.as_ptr(), &mut count);
+        if argv.is_null() {
+            return None;
+        }
+        let args = (1..count)
+            .map(|i| {
+                let arg = *argv.add(i as usize);
+                let mut len = 0;
+                while *arg.add(len) != 0 {
+                    len += 1;
+                }
+                String::from_utf16(std::slice::from_raw_parts(arg, len)).ok()
+            })
+            .collect();
+        LocalFree(argv.cast());
+        args
+    }
+}
+
+fn decode_rows(rows: Vec<Value>) -> SystemApps {
+    let mut shortcuts = Vec::new();
+    let apps = rows
+        .into_iter()
         .take(MAX_SYSTEM_APPS)
         .filter_map(|row| {
             let name = row["name"].as_str()?.to_owned();
@@ -215,12 +255,13 @@ fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
             let identity = identity.to_lowercase();
             let mut entry = system_entry_by_identity(name, path, &identity, id, icon, extensions)?;
             if let AppEntry::System {
+                id,
                 windows_executable_path,
                 ..
             } = &mut entry
             {
                 if identity.starts_with("arp:") || identity.starts_with("package:") {
-                    *windows_executable_path = row["launchExecutable"]
+                    let target = row["launchExecutable"]
                         .as_str()
                         .filter(|path| validate_local_platform_path(path).is_ok())
                         .filter(|path| {
@@ -230,11 +271,28 @@ fn decode_rows(rows: Vec<Value>) -> Vec<AppEntry> {
                                 .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
                         })
                         .map(ToOwned::to_owned);
+                    if let Some(raw) = row.get("launchArguments") {
+                        if let (Some(executable_path), Some(arguments)) =
+                            (target, raw.as_str().and_then(shortcut_arguments))
+                        {
+                            shortcuts.push(WindowsAppShortcut {
+                                app_id: id.clone(),
+                                executable_path,
+                                arguments,
+                            });
+                        }
+                    } else {
+                        *windows_executable_path = target;
+                    }
                 }
             }
             Some(entry)
         })
-        .collect()
+        .collect();
+    SystemApps {
+        entries: apps,
+        shortcuts,
+    }
 }
 
 #[cfg(test)]
@@ -250,7 +308,7 @@ mod tests {
             json!({"name":"Bad","identity":"arp:bad","path":"\\\\remote\\share\\App.exe"}),
             json!({"name":"Device","identity":"arp:device","path":"\\\\.\\NUL"}),
         ]);
-        assert!(matches!(&rows[..], [
+        assert!(matches!(&rows.entries[..], [
                 AppEntry::System { os_app_id: Some(id), extensions, .. },
                 AppEntry::System { path: None, .. },
                 AppEntry::System { path: None, .. },
@@ -269,22 +327,54 @@ mod tests {
             json!({"name":"Document","identity":"arp:doc","launchExecutable":r"C:\Document.docx"}),
         ]);
         assert!(matches!(
-            &rows[0],
+            &rows.entries[0],
             AppEntry::System { path: Some(path), windows_executable_path: Some(exe), .. }
                 if path == r"C:\Apps\Good" && exe == r"C:\Apps\Good\Good.exe"
         ));
         assert!(matches!(
-            &rows[1],
+            &rows.entries[1],
             AppEntry::System { windows_executable_path: Some(exe), .. }
                 if exe == r"C:\Apps\Packaged.exe"
         ));
-        assert!(rows[2..].iter().all(|row| matches!(
+        assert!(rows.entries[2..].iter().all(|row| matches!(
             row,
             AppEntry::System {
                 windows_executable_path: None,
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn keeps_shortcut_arguments_private_and_parses_windows_quoting() {
+        let apps = decode_rows(vec![
+            json!({"name":"Browser","identity":"arp:browser",
+                "launchExecutable":r"C:\Apps\Browser.exe",
+                "launchArguments":r#"--source-shortcut-location=start-menu "two words" "" "한글" "--path=C:\Some Dir\\""#}),
+            json!({"name":"Malformed","identity":"arp:bad","launchExecutable":r"C:\Apps\Bad.exe","launchArguments":"a\0b"}),
+            json!({"name":"Not local","identity":"arp:remote","launchExecutable":r"\\remote\share\App.exe","launchArguments":"--arg"}),
+        ]);
+        assert!(apps.entries.iter().all(|app| matches!(
+            app,
+            AppEntry::System {
+                windows_executable_path: None,
+                ..
+            }
+        )));
+        assert_eq!(apps.shortcuts.len(), 1);
+        let plan = &apps.shortcuts[0];
+        assert!(matches!(&apps.entries[0], AppEntry::System { id, .. } if id == &plan.app_id));
+        assert_eq!(plan.executable_path, r"C:\Apps\Browser.exe");
+        assert_eq!(
+            plan.arguments,
+            [
+                "--source-shortcut-location=start-menu",
+                "two words",
+                "",
+                "한글",
+                "--path=C:\\Some Dir\\"
+            ]
+        );
     }
 
     #[test]
@@ -313,7 +403,10 @@ mod tests {
 
     #[tokio::test]
     async fn interactive_windows_inventory_runs_without_prompting() {
-        let rows = list().await.expect("run fixed Windows catalog reader");
+        let rows = list()
+            .await
+            .expect("run fixed Windows catalog reader")
+            .entries;
         assert!(rows.len() <= MAX_SYSTEM_APPS);
         assert!(rows
             .iter()
@@ -328,7 +421,7 @@ mod tests {
             json!({"name":"Packaged viewer","identity":"package:viewer"}),
             json!({"name":"Packaged viewer","identity":"PACKAGE:VIEWER","path":"D:\\Apps"}),
         ]);
-        let installed = super::super::catalog(rows, vec![]);
+        let installed = super::super::catalog(rows.entries, vec![]);
         assert_eq!(installed.len(), 3);
         assert!(matches!(
             &installed[1],
@@ -358,7 +451,7 @@ mod tests {
         .unwrap();
         assert!(!complete);
         assert!(matches!(
-            &apps[..],
+            &apps.entries[..],
             [AppEntry::System { name, path: Some(path), extensions, .. }]
                 if name == "App" && path == r"C:\Apps\App.exe" && extensions == &[".txt"]
         ));
@@ -371,7 +464,7 @@ mod tests {
         let (apps, complete) = read_inventory(&b"{\"done\":true}\r\n"[..], deadline)
             .await
             .unwrap();
-        assert!(apps.is_empty() && complete);
+        assert!(apps.entries.is_empty() && complete);
         assert!(read_inventory(&b""[..], deadline).await.is_err());
     }
 

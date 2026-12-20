@@ -8,7 +8,7 @@ use rieul_daemon_core::generated::ipc::{
     UserWindowsRegistryRes,
 };
 use rieul_daemon_core::generated::rpc::{
-    AppEntry, AppsList, MutateWindowsFileReq, MutateWindowsRegistryKeyReq, QueryWindowsFileInfoReq,
+    AppsList, MutateWindowsFileReq, MutateWindowsRegistryKeyReq, QueryWindowsFileInfoReq,
     QueryWindowsRegistryKeyReq, ReadWindowsRegistryValuesReq, ReadWindowsRegistryValuesRes,
     WindowsFileInfo, WindowsPackageContext, WindowsRegistryEntry, WindowsRegistryError,
     WindowsRegistryMutationResult, WriteWindowsRegistryValueReq,
@@ -18,6 +18,7 @@ use rieul_daemon_core::rpc::{
     TrashItemSize as RpcTrashItemSize, TrashItemsTableEvent, WriteFileChunk, WriteFileMode,
     WriteFileResult, WriteFileStart, MAX_U53,
 };
+use rieul_daemon_core::traits::SystemApps;
 use rieul_daemon_core::traits::{
     BoxFutureResult, FileService, ReadFileSource, ServiceError, WindowsFileFuture,
     WindowsRegistryFuture, WriteFileChunkSource,
@@ -109,14 +110,19 @@ impl FileService for WindowsFileService {
         Box::pin(async { app_user_sid().map_err(home_lookup_error) })
     }
 
-    fn system_apps(&self, expected_user: String) -> BoxFutureResult<'_, Vec<AppEntry>> {
+    fn system_apps(&self, expected_user: String) -> BoxFutureResult<'_, SystemApps> {
         Box::pin(async move {
             match self.apps(ReadUserAppsReq::List {}).await? {
-                ReadUserAppsRes::Items { user, snapshot } if user == expected_user => {
-                    AppsList::decode(&snapshot)
-                        .map(|value| value.apps)
-                        .map_err(|error| ServiceError::OperationFailed(error.to_string()))
-                }
+                ReadUserAppsRes::Items {
+                    user,
+                    snapshot,
+                    shortcuts,
+                } if user == expected_user => AppsList::decode(&snapshot)
+                    .map(|value| SystemApps {
+                        entries: value.apps,
+                        shortcuts: shortcuts.unwrap_or_default(),
+                    })
+                    .map_err(|error| ServiceError::OperationFailed(error.to_string())),
                 _ => Err(ServiceError::PermissionDenied),
             }
         })
@@ -478,7 +484,8 @@ pub(crate) async fn read_user_apps(
             let apps = rieul_daemon_host::apps::windows::list().await?;
             Ok(ReadUserAppsRes::Items {
                 user,
-                snapshot: AppsList { apps }.encode(),
+                snapshot: AppsList { apps: apps.entries }.encode(),
+                shortcuts: (!apps.shortcuts.is_empty()).then_some(apps.shortcuts),
             })
         }
         ReadUserAppsReq::PackageContext {
@@ -984,6 +991,7 @@ fn map_io_error(err: std::io::Error) -> ServiceError {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use rieul_daemon_core::generated::rpc::AppEntry;
 
     struct VecWriteFileChunkSource {
         chunks: std::vec::IntoIter<WriteFileChunk>,
@@ -1029,6 +1037,7 @@ mod tests {
         let family = "Microsoft.WindowsNotepad_8wekyb3d8bbwe";
         let catalog = files.system_apps(user.clone()).await.unwrap();
         let exe = catalog
+            .entries
             .into_iter()
             .find_map(|app| match app {
                 AppEntry::System {

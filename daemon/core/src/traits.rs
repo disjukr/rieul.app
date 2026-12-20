@@ -54,14 +54,18 @@ pub enum ServiceError {
     OperationFailed(String),
 }
 
+/// One active-user scan. Shortcut arguments stay local until that app is selected.
+#[derive(Clone, Debug, Default)]
+pub struct SystemApps {
+    pub entries: Vec<crate::generated::rpc::AppEntry>,
+    pub shortcuts: Vec<crate::generated::ipc::WindowsAppShortcut>,
+}
+
 pub trait FileService: Send + Sync {
     fn app_user_scope(&self) -> BoxFutureResult<'_, String> {
         self.home_directory()
     }
-    fn system_apps(
-        &self,
-        _user: String,
-    ) -> BoxFutureResult<'_, Vec<crate::generated::rpc::AppEntry>> {
+    fn system_apps(&self, _user: String) -> BoxFutureResult<'_, SystemApps> {
         Box::pin(async { Err(ServiceError::Unsupported) })
     }
     /// Returns the registered Windows package graph for a validated system launcher.

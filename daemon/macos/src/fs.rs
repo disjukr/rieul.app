@@ -22,7 +22,7 @@ impl FileService for MacFileService {
     fn system_apps(
         &self,
         expected_user: String,
-    ) -> BoxFutureResult<'_, Vec<rieul_daemon_core::generated::rpc::AppEntry>> {
+    ) -> BoxFutureResult<'_, rieul_daemon_core::traits::SystemApps> {
         Box::pin(async move {
             let user = active_user_home()?;
             if user.apps_scope() != expected_user {
@@ -33,7 +33,10 @@ impl FileService for MacFileService {
             if active_user_home()? != user {
                 return Err(ServiceError::PermissionDenied);
             }
-            Ok(result)
+            Ok(rieul_daemon_core::traits::SystemApps {
+                entries: result,
+                ..Default::default()
+            })
         })
     }
 

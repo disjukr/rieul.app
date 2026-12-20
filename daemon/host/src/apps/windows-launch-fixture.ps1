@@ -21,6 +21,13 @@ if ((AppLaunchPath $app '' $exe $links) -ne $exe) { throw 'Shortcut and matching
 if (AppLaunchPath $app '' '' $links) { throw 'Name alone must not pick an executable' }
 $script:registeredPath = $exe
 if ((AppLaunchPath $app '' $exe @{}) -ne $exe) { throw 'Registered App Paths should corroborate DisplayIcon' }
+$links.Editor[0].arguments = '--source-shortcut-location=start-menu'
+if ((AppLaunchPath $app $root $exe $links) -ne $exe -or
+    $app.launchArguments -cne '--source-shortcut-location=start-menu') { throw 'Argument-bearing shortcut lost its launch information' }
+$links.Editor += @{target = $exe; supported = $true; arguments = '--source-shortcut-location=Start-menu'}
+if (AppLaunchPath $app $root $exe $links) { throw 'Conflicting arguments are ambiguous even with the same target' }
+$links.Editor[1].arguments = $links.Editor[0].arguments
+if ((AppLaunchPath $app $root $exe $links) -ne $exe) { throw 'Identical launchers must be accepted' }
 $links.Editor[0].supported = $false
 if (AppLaunchPath $app $root $exe $links) { throw 'App Paths must not discard a matching shortcut configuration' }
 

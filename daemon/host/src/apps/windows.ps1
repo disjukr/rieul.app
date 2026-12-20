@@ -275,11 +275,11 @@ function ReadStartLaunchers([string[]] $roots) {
                     $target = LocalPath ([string]$link.TargetPath)
                     if (!$target -or [IO.Path]::GetExtension($target) -ine '.exe' -or ![IO.File]::Exists($target)) { continue }
                     $defaultCwd = [IO.Path]::GetDirectoryName($target)
-                    $supported = !$link.Arguments -and (!$link.WorkingDirectory -or (LocalPath $link.WorkingDirectory) -ieq $defaultCwd)
+                    $supported = !$link.WorkingDirectory -or (LocalPath $link.WorkingDirectory) -ieq $defaultCwd
                     if (!$launchers.ContainsKey($name)) {
                         $launchers[$name] = New-Object 'System.Collections.Generic.List[object]'
                     }
-                    $launchers[$name].Add(@{ target = $target; supported = $supported })
+                    $launchers[$name].Add(@{ target = $target; supported = $supported; arguments = [string]$link.Arguments })
                 } catch {
                     # Ignore links whose metadata cannot be read without launching.
                 } finally {
@@ -314,9 +314,15 @@ function AppLaunchPath($item, [string] $location, [string] $iconExe, $links) {
     )
     if ($matches.Count -gt 0) {
         if ($matches | Where-Object { !$_.supported }) { return }
-        $distinct = @($matches.target | Sort-Object -Unique)
-        if ($distinct.Count -eq 1) { return $distinct[0] }
-        return
+        $first = $matches[0]
+        foreach ($match in $matches) {
+            if ($match.target -ine $first.target -or
+                ![string]::Equals([string]$match.arguments, [string]$first.arguments, [StringComparison]::Ordinal)) { return }
+        }
+        # Keep the original argument text until the Windows argv parser.
+        # Never invoke the link, expand a command or pass it to a shell.
+        $item.launchArguments = [string]$first.arguments
+        return $first.target
     }
     # DisplayIcon is not a launch instruction. Accept it only when Windows
     # also registered that exact executable as an App Paths entry.
@@ -345,7 +351,10 @@ for ($index = 0; $index -lt $catalog.Count -and $elapsed.Elapsed.TotalSeconds -l
     if ($exe -and $registered.ContainsKey($exe)) { $types += @($registered[$exe]) }
     if ($location -or $types.Count -gt 0 -or $launch) {
         $metadata = @{ index = $index; installPath = $location; extensions = @($types | Select-Object -First 32) }
-        if ($launch) { $metadata.launchExecutable = $launch }
+        if ($launch) {
+            $metadata.launchExecutable = $launch
+            if ($item.launchArguments) { $metadata.launchArguments = $item.launchArguments }
+        }
         WriteRow $metadata
     }
 }

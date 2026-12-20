@@ -5,10 +5,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use rieul_daemon_core::config::profile_id_for_config_path;
+use rieul_daemon_core::generated::ipc::WindowsAppShortcut;
 use rieul_daemon_core::generated::rpc::{
     AddCustomAppReq, AppArg, AppEntry, AppLaunchResult, ResolveAppLaunchReq,
 };
-use rieul_daemon_core::traits::{FileService, ServiceError};
+use rieul_daemon_core::traits::{FileService, ServiceError, SystemApps};
 use ring::digest::{digest, SHA256};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
@@ -417,7 +418,7 @@ fn catalog(rows: Vec<AppEntry>, mut custom: Vec<AppEntry>) -> Vec<AppEntry> {
     custom
 }
 
-type ScanResult = Result<Vec<AppEntry>, String>;
+type ScanResult = Result<SystemApps, String>;
 type Scan = tokio::sync::OnceCell<ScanResult>;
 type ScanKey = (PathBuf, String);
 
@@ -429,8 +430,8 @@ static ACTIVE_SCANS: LazyLock<Mutex<HashMap<ScanKey, Weak<Scan>>>> =
 async fn discover_system_apps(
     config: &Path,
     user: &str,
-    scan: impl std::future::Future<Output = Result<Vec<AppEntry>>>,
-) -> Result<Vec<AppEntry>> {
+    scan: impl std::future::Future<Output = Result<SystemApps>>,
+) -> Result<SystemApps> {
     let scan_key = (config.to_owned(), user.to_owned());
     let shared = {
         let mut scans = ACTIVE_SCANS
@@ -485,7 +486,7 @@ pub(crate) async fn list(
             "active user changed during Apps discovery"
         )));
     }
-    Ok(catalog(system, custom))
+    Ok(catalog(system.entries, custom))
 }
 
 pub(crate) async fn resolve_launch(
@@ -513,22 +514,26 @@ pub(crate) async fn resolve_launch(
     }
 
     let user = user_scope(files).await?;
+    let mut shortcut = None;
     let entry = if prefix == "custom" {
         let scope = digest_id(&user);
         tokio::task::spawn_blocking(move || Registry::open(&config)?.find(&scope, &app_id))
             .await
             .context("join Apps registry reader")??
     } else {
-        discover_system_apps(&config, &user, async {
+        let system = discover_system_apps(&config, &user, async {
             files
                 .system_apps(user.clone())
                 .await
                 .context("discover system apps")
         })
-        .await?
-        .into_iter()
-        .take(MAX_SYSTEM_APPS)
-        .find(|row| matches!(row, AppEntry::System { id, .. } if id == &app_id))
+        .await?;
+        shortcut = system.shortcuts.into_iter().find(|s| s.app_id == app_id);
+        system
+            .entries
+            .into_iter()
+            .take(MAX_SYSTEM_APPS)
+            .find(|row| matches!(row, AppEntry::System { id, .. } if id == &app_id))
     };
     if user_scope(files).await? != user {
         return Err(AppsFailure::Invalid("The active user changed; try again."));
@@ -542,7 +547,7 @@ pub(crate) async fn resolve_launch(
         AppEntry::System { os_app_id, .. } => os_app_id.clone(),
         AppEntry::Custom { .. } => None,
     };
-    let mut plan = launch_plan(entry, open_files.clone(), cfg!(windows))?;
+    let mut plan = launch_plan(entry, open_files.clone(), cfg!(windows), shortcut)?;
     if let AppLaunchResult::WindowsPe {
         exe,
         cwd,
@@ -585,6 +590,7 @@ fn launch_plan(
     entry: AppEntry,
     open_files: Vec<String>,
     host_is_windows: bool,
+    shortcut: Option<WindowsAppShortcut>,
 ) -> Result<AppLaunchResult, AppsFailure> {
     fn unsupported(reason: &str) -> AppLaunchResult {
         AppLaunchResult::Unsupported {
@@ -602,10 +608,19 @@ fn launch_plan(
             windows_executable_path: Some(exe),
             ..
         } => (exe, None, Vec::new()),
-        AppEntry::System { .. } => {
-            return Ok(unsupported(
-                "No Windows executable was found for this installed app.",
-            ));
+        AppEntry::System { id, .. } => {
+            if let Some(shortcut) = shortcut.filter(|s| s.app_id == id) {
+                let args = shortcut
+                    .arguments
+                    .into_iter()
+                    .map(|value| AppArg::Literal { value })
+                    .collect();
+                (shortcut.executable_path, None, args)
+            } else {
+                return Ok(unsupported(
+                    "No Windows executable was found for this installed app.",
+                ));
+            }
         }
         AppEntry::Custom {
             launch: Some(launch),
@@ -696,7 +711,7 @@ mod tests {
         let scan = || async {
             count.set(count.get() + 1);
             tokio::task::yield_now().await;
-            Ok(vec![])
+            Ok(SystemApps::default())
         };
         let (a, b, c) = tokio::join!(
             discover_system_apps(config, "user", scan()),
@@ -704,7 +719,7 @@ mod tests {
             discover_system_apps(config, "user", scan()),
         );
         for result in [a, b, c] {
-            assert!(result.unwrap().is_empty());
+            assert!(result.unwrap().entries.is_empty());
         }
         assert_eq!(count.get(), 1);
         discover_system_apps(config, "user", scan()).await.unwrap();
@@ -724,17 +739,20 @@ mod tests {
             discover_system_apps(a, "user-a", async {
                 panic!("must reuse the failure in flight")
             }),
-            discover_system_apps(a, "user-b", async { Ok(vec![]) }),
-            discover_system_apps(b, "user-a", async { Ok(vec![]) }),
+            discover_system_apps(a, "user-b", async { Ok(SystemApps::default()) }),
+            discover_system_apps(b, "user-a", async { Ok(SystemApps::default()) }),
         );
         assert_eq!(failed.unwrap_err().to_string(), "test scan failure");
         assert_eq!(same.unwrap_err().to_string(), "test scan failure");
-        assert!(other_user.unwrap().is_empty());
-        assert!(other_profile.unwrap().is_empty());
-        assert!(discover_system_apps(a, "user-a", async { Ok(vec![]) })
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(other_user.unwrap().entries.is_empty());
+        assert!(other_profile.unwrap().entries.is_empty());
+        assert!(
+            discover_system_apps(a, "user-a", async { Ok(SystemApps::default()) })
+                .await
+                .unwrap()
+                .entries
+                .is_empty()
+        );
     }
 
     #[test]
@@ -819,12 +837,12 @@ mod tests {
             windows_executable_path,
         };
         assert!(matches!(
-            launch_plan(entry(None), vec![], true).unwrap(),
+            launch_plan(entry(None), vec![], true, None).unwrap(),
             AppLaunchResult::Unsupported { .. }
         ));
         let exe = r"C:\Apps\Fixture.EXE";
         assert_eq!(
-            launch_plan(entry(Some(exe.into())), vec![], true).unwrap(),
+            launch_plan(entry(Some(exe.into())), vec![], true, None).unwrap(),
             AppLaunchResult::WindowsPe {
                 exe: exe.into(),
                 args: vec![],
@@ -832,8 +850,36 @@ mod tests {
                 package_context: None,
             }
         );
+        let shortcut = |app_id: &str| WindowsAppShortcut {
+            app_id: app_id.into(),
+            executable_path: exe.into(),
+            arguments: vec!["--source-shortcut-location=start-menu".into(), "a b".into()],
+        };
         assert!(matches!(
-            launch_plan(entry(Some(exe.into())), vec![], false).unwrap(),
+            launch_plan(entry(None), vec![], true, Some(shortcut("unrelated"))).unwrap(),
+            AppLaunchResult::Unsupported { .. }
+        ));
+        assert_eq!(
+            launch_plan(
+                entry(None),
+                vec![r"C:\docs\read me.txt".into()],
+                true,
+                Some(shortcut(&id))
+            )
+            .unwrap(),
+            AppLaunchResult::WindowsPe {
+                exe: exe.into(),
+                args: vec![
+                    "--source-shortcut-location=start-menu".into(),
+                    "a b".into(),
+                    r"C:\docs\read me.txt".into()
+                ],
+                cwd: None,
+                package_context: None,
+            }
+        );
+        assert!(matches!(
+            launch_plan(entry(Some(exe.into())), vec![], false, None).unwrap(),
             AppLaunchResult::Unsupported { .. }
         ));
     }
@@ -851,7 +897,7 @@ mod tests {
             windows_executable_path: Some(exe.into()),
         };
         assert_eq!(
-            launch_plan(app, vec![], true).unwrap(),
+            launch_plan(app, vec![], true, None).unwrap(),
             AppLaunchResult::WindowsPe {
                 exe: exe.into(),
                 args: vec![],
@@ -888,7 +934,7 @@ mod tests {
         let a = r"C:\Fixture\a file.txt";
         let b = r"C:\Fixture\b file.txt";
         assert_eq!(
-            launch_plan(entry.clone(), vec![a.into(), b.into()], true).unwrap(),
+            launch_plan(entry.clone(), vec![a.into(), b.into()], true, None).unwrap(),
             AppLaunchResult::WindowsPe {
                 exe: exe.into(),
                 args: vec![
@@ -902,7 +948,7 @@ mod tests {
             }
         );
         assert_eq!(
-            launch_plan(entry, vec![], true).unwrap(),
+            launch_plan(entry, vec![], true, None).unwrap(),
             AppLaunchResult::WindowsPe {
                 exe: exe.into(),
                 args: vec!["--read only".into(), "--label=foo & bar".into()],

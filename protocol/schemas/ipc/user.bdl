@@ -45,6 +45,19 @@ union ReadUserAppsReq {
   ),
 }
 
+@ description
+| Launch data for one installed Windows app with a parameterized shortcut.
+| Keep executable and arguments together so an older system service cannot
+| silently launch the executable without its arguments.
+struct WindowsAppShortcut {
+  @ id - 1
+  appId: string,
+  @ id - 2
+  executablePath: string,
+  @ id - 3
+  arguments: string[],
+}
+
 union ReadUserAppsRes {
   @ id - 1
   Items(
@@ -53,6 +66,9 @@ union ReadUserAppsRes {
     @ id - 2
     @ description - Encoded public AppsList with only system app entries.
     snapshot: bytes,
+    @ id - 3
+    @ description - Private shortcut metadata for ResolveAppLaunch, never returned by ListApps.
+    shortcuts?: WindowsAppShortcut[],
   ),
   @ id - 2
   Path(
