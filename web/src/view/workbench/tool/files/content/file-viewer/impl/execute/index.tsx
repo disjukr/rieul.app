@@ -13,6 +13,7 @@ import {
   getDaemonEnvironment,
 } from "../../../../../../../../protocol/generated/client.ts";
 import { ProcId } from "../../../../../../../../protocol/generated/rpc.ts";
+import { workbenchTabBunja } from "../../../../../../../../state/workbench.ts";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import { fileViewerBunja } from "../../state.tsx";
 import {
@@ -46,6 +47,7 @@ type ExecutableState =
 
 export default function ExecuteFileViewer() {
   const viewer = useBunja(fileViewerBunja);
+  const tab = useBunja(workbenchTabBunja);
   // File metadata belongs to the image opened at launch. A directory
   // refresh can change the on-disk file while that image is running.
   const transport = createMemo(() => viewer().webTransport);
@@ -54,6 +56,7 @@ export default function ExecuteFileViewer() {
   });
   return (
     <ExecuteViewer
+      focused={tab().focused()}
       path={image().path}
       name={image().name}
       size={image().size}
@@ -63,6 +66,7 @@ export default function ExecuteFileViewer() {
 }
 
 export function ExecuteViewer(props: {
+  focused: boolean;
   path: string;
   name: string;
   size?: number;
@@ -76,6 +80,26 @@ export function ExecuteViewer(props: {
   const [launchError, setLaunchError] = createSignal("");
   const [output, setOutput] = createSignal("");
   const decoder = new TextDecoder();
+
+  // Switching tabs hides the desktop without closing the guest. The browser
+  // drops focus to the body, so remember which live surface was taking input.
+  let lastSurface: WeakRef<HTMLCanvasElement> | undefined;
+  createEffect(
+    () => props.focused,
+    (focused) => {
+      if (!focused || !lastSurface) return;
+      const frame = requestAnimationFrame(() => {
+        const canvas = lastSurface?.deref();
+        if (
+          canvas?.isConnected &&
+          document.hasFocus() &&
+          document.activeElement === document.body
+        )
+          canvas.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    },
+  );
 
   createEffect(
     () => ({
@@ -244,7 +268,15 @@ export function ExecuteViewer(props: {
       <Show when={ready()} keyed>
         {(current) => (
           <>
-            <div {...styles.desktop()}>
+            <div
+              {...styles.desktop()}
+              onFocusIn={({ target }) => {
+                lastSurface =
+                  target instanceof HTMLCanvasElement
+                    ? new WeakRef(target)
+                    : undefined;
+              }}
+            >
               <ExecuteDesktop
                 {...current.options}
                 assetsURL={`${import.meta.env.BASE_URL}execute-runtime/`}

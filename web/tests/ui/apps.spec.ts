@@ -206,6 +206,50 @@ test("Apps tabs share an in-flight revalidation, but a later refresh makes a new
   ).toBeEnabled();
 });
 
+test("returning to an Execute tab restores the live guest surface only when focus is free", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/apps.html?launch");
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  await page.getByRole("button", { name: "Run System editor" }).click();
+  const viewer = page.getByRole("region", { name: "Execute viewer" });
+  await expect(viewer.getByLabel("Program output")).toHaveText(
+    "Hello from the Rieul Execute fixture!",
+  );
+  // The console fixture exits. Stand in for the canvas of a still-open
+  // guest window to exercise real browser focus and hidden tab pages.
+  await viewer.locator(".execute-desktop").evaluate((desktop) => {
+    const canvas = document.createElement("canvas");
+    canvas.tabIndex = -1;
+    canvas.setAttribute("aria-label", "Guest window");
+    desktop.append(canvas);
+    canvas.focus();
+  });
+  const guest = viewer.getByLabel("Guest window");
+  const apps = page.getByRole("tab", { name: "Apps", exact: true });
+  const editor = page.getByRole("tab", { name: "System editor" });
+  await expect(guest).toBeFocused();
+  await apps.click();
+  await expect(guest).toBeHidden();
+  await editor.click();
+  await expect(guest).toBeFocused();
+
+  await apps.click();
+  // Activating the tab without moving keyboard focus, for instance from
+  // a command, must leave a focused toolbar control alone.
+  const control = page.getByRole("button", { name: "New tab" });
+  await control.focus();
+  await editor.dispatchEvent("click");
+  await expect(guest).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await expect(control).toBeFocused();
+});
+
 test("resolves and runs a supported app in a new Execute tab", async ({
   page,
 }) => {
