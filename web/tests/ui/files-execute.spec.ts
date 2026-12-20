@@ -410,6 +410,9 @@ test("the Files EXE viewer bridges an actual guest watch and cancels it on close
     window.executeWatchFixture.offline = false;
     window.executeWatchFixture.emitPatch();
   });
+  await expect(output).toContainText("Guest received file creation");
+  await expect(output).not.toContainText("Guest received directory rescan");
+  await page.evaluate(() => window.executeWatchFixture.emitSnapshot(true));
   await expect(output).toContainText("Guest received directory rescan");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(viewer).toHaveCount(0);

@@ -3,6 +3,7 @@
 #include <conio.h>
 
 static const WCHAR directory[]=L"C:\\Watch";
+static const WCHAR created[]=L"C:\\Watch\\new.txt";
 static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg==WM_NCCREATE) return TRUE;
@@ -11,13 +12,13 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     PIDLIST_ABSOLUTE *items=NULL;
     WCHAR path[MAX_PATH];
     HANDLE lock=SHChangeNotification_Lock((HANDLE)wp,(DWORD)lp,&items,&event);
-    if (!lock || event!=SHCNE_UPDATEDIR || !items || !items[0] ||
+    if (!lock || (event!=SHCNE_CREATE && event!=SHCNE_UPDATEDIR) || !items || !items[0] ||
         !SHGetPathFromIDListW(items[0],path))
         ExitProcess(41);
-    LPCWSTR actual=path, expected=directory;
+    LPCWSTR actual=path, expected=event==SHCNE_CREATE ? created : directory;
     while (*expected && *actual==*expected) { ++actual; ++expected; }
     if (*actual || *expected || !SHChangeNotification_Unlock(lock)) ExitProcess(42);
-    _cputs("Guest received directory rescan");
+    _cputs(event==SHCNE_CREATE ? "Guest received file creation" : "Guest received directory rescan");
     return 0; /* Keep the watch live until the real Execute viewer unmounts. */
 }
 
@@ -32,7 +33,7 @@ void start(void)
     if (SHParseDisplayName(directory,NULL,&pidl,0,NULL)!=S_OK || !pidl) ExitProcess(12);
     SHChangeNotifyEntry entry={pidl,FALSE};
     ULONG watch=SHChangeNotifyRegister(hwnd,SHCNRF_InterruptLevel|SHCNRF_NewDelivery,
-        SHCNE_UPDATEDIR,WM_APP+1,1,&entry);
+        SHCNE_CREATE|SHCNE_UPDATEDIR,WM_APP+1,1,&entry);
     ILFree(pidl);
     if (!watch) ExitProcess(13);
     _cputs("Guest directory watch ready");

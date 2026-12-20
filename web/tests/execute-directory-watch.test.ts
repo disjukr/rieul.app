@@ -159,7 +159,79 @@ const patch: DirectoryTableEvent = {
 };
 
 test(
-  "existing RPC 6 stays live after authoritative baseline; patch bursts and resync produce only a rescan",
+  "directory patches deliver file names, entry kinds and Windows notification filters",
+  { timeout: 2500 },
+  async () => {
+    const mock = mockTransport();
+    const { fs } = filesystem(mock.transport);
+    const signal = new AbortController().signal;
+    const opening = fs.watchDirectory("C:\\", { signal });
+    const wire = await mock.nextRequest();
+    const note = {
+      name: "한글.txt",
+      path: "C:\\한글.txt",
+      kind: FsEntryKind.File,
+      readonly: false,
+      size: 5,
+      modifiedAtMs: 123,
+    };
+    const folder = {
+      name: "docs",
+      path: "C:\\docs",
+      kind: FsEntryKind.Directory,
+      readonly: false,
+    };
+    wire.emit({ type: "snapshot", rows: [note, folder] });
+    const itr = (await opening)[Symbol.asyncIterator]();
+    const updated = { ...note, size: 10, modifiedAtMs: 456 };
+    wire.emit({
+      type: "patch",
+      removes: [{ name: folder.name }],
+      upserts: [updated, { ...note, name: "next.txt", path: "C:\\next.txt" }],
+    });
+    assert.deepEqual((await itr.next()).value, {
+      kind: "removed",
+      path: folder.path,
+      entryKind: "directory",
+    });
+    assert.deepEqual((await itr.next()).value, {
+      kind: "changed",
+      path: note.path,
+      entryKind: "file",
+      changes: 0x18,
+    });
+    assert.deepEqual((await itr.next()).value, {
+      kind: "added",
+      path: "C:\\next.txt",
+      entryKind: "file",
+    });
+    wire.emit({
+      type: "patch",
+      removes: [],
+      upserts: [{ ...updated, readonly: true }],
+    });
+    assert.deepEqual((await itr.next()).value, {
+      kind: "changed",
+      path: note.path,
+      entryKind: "file",
+      changes: 4,
+    });
+    wire.emit({ type: "patch", removes: [{ name: note.name }], upserts: [] });
+    wire.emit({ type: "patch", removes: [], upserts: [folder] });
+    await setImmediate();
+    assert.deepEqual((await itr.next()).value, { kind: "rescan" });
+    wire.emit({ type: "patch", removes: [], upserts: [note] });
+    assert.deepEqual((await itr.next()).value, {
+      kind: "added",
+      path: note.path,
+      entryKind: "file",
+    });
+    await itr.return!();
+  },
+);
+
+test(
+  "unknown removals, patch bursts and replacement snapshots trigger a rescan",
   { timeout: 2500 },
   async () => {
     const mock = mockTransport();
@@ -279,7 +351,24 @@ test(
     assert.equal(nested.path, "/usr/work/Assets");
     nested.emit(snapshot);
     const stream = await openNested;
-    await stream[Symbol.asyncIterator]().return!();
+    const itr = stream[Symbol.asyncIterator]();
+    const row = {
+      name: "child.txt",
+      path: "/usr/work/Assets/child.txt",
+      kind: FsEntryKind.File,
+      readonly: false,
+    };
+    nested.emit({ type: "patch", removes: [], upserts: [row] });
+    assert.deepEqual((await itr.next()).value, {
+      kind: "added",
+      path: "C:\\RieulCwd\\assets\\child.txt",
+      entryKind: "file",
+    });
+    for (const name of ["../outside", "..\\other", "NUL", "bad:name", "doc."]) {
+      nested.emit({ type: "patch", removes: [], upserts: [{ ...row, name }] });
+      assert.deepEqual((await itr.next()).value, { kind: "rescan" });
+    }
+    await itr.return!();
   },
 );
 

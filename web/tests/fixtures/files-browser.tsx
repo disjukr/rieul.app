@@ -225,7 +225,7 @@ const watchFixture = {
   canceled: 0,
   offline: false,
   refreshFile(_size?: number) {},
-  emitSnapshot() {},
+  emitSnapshot(_resync?: boolean) {},
   emitPatch() {},
 };
 declare global {
@@ -348,11 +348,13 @@ const transport = {
             if (withWatch && path === home) {
               liveWatch = true;
               ++watchFixture.opened;
-              watchFixture.emitSnapshot = () =>
+              watchFixture.emitSnapshot = (resync = false) =>
                 controller.enqueue(
                   encodeReqResMessageSequence([
                     {
-                      kind: ReqResMessageKind.ResponseStreamStart,
+                      kind: resync
+                        ? ReqResMessageKind.ResponseStreamChunk
+                        : ReqResMessageKind.ResponseStreamStart,
                       payload: encodeCbor(
                         encodeDirectoryTableEventValue({
                           type: "snapshot",

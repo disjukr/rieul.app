@@ -512,6 +512,7 @@ export function daemonFileSystem({
         throw new Error("The daemon cannot watch guest directory subtrees.");
       const normalized = localWindowsPath(path);
       if (!normalized) throw new Error("Unsupported guest directory path.");
+      const prefix = normalized.endsWith("\\") ? normalized : normalized + "\\";
       return openDirectoryWatch(
         async function* (watchSignal) {
           const transport = await webTransport();
@@ -534,6 +535,7 @@ export function daemonFileSystem({
             watchSignal,
           );
         },
+        (name) => (isGuestPathPart(name) ? prefix + name : undefined),
         options.signal,
         signal,
       );
