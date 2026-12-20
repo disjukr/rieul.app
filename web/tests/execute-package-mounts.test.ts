@@ -352,6 +352,11 @@ test("never infers package data for Files or accepts an unrelated or ambiguous g
 
 test("Windows metadata, read probes and single-entry operations use native RPCs", async () => {
   const asked: WindowsFileQuery[] = [];
+  const resource = app + "\\resources.pak";
+  const size = 1024 * 1024;
+  let revision: string | undefined = "v1";
+  let downloads = 0,
+    denied = false;
   const mutations: MutateWindowsFileReq[] = [];
   const created: string[] = [];
   const exe = app + "\\app.exe";
@@ -392,10 +397,15 @@ test("Windows metadata, read probes and single-entry operations use native RPCs"
                 ]),
               );
             if (procId === ProcId.QueryWindowsFileInfo) {
-              const { path, query, volumeSerialNumber } =
+              const { path, query, volumeSerialNumber, readRevision } =
                 decodeQueryWindowsFileInfoReqValue(value);
               asked.push(query);
-              if (path.endsWith("gone")) fail("notFound");
+              assert.equal(readRevision, path === resource ? true : undefined);
+              if (path === resource) {
+                assert.equal(query, WindowsFileQuery.Readable);
+                if (denied) fail("permissionDenied");
+                else ok({ directory: false, size, readRevision: revision });
+              } else if (path.endsWith("gone")) fail("notFound");
               else if (path.endsWith("private")) fail("permissionDenied");
               else if (query === WindowsFileQuery.DriveType)
                 ok({ directory: true, driveType: 3 });
@@ -414,6 +424,25 @@ test("Windows metadata, read probes and single-entry operations use native RPCs"
                       : 0xfedcba98,
                 });
               else ok({ directory: false, size: 0, attributes: 256 });
+            } else if (procId === ProcId.ReadFile) {
+              const {
+                path,
+                offset = 0,
+                length = size,
+              } = decodeReadFileReqValue(value);
+              assert.equal(path, resource);
+              assert.ok(!denied);
+              const bytes = new Uint8Array(length).fill(++downloads);
+              response.enqueue(
+                encodeReqResMessageSequence([
+                  {
+                    kind: ReqResMessageKind.ResponseStreamStart,
+                    payload: encodeCbor(
+                      encodeReadFileChunkValue({ offset, bytes }),
+                    ),
+                  },
+                ]),
+              );
             } else if (procId === ProcId.MutateWindowsFile) {
               const req = decodeMutateWindowsFileReqValue(value);
               mutations.push(req);
@@ -478,6 +507,29 @@ test("Windows metadata, read probes and single-entry operations use native RPCs"
     WindowsFileQuery.Attributes,
     WindowsFileQuery.Readable,
   ]);
+
+  // Exercise native RPC encoding, including fallback to a pre-revision daemon.
+  const firstByte = async () => {
+    const chunk = await fs.readRange!(resource, 1, 1);
+    assert.ok(chunk);
+    return new Uint8Array(chunk)[0];
+  };
+  assert.equal(await fs.probeRead!(resource), size);
+  assert.equal((await fs.readRange!(resource, 0, size))?.byteLength, size);
+  const contents = await fs.readFile(resource);
+  assert.ok(contents instanceof Blob);
+  assert.equal(contents.size, size);
+  assert.equal(await firstByte(), 1);
+  assert.equal(downloads, 1);
+  denied = true;
+  await assert.rejects(firstByte(), { code: "permissionDenied" });
+  denied = false;
+  revision = "v2";
+  assert.equal(await firstByte(), 2);
+  revision = undefined;
+  assert.equal(await fs.probeRead!(resource), size);
+  assert.equal((await fs.readRange!(resource, 0, size))?.byteLength, size);
+  assert.equal(await firstByte(), 4);
   assert.equal(await fs.stat!("C:\\gone"), undefined);
   assert.equal(await fs.probeRead!("C:\\gone"), undefined);
   const handleFields = { temporary: true, volumeSerialNumber: true } as const;

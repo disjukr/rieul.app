@@ -20,6 +20,7 @@ import {
   WriteFileMode,
   type WriteFileReq,
 } from "../../../../../../../../protocol/generated/rpc.ts";
+import { fileSnapshots } from "./file-snapshots.ts";
 import { openDirectoryWatch } from "./directory-watch.ts";
 import { readDaemonFile } from "./read-executable.ts";
 import { joinFileRange } from "./file-range.ts";
@@ -285,8 +286,11 @@ export function daemonFileSystem({
     transport: WebTransport,
     path: string,
     query: WindowsFileQuery,
-    volumeSerialNumber?: true,
-  ): Promise<FileStat | undefined> {
+    {
+      volumeSerialNumber,
+      readRevision,
+    }: { volumeSerialNumber?: true; readRevision?: true } = {},
+  ): Promise<(FileStat & { readRevision?: string }) | undefined> {
     signal.throwIfAborted();
     let info;
     try {
@@ -294,6 +298,7 @@ export function daemonFileSystem({
         path,
         query,
         volumeSerialNumber,
+        readRevision,
       });
     } catch (error) {
       signal.throwIfAborted();
@@ -357,9 +362,20 @@ export function daemonFileSystem({
         );
       result.securityZone = zone;
     }
+    if (readRevision && info.readRevision)
+      return { ...result, readRevision: info.readRevision };
     return result;
   }
 
+  const snapshotCandidate = /\.(?:dll|pak|dat|ttf|ttc|otf)$/i;
+  const probeSnapshot = (transport: WebTransport, path: string) =>
+    queryNativeFile(transport, path, WindowsFileQuery.Readable, {
+      readRevision: true,
+    });
+  const snapshots =
+    native && canQueryFileInfo
+      ? fileSnapshots(signal, probeSnapshot)
+      : undefined;
   const readShort = canReadFileRanges ? shortRangeReader(signal) : undefined;
   const fs: DaemonFileSystem = {
     // Guest Shell32 verifies that the requested path is a directory before it
@@ -381,7 +397,7 @@ export function daemonFileSystem({
           normalized,
           query,
           query === WindowsFileQuery.Attributes
-            ? fields?.volumeSerialNumber
+            ? { volumeSerialNumber: fields?.volumeSerialNumber }
             : undefined,
         );
       }
@@ -529,9 +545,15 @@ export function daemonFileSystem({
         if (!normalized || normalized.length === 3) return;
         const writing = writes.get(normalized.toLowerCase());
         if (writing) await writing.catch(() => {});
+        const transport = await webTransport();
+        if (snapshots && snapshotCandidate.test(normalized)) {
+          const info = await probeSnapshot(transport, normalized);
+          snapshots.observe(transport, normalized, info);
+          return info?.size;
+        }
         return (
           await queryNativeFile(
-            await webTransport(),
+            transport,
             normalized,
             WindowsFileQuery.Readable,
           )
@@ -564,30 +586,35 @@ export function daemonFileSystem({
       try {
         const hostPath = await resolvePath(transport, normalized, false);
         if (!hostPath) return;
-        const short = readShort?.(transport, {
-          path: hostPath,
-          offset,
-          length: count,
-        });
-        if (short) return await short;
-        const parts: Uint8Array[] = [];
-        let total = 0;
-        for await (const chunk of callServerStream(
-          transport,
-          readFileProc,
-          { path: hostPath, offset, length: count },
-          signal,
-        )) {
-          if (
-            chunk.offset !== offset + total ||
-            chunk.bytes.length > count - total
-          )
-            throw new Error("Invalid file range from the daemon.");
-          total += chunk.bytes.length;
-          parts.push(chunk.bytes);
-        }
-        signal.throwIfAborted();
-        return joinFileRange(parts, total);
+        const download = async () => {
+          const short = readShort?.(transport, {
+            path: hostPath,
+            offset,
+            length: count,
+          });
+          if (short) return await short;
+          const parts: Uint8Array[] = [];
+          let total = 0;
+          for await (const chunk of callServerStream(
+            transport,
+            readFileProc,
+            { path: hostPath, offset, length: count },
+            signal,
+          )) {
+            if (
+              chunk.offset !== offset + total ||
+              chunk.bytes.length > count - total
+            )
+              throw new Error("Invalid file range from the daemon.");
+            total += chunk.bytes.length;
+            parts.push(chunk.bytes);
+          }
+          signal.throwIfAborted();
+          return joinFileRange(parts, total);
+        };
+        return snapshots && snapshotCandidate.test(hostPath)
+          ? await snapshots.range(transport, hostPath, offset, count, download)
+          : await download();
       } catch (error) {
         if (
           error instanceof RpcError &&
@@ -617,15 +644,12 @@ export function daemonFileSystem({
             const transport = await webTransport();
             signal.throwIfAborted();
             const hostPath = await resolvePath(transport, normalized, false);
-            return hostPath
-              ? await readDaemonFile(
-                  transport,
-                  hostPath,
-                  undefined,
-                  signal,
-                  null,
-                )
-              : undefined;
+            if (!hostPath) return;
+            const download = () =>
+              readDaemonFile(transport, hostPath, undefined, signal, null);
+            return snapshots && snapshotCandidate.test(hostPath)
+              ? await snapshots.read(transport, hostPath, download)
+              : await download();
           } catch (error) {
             if (
               error instanceof RpcError &&
@@ -658,6 +682,7 @@ export function daemonFileSystem({
         // already have opened the file for replacement.
         if (key === initialPath) initialFile = undefined;
         reads.delete(key);
+        snapshots?.forget(key);
         const transport = await webTransport();
         const hostPath = await resolvePath(transport, normalized, true);
         if (!hostPath)
@@ -741,6 +766,7 @@ export function daemonFileSystem({
         for (const key of keys) {
           if (key === initialPath) initialFile = undefined;
           reads.delete(key);
+          snapshots?.forget(key);
         }
       })();
       for (const key of keys) writes.set(key, task);
@@ -846,6 +872,7 @@ export function daemonFileSystem({
       for (const key of keys) {
         if (key === initialPath) initialFile = undefined;
         reads.delete(key);
+        snapshots?.forget(key);
       }
       return "moved";
     };
