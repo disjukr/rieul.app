@@ -19,7 +19,7 @@ export default function ExecuteTool(props: {
       cwd={props.cwd}
       packageFullName={props.packageFullName}
       packageSearchPaths={props.packageSearchPaths}
-      transport={() => session().webTransport()}
+      transport={session().webTransport}
     />
   );
 }

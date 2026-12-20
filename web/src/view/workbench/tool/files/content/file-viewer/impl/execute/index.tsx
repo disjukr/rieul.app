@@ -7,7 +7,7 @@ import {
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import { useBunja } from "bunja/solid";
-import { createEffect, createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import {
   getDaemonInfo,
   getDaemonEnvironment,
@@ -48,6 +48,7 @@ export default function ExecuteFileViewer() {
   const viewer = useBunja(fileViewerBunja);
   // File metadata belongs to the image opened at launch. A directory
   // refresh can change the on-disk file while that image is running.
+  const transport = createMemo(() => viewer().webTransport);
   const image = createMemo(() => viewer().fsEntry, {
     equals: (previous, next) => previous.path === next.path,
   });
@@ -56,7 +57,7 @@ export default function ExecuteFileViewer() {
       path={image().path}
       name={image().name}
       size={image().size}
-      transport={() => viewer().webTransport()}
+      transport={transport()}
     />
   );
 }
@@ -78,6 +79,7 @@ export function ExecuteViewer(props: {
 
   createEffect(
     () => ({
+      webTransport: props.transport,
       path: props.path,
       name: props.name,
       size: props.size,
@@ -87,6 +89,7 @@ export function ExecuteViewer(props: {
       packageSearchPaths: props.packageSearchPaths,
     }),
     ({
+      webTransport,
       path: daemonPath,
       name: fileName,
       size,
@@ -110,7 +113,7 @@ export function ExecuteViewer(props: {
       const controller = new AbortController();
       const { signal } = controller;
       void (async () => {
-        const transport = await props.transport();
+        const transport = await webTransport();
         signal.throwIfAborted();
         // Probe the same authenticated connection serving the PE, without
         // delaying the file download or requiring a registry RPC on older daemons.
@@ -151,7 +154,7 @@ export function ExecuteViewer(props: {
           canCreateDirectory: info?.supportedProcIds.includes(
             ProcId.CreateWindowsDirectory,
           ),
-          webTransport: props.transport,
+          webTransport,
           signal,
         });
         const registry =
@@ -238,37 +241,39 @@ export function ExecuteViewer(props: {
           Loading executable…
         </p>
       ) : null}
-      {ready() ? (
-        <>
-          <div {...styles.desktop()}>
-            <ExecuteDesktop
-              {...ready()!.options}
-              assetsURL={`${import.meta.env.BASE_URL}execute-runtime/`}
-              fileSystem={ready()!.fileSystem}
-              registry={ready()!.registry}
-              shortcuts={[ready()!.shortcut]}
-              autoRun={ready()!.shortcut}
-              onExit={(code) => {
-                if (code !== 0)
-                  setLaunchError(
-                    "Guest exited with code 0x" +
-                      (code >>> 0).toString(16).padStart(8, "0"),
-                  );
-              }}
-              onError={(error) => setLaunchError(error.message)}
-              onOutput={(chunk) => {
-                const text = decoder.decode(chunk, { stream: true });
-                setOutput((previous) => (previous + text).slice(-16_384));
-              }}
-            />
-          </div>
-          {output() ? (
-            <pre aria-label="Program output" {...styles.output()}>
-              {output()}
-            </pre>
-          ) : null}
-        </>
-      ) : null}
+      <Show when={ready()} keyed>
+        {(current) => (
+          <>
+            <div {...styles.desktop()}>
+              <ExecuteDesktop
+                {...current.options}
+                assetsURL={`${import.meta.env.BASE_URL}execute-runtime/`}
+                fileSystem={current.fileSystem}
+                registry={current.registry}
+                shortcuts={[current.shortcut]}
+                autoRun={current.shortcut}
+                onExit={(code) => {
+                  if (code !== 0)
+                    setLaunchError(
+                      "Guest exited with code 0x" +
+                        (code >>> 0).toString(16).padStart(8, "0"),
+                    );
+                }}
+                onError={(error) => setLaunchError(error.message)}
+                onOutput={(chunk) => {
+                  const text = decoder.decode(chunk, { stream: true });
+                  setOutput((previous) => (previous + text).slice(-16_384));
+                }}
+              />
+            </div>
+            {output() ? (
+              <pre aria-label="Program output" {...styles.output()}>
+                {output()}
+              </pre>
+            ) : null}
+          </>
+        )}
+      </Show>
     </section>
   );
 }
