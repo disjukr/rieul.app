@@ -577,8 +577,10 @@ function DesktopPreview(props: { display: DesktopDisplay }) {
           stop = undefined;
         }
       };
-      const observer = new IntersectionObserver(([entry]) => {
-        visible = entry.isIntersecting;
+      const observer = new IntersectionObserver((entries) => {
+        // A resize can hide and reveal this canvas in the same delivery.
+        // Only the final intersection describes its current visibility.
+        visible = entries.at(-1)!.isIntersecting;
         sync();
       });
       observer.observe(canvas);
