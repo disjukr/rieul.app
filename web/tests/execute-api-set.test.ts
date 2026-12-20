@@ -14,8 +14,16 @@ import {
 import { daemonApiSetSchema } from "../src/view/workbench/tool/files/content/file-viewer/impl/execute/daemon-api-set.ts";
 
 test("PE32 and PE32+ share the API set namespace for one Windows connection", async () => {
-  const schema = new Uint8Array(28);
-  schema.set([6, 0, 0, 0, 28]);
+  // Real Windows API sets can exceed the JS argument limit. Exercise both
+  // the schema bytes and the CBOR envelope using a nonzero buffer offset.
+  const schema = new Uint8Array(new ArrayBuffer(262156), 8, 262144);
+  schema[0] = 6;
+  new DataView(schema.buffer, schema.byteOffset).setUint32(
+    4,
+    schema.length,
+    true,
+  );
+  schema[schema.length - 1] = 42;
   schema[12] = 1;
   const requests: number[] = [];
   const transport = {
@@ -58,7 +66,8 @@ test("PE32 and PE32+ share the API set namespace for one Windows connection", as
     daemonApiSetSchema(transport, info, 0x14c),
     daemonApiSetSchema(transport, info, 0x8664),
   ]);
-  assert.deepEqual(x86, schema);
+  assert.equal(x86?.length, schema.length);
+  assert.ok(x86?.every((byte, index) => byte === schema[index]));
   assert.equal(amd64, x86);
   assert.deepEqual(requests, [ProcId.GetWindowsApiSetSchema]);
 });

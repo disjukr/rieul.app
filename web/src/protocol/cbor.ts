@@ -18,10 +18,26 @@ const MAX_SAFE_NEGATIVE_ARGUMENT = Number.MAX_SAFE_INTEGER - 1;
 const TWO_32 = 0x1_0000_0000;
 const MAX_SAFE_U64_HIGH = 0x1f_ffff;
 
+// Store short headers inline and copy each byte string into the result once.
+// Spreading a whole file chunk into push() can exceed the JS argument limit.
+type EncodedParts = (number | Uint8Array)[];
+
 export function encodeCbor(value: CborValue): Uint8Array {
-  const chunks: number[] = [];
-  encode(value, chunks);
-  return Uint8Array.from(chunks);
+  const parts: EncodedParts = [];
+  encode(value, parts);
+  let length = 0;
+  for (const part of parts)
+    length += typeof part === "number" ? 1 : part.byteLength;
+  const result = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    if (typeof part === "number") result[offset++] = part;
+    else {
+      result.set(part, offset);
+      offset += part.byteLength;
+    }
+  }
+  return result;
 }
 
 export function decodeCbor(bytes: Uint8Array): CborValue {
@@ -73,7 +89,7 @@ export function cborF64(value: number): CborF64 {
   return { type: "f64", value };
 }
 
-function encode(value: CborValue, out: number[]) {
+function encode(value: CborValue, out: EncodedParts) {
   if (value === null) out.push(0xf6);
   else if (typeof value === "boolean") out.push(value ? 0xf5 : 0xf4);
   else if (typeof value === "number") {
@@ -90,10 +106,10 @@ function encode(value: CborValue, out: number[]) {
   } else if (typeof value === "string") {
     const bytes = new TextEncoder().encode(value);
     encodeTypeValue(3, bytes.length, out);
-    out.push(...bytes);
+    out.push(bytes);
   } else if (value instanceof Uint8Array) {
     encodeTypeValue(2, value.length, out);
-    out.push(...value);
+    out.push(value);
   } else if (Array.isArray(value)) {
     encodeTypeValue(4, value.length, out);
     for (const item of value) encode(item, out);
@@ -119,14 +135,14 @@ function isCborF64(value: object): value is CborF64 {
     "value" in value && typeof value.value === "number";
 }
 
-function encodeFloat64(value: number, out: number[]) {
+function encodeFloat64(value: number, out: EncodedParts) {
   out.push(0xfb);
   const view = new DataView(new ArrayBuffer(8));
   view.setFloat64(0, value, false);
   for (let i = 0; i < 8; i++) out.push(view.getUint8(i));
 }
 
-function encodeTypeValue(major: number, value: number, out: number[]) {
+function encodeTypeValue(major: number, value: number, out: EncodedParts) {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error("expected unsigned safe integer");
   }
