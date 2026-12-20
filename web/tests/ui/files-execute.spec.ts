@@ -71,21 +71,28 @@ test("Splitting and resizing a pane preserves its running Execute desktop", asyn
   await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
 });
 
-for (const [name, message] of [
-  ["invalid.exe", "This file is not a Windows PE executable."],
-  ["oversized.exe", "Execute can open Windows executables up to 384 MiB."],
-] as const) {
-  test(`Files explains why ${name} cannot run`, async ({ page }) => {
-    await page.goto(fixture);
-    await page.getByRole("row", { name: new RegExp(name) }).press("Enter");
-    await expect(
-      page.getByRole("combobox", { name: "File viewer" }),
-    ).toHaveValue("execute");
-    await expect(
-      page.getByRole("region", { name: "Execute viewer" }).getByRole("alert"),
-    ).toHaveText(message);
-  });
-}
+test("Files explains why invalid.exe cannot run", async ({ page }) => {
+  await page.goto(fixture);
+  await page.getByRole("row", { name: "invalid.exe" }).press("Enter");
+  await expect(page.getByRole("combobox", { name: "File viewer" })).toHaveValue(
+    "execute",
+  );
+  await expect(
+    page.getByRole("region", { name: "Execute viewer" }).getByRole("alert"),
+  ).toHaveText("This file is not a Windows PE executable.");
+});
+
+test("Files reads to EOF even when the directory advertised a much larger image", async ({
+  page,
+}) => {
+  await page.goto(fixture);
+  await page.getByRole("row", { name: "resized.exe" }).press("Enter");
+  const viewer = page.getByRole("region", { name: "Execute viewer" });
+  await expect(viewer.getByLabel("Program output")).toHaveText(
+    "Hello from the Rieul Execute fixture!",
+  );
+  await expect(viewer.getByRole("alert")).toHaveCount(0);
+});
 
 test("the production build is isolated and serves Execute WASM, workers, and notices", async ({
   page,

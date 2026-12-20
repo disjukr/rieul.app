@@ -12,7 +12,6 @@ import {
   ReqResMessageKind,
 } from "../src/protocol/wire.ts";
 import {
-  executableLimit,
   peMachineAmd64,
   readDaemonFile,
   readExecutable,
@@ -21,7 +20,7 @@ import {
 const signal = new AbortController().signal;
 const path = "C:\\Apps\\Editor.exe";
 
-function transportFor(chunks: Uint8Array[], limit = executableLimit) {
+function transportFor(chunks: Uint8Array[], startOffset = 0) {
   return {
     async createBidirectionalStream() {
       let input!: ReadableStreamDefaultController<Uint8Array>;
@@ -36,8 +35,8 @@ function transportFor(chunks: Uint8Array[], limit = executableLimit) {
             const [request] = decodeReqResMessageSequence(data);
             assert.equal(request.procId, ProcId.ReadFile);
             const req = decodeReadFileReqValue(decodeCbor(request.payload!));
-            assert.equal(req.length, limit + 1);
-            let offset = 0;
+            assert.equal(req.length, undefined);
+            let offset = startOffset;
             for (const [i, bytes] of chunks.entries()) {
               input.enqueue(
                 encodeReqResMessage({
@@ -60,7 +59,6 @@ function transportFor(chunks: Uint8Array[], limit = executableLimit) {
 }
 
 test("Apps reads a PE across Blob batches without a size hint", async () => {
-  assert(executableLimit >= 256 * 1024 * 1024);
   const block = 64 * 1024;
   const parts = Array.from({ length: 65 }, (_, i) =>
     new Uint8Array(block).fill(i),
@@ -73,7 +71,6 @@ test("Apps reads a PE across Blob batches without a size hint", async () => {
   const { file, machine } = await readExecutable(
     transportFor(parts),
     path,
-    undefined,
     signal,
   );
   assert.equal(machine, peMachineAmd64);
@@ -84,17 +81,15 @@ test("Apps reads a PE across Blob batches without a size hint", async () => {
   }
 });
 
-test("Files rejects oversized metadata and Apps enforces the limit as bytes arrive", async () => {
+test("streaming a full image still rejects gaps and honors cancellation", async () => {
   await assert.rejects(
-    readExecutable({} as WebTransport, path, executableLimit + 1, signal),
-    /up to 384 MiB/,
+    readDaemonFile(transportFor([new Uint8Array(4)], 1), path, signal),
+    /download was incomplete/,
   );
-  const stream = (n: number) =>
-    transportFor([new Uint8Array(8), new Uint8Array(n)], 12);
-  const file = await readDaemonFile(stream(4), path, undefined, signal, 12);
-  assert.equal(file.size, 12);
+  const controller = new AbortController();
+  controller.abort();
   await assert.rejects(
-    readDaemonFile(stream(5), path, undefined, signal, 12),
-    /executable/,
+    readDaemonFile({} as WebTransport, path, controller.signal),
+    { name: "AbortError" },
   );
 });

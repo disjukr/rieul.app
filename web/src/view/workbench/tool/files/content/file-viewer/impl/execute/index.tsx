@@ -59,7 +59,6 @@ export default function ExecuteFileViewer() {
       focused={tab().focused()}
       path={image().path}
       name={image().name}
-      size={image().size}
       transport={transport()}
     />
   );
@@ -69,7 +68,6 @@ export function ExecuteViewer(props: {
   focused: boolean;
   path: string;
   name: string;
-  size?: number;
   args?: readonly string[];
   cwd?: string;
   packageFullName?: string;
@@ -106,7 +104,6 @@ export function ExecuteViewer(props: {
       webTransport: props.transport,
       path: props.path,
       name: props.name,
-      size: props.size,
       args: props.args,
       cwd: props.cwd,
       packageFullName: props.packageFullName,
@@ -116,7 +113,6 @@ export function ExecuteViewer(props: {
       webTransport,
       path: daemonPath,
       name: fileName,
-      size,
       args,
       cwd,
       packageFullName,
@@ -142,7 +138,7 @@ export function ExecuteViewer(props: {
         // Probe the same authenticated connection serving the PE, without
         // delaying the file download or requiring a registry RPC on older daemons.
         const [{ file, machine }, info] = await Promise.all([
-          readExecutable(transport, daemonPath, size, signal),
+          readExecutable(transport, daemonPath, signal),
           getDaemonInfo(transport).catch(() => undefined),
         ]);
         signal.throwIfAborted();

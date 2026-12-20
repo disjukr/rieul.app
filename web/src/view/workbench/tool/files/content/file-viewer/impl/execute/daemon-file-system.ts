@@ -645,8 +645,7 @@ export function daemonFileSystem({
             signal.throwIfAborted();
             const hostPath = await resolvePath(transport, normalized, false);
             if (!hostPath) return;
-            const download = () =>
-              readDaemonFile(transport, hostPath, undefined, signal, null);
+            const download = () => readDaemonFile(transport, hostPath, signal);
             return snapshots && snapshotCandidate.test(hostPath)
               ? await snapshots.read(transport, hostPath, download)
               : await download();

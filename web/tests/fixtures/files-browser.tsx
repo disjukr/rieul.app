@@ -66,7 +66,7 @@ const entries: FsEntry[] = [
           "HELLO.EXE",
           "sidecar.exe",
           "invalid.exe",
-          "oversized.exe",
+          "resized.exe",
           ...(withWatch ? ["watch.exe"] : []),
           ...(withRegistry ? ["registry.exe"] : []),
         ]
@@ -85,8 +85,8 @@ const entries: FsEntry[] = [
             ? sidecarProgram.length
             : name === "registry.exe"
               ? registryProgram.length
-              : name === "oversized.exe"
-                ? 385 * 1024 * 1024
+              : name === "resized.exe"
+                ? 2 ** 32 + 1 // Stale listing before the image was replaced.
                 : name.endsWith(".png")
                   ? png.length
                   : text.length,
@@ -422,7 +422,8 @@ const transport = {
             const row = entries.find(({ path }) => path === file);
             const content =
               sidecarFiles.get(file) ??
-              (file === daemonPath("HELLO.EXE")
+              (file === daemonPath("HELLO.EXE") ||
+              file === daemonPath("resized.exe")
                 ? executable
                 : row
                   ? text
@@ -446,8 +447,11 @@ const transport = {
               return;
             }
             readPaths.push(file.slice(home.length + 1).replaceAll("\\", "/"));
-            if (request.path === daemonPath("oversized.exe"))
-              throw new Error("Oversized executables must not be downloaded.");
+            if (
+              request.path === daemonPath("resized.exe") &&
+              request.length !== undefined
+            )
+              throw new Error("Expected a full executable stream.");
             const slice = content.subarray(
               request.offset ?? 0,
               request.length === undefined
