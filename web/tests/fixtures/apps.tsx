@@ -31,6 +31,7 @@ import {
   type DaemonInfoState,
 } from "../../src/state/rpc-session.ts";
 import View from "../../src/view/index.tsx";
+import type { ConnectionState } from "../../src/state/types.ts";
 import { rpcSessionStub } from "../helpers/rpc-session.ts";
 import { launchExecutable } from "./execute-launch-program.ts";
 import { executable } from "./execute-program.ts";
@@ -303,26 +304,51 @@ const transport = {
   },
 } as unknown as WebTransport;
 const old = new URLSearchParams(location.search).has("old");
+const initialInfo: DaemonInfoState = {
+  phase: "ready",
+  receivedAtMs: 0,
+  daemonInfo: {
+    instanceId: "fixture",
+    version: "fixture",
+    os: "windows",
+    supportedProcIds: old
+      ? []
+      : [
+          ProcId.ListApps,
+          ProcId.AddCustomApp,
+          ProcId.RemoveCustomApp,
+          ...(withLaunch ? [ProcId.ResolveAppLaunch] : []),
+        ],
+    startedAtMs: 0,
+    serverTimeMs: 0,
+  },
+};
+const [daemonInfo, setDaemonInfo] = createSignal<DaemonInfoState>(initialInfo);
+const [connection, setConnection] = createSignal<ConnectionState>({
+  phase: "reachable",
+});
+Object.assign(window, {
+  fixtureAppsOnline(online: boolean) {
+    setDaemonInfo(online ? initialInfo : { phase: "idle" });
+    setConnection(
+      online
+        ? { phase: "reachable" }
+        : {
+            phase: "offline",
+            recovery: {
+              since: Date.now(),
+              error: "Network offline",
+              attempt: 2,
+              retryAt: Date.now() + 5000,
+            },
+          },
+    );
+    if (online) system.name = "Recovered editor";
+  },
+});
 const session = rpcSessionStub({
-  daemonInfo: createSignal<DaemonInfoState>({
-    phase: "ready",
-    receivedAtMs: 0,
-    daemonInfo: {
-      instanceId: "fixture",
-      version: "fixture",
-      os: "windows",
-      supportedProcIds: old
-        ? []
-        : [
-            ProcId.ListApps,
-            ProcId.AddCustomApp,
-            ProcId.RemoveCustomApp,
-            ...(withLaunch ? [ProcId.ResolveAppLaunch] : []),
-          ],
-      startedAtMs: 0,
-      serverTimeMs: 0,
-    },
-  })[0],
+  daemonInfo,
+  connection,
   webTransport: async () => transport,
 });
 

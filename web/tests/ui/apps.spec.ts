@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 type AppsFixtureWindow = typeof window & {
   fixtureAppMethods: number[];
+  fixtureAppsOnline(online: boolean): void;
   fixtureAppLaunches: string[];
   fixtureCompleteCatalog(): void;
 };
@@ -87,6 +88,44 @@ test("launches Apps from the rail and manages custom metadata on a daemon withou
   await confirm.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(catalog.getByText("Portable app")).toHaveCount(0);
   await expect(catalog.getByText("System editor")).toBeVisible();
+});
+
+test("Apps retains the filtered catalog while offline and fetches a new snapshot on recovery", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/apps.html?launch");
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "Search apps" });
+  const online = (value: boolean) =>
+    page.evaluate(
+      (value) => (window as AppsFixtureWindow).fixtureAppsOnline(value),
+      value,
+    );
+  const catalog = page.getByRole("list", { name: "App catalog" });
+  await expect(catalog.getByText("System editor")).toBeVisible();
+  await search.fill("editor");
+  await online(false);
+  await expect(
+    catalog.getByRole("button", { name: "Run System editor" }),
+  ).toBeDisabled();
+  await expect(catalog.getByText("System editor")).toBeVisible();
+  await expect(search).toHaveValue("editor");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Reconnecting…" }),
+  ).toBeVisible();
+  await online(true);
+  await expect(
+    catalog.getByRole("button", { name: "Run Recovered editor" }),
+  ).toBeEnabled();
+  await expect(search).toHaveValue("editor");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Reconnecting…" }),
+  ).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () => (window as AppsFixtureWindow).fixtureAppMethods.length,
+    ),
+  ).toBe(2);
 });
 
 test("opens the Apps tab on an older daemon without invoking unsupported RPCs", async ({

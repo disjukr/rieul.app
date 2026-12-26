@@ -28,7 +28,11 @@ import {
   X,
 } from "../../../../solid/icons.tsx";
 import { machineBunja } from "../../../../state/machine-store.ts";
-import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
+import { recoveryOf } from "../../../../state/types.ts";
+import {
+  rpcSessionBunja,
+  type DaemonInfoState,
+} from "../../../../state/rpc-session.ts";
 import { workbenchTabBunja } from "../../../../state/workbench.ts";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { Button } from "../../../ui/button.tsx";
@@ -44,10 +48,15 @@ export function AppsTool() {
   const machines = useBunja(machineBunja);
   const selected = () => machines().machine();
   const info = () => session().daemonInfo();
+  const online = createMemo(() => info().phase === "ready");
+  const catalogInfo = createMemo((previous: DaemonInfoState | undefined) => {
+    const current = info();
+    return recoveryOf(session().connection()) && previous ? previous : current;
+  });
   const context = createMemo(
     () => {
       const machine = selected();
-      const daemon = info();
+      const daemon = catalogInfo();
       if (!machine || daemon.phase !== "ready") return undefined;
       const ids = daemon.daemonInfo.supportedProcIds;
       if (!ids.includes(ProcId.ListApps)) return undefined;
@@ -105,6 +114,7 @@ export function AppsTool() {
       >
         {(current) => (
           <AppsCatalog
+            online={online()}
             cacheKey={current.cacheKey}
             add={current.add}
             remove={current.remove}
@@ -122,6 +132,7 @@ export function AppsTool() {
 }
 
 function AppsCatalog(props: {
+  online: boolean;
   cacheKey: string;
   add: boolean;
   remove: boolean;
@@ -145,7 +156,8 @@ function AppsCatalog(props: {
   onCleanup(() => {
     alive = false;
   });
-  const current = () => alive && props.isCurrent();
+  let revision = 0;
+  const current = () => alive && props.isCurrent() && props.online;
 
   const visible = createMemo(() => {
     const query = filter().trim().toLocaleLowerCase();
@@ -157,27 +169,35 @@ function AppsCatalog(props: {
     );
   });
 
-  async function run(operation: (transport: WebTransport) => Promise<void>) {
+  async function run(
+    operation: (transport: WebTransport, valid: () => boolean) => Promise<void>,
+  ) {
     if (!current() || busy()) return;
+    const token = revision;
+    const valid = () => current() && token === revision;
     setBusy(true);
     setError(undefined);
     try {
       const transport = await props.transport();
-      if (current()) await operation(transport);
+      if (valid()) await operation(transport, valid);
     } catch (problem) {
-      if (current()) {
+      if (valid()) {
         setError(
           problem instanceof Error ? problem.message : "Apps request failed.",
         );
       }
     } finally {
-      if (current()) setBusy(false);
+      if (valid()) setBusy(false);
     }
   }
 
-  async function fetchApps(transport: WebTransport, afterMutation = false) {
+  async function fetchApps(
+    transport: WebTransport,
+    valid: () => boolean,
+    afterMutation = false,
+  ) {
     const result = await requestAppsCatalog(transport, cacheKey, afterMutation);
-    if (current()) saveApps(result.apps);
+    if (valid()) saveApps(result.apps);
   }
 
   function saveApps(next?: AppEntry[]) {
@@ -193,14 +213,19 @@ function AppsCatalog(props: {
     void run(fetchApps);
   }
   createEffect(
-    () => true,
-    () => queueMicrotask(refresh),
+    () => props.online,
+    (connected) => {
+      revision++;
+      setBusy(!connected);
+      if (connected) queueMicrotask(refresh);
+      else setPendingRemove(undefined);
+    },
   );
 
   function launch(app: AppEntry) {
-    void run(async (transport) => {
+    void run(async (transport, valid) => {
       const result = await resolveAppLaunch(transport, { appId: app.id });
-      if (!current()) return;
+      if (!valid()) return;
       if (result.type === "unsupported") {
         setError(result.reason);
         return;
@@ -210,26 +235,26 @@ function AppsCatalog(props: {
   }
 
   function register(request: AddCustomAppReq) {
-    void run(async (transport) => {
+    void run(async (transport, valid) => {
       const app = await addCustomApp(transport, request);
-      if (!current()) return;
+      if (!valid()) return;
       setShowForm(false);
       const previous = apps();
       if (previous)
         saveApps([...previous.filter((entry) => entry.id !== app.id), app]);
-      await fetchApps(transport, true);
+      await fetchApps(transport, valid, true);
     });
   }
 
   function remove() {
     const app = pendingRemove();
     if (!app || app.type !== "custom") return;
-    void run(async (transport) => {
+    void run(async (transport, valid) => {
       await removeCustomApp(transport, { id: app.id });
-      if (!current()) return;
+      if (!valid()) return;
       setPendingRemove(undefined);
       if (apps()) saveApps(apps()!.filter((entry) => entry.id !== app.id));
-      await fetchApps(transport, true);
+      await fetchApps(transport, valid, true);
     });
   }
 
