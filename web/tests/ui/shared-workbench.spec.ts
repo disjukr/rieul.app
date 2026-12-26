@@ -509,6 +509,9 @@ test.describe("phone touch controls", () => {
           }, destination),
         )
         .toBe(true);
+      // Lift at rest. Chromium 141 clears fling velocity after 80 ms of
+      // stationary contact. A fling can consume the next tap on Linux.
+      await page.waitForTimeout(100);
     }
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchEnd",
