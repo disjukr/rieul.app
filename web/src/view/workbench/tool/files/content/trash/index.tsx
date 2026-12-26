@@ -5,14 +5,15 @@ import { RotateCcw, Trash2 } from "../../../../../../solid/icons.tsx";
 import {
   purgeTrashItems,
   restoreTrashItems,
-  subscribeTrashItems,
 } from "../../../../../../protocol/generated/client.ts";
 import {
+  subscribeTrashItemsProc,
   type BulkMutationRes,
   type TrashItem,
   type TrashItemsTableEvent,
 } from "../../../../../../protocol/generated/rpc.ts";
 import { formatDate, formatSize } from "../../../../../../state/explorer.ts";
+import { subscribeRpc } from "../../../../../../state/rpc-recovery.ts";
 import { rpcSessionBunja } from "../../../../../../state/rpc-session.ts";
 import {
   clampFloatingMenuPosition,
@@ -60,20 +61,22 @@ export function TrashContent() {
   createEffect(
     () => ({ rpcSession: rpcSession() }),
     ({ rpcSession: currentRpcSession }) => {
-      let cancelled = false;
-      let iterator: AsyncGenerator<TrashItemsTableEvent> | undefined;
+      const controller = new AbortController();
       setState({ phase: "connecting", items: [], message: "Opening trash" });
       void (async () => {
         try {
-          const transport = await currentRpcSession.webTransport();
-          if (cancelled) return;
-          iterator = subscribeTrashItems(transport);
-          for await (const event of iterator) {
-            if (cancelled) break;
+          for await (const event of subscribeRpc(
+            currentRpcSession,
+            subscribeTrashItemsProc,
+            undefined,
+            controller.signal,
+          )) {
+            if (controller.signal.aborted) return;
             setState((current) => applyTrashItemsEvent(current.items, event));
+            if (event.type === "closed") return;
           }
         } catch (err) {
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             setState((current) => ({
               phase: "error",
               items: current.items,
@@ -82,10 +85,7 @@ export function TrashContent() {
           }
         }
       })();
-      return () => {
-        cancelled = true;
-        void iterator?.return(undefined);
-      };
+      return () => controller.abort();
     },
   );
   createEffect(

@@ -95,7 +95,6 @@ export function FilesTool() {
   const machine = () => machineState().machine();
   const isPaired = () => machineState().isPaired();
   const connectionPhase = createMemo(() => rpcSession().connection().phase);
-  const daemonInstanceId = () => rpcSession().daemonInstanceId();
   const tabState = useBunja(workbenchTabBunja);
   const tab = () => tabState().tab();
   const initialLocation = createMemo(
@@ -125,7 +124,6 @@ export function FilesTool() {
   const filesView = createMemo(() =>
     specialLocation() === "trash" ? "trash" : "browser",
   );
-  const lastDaemonInstanceIdRef = { current: untrack(daemonInstanceId) };
   const [entryMenu, setEntryMenu] = createSignal<EntryMenuState>();
   const [folderMenu, setFolderMenu] = createSignal<FolderMenuState>();
   const [propertiesEntry, setPropertiesEntry] = createSignal<FsEntry>();
@@ -201,18 +199,6 @@ export function FilesTool() {
       return () => {
         cancelled = true;
       };
-    },
-  );
-  createEffect(
-    () => ({ daemonInstanceId: daemonInstanceId(), explorer: explorer() }),
-    ({
-      daemonInstanceId: currentDaemonInstanceId,
-      explorer: currentExplorer,
-    }) => {
-      if (lastDaemonInstanceIdRef.current === currentDaemonInstanceId) return;
-      lastDaemonInstanceIdRef.current = currentDaemonInstanceId;
-      if (!currentDaemonInstanceId) return;
-      currentExplorer.refresh();
     },
   );
   createEffect(

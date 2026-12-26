@@ -8,18 +8,27 @@ import type { StreamState } from "../src/state/types.ts";
 import { after, test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { bunja, createBunjaStore, createReadScopeFn, override } from "bunja";
-import * as client from "../src/protocol/generated/client.ts";
+import * as client from "../src/protocol/client.ts";
 import { rpcSessionStub } from "./helpers/rpc-session.ts";
 let subscribe: (
   transport: WebTransport,
   path?: string,
 ) => AsyncGenerator<RootsTableEvent | DirectoryTableEvent>;
-mock.module("../src/protocol/generated/client.ts", {
+mock.module("../src/protocol/client.ts", {
   namedExports: {
     ...client,
-    subscribeRoots: (transport: WebTransport) => subscribe(transport),
-    subscribeDirectory: (transport: WebTransport, request: { path: string }) =>
-      subscribe(transport, request.path),
+    callServerStream: (
+      transport: WebTransport,
+      _proc: unknown,
+      request: { path: string } | undefined,
+      signal: AbortSignal,
+    ) => {
+      const iterator = subscribe(transport, request?.path);
+      signal.addEventListener("abort", () => void iterator.return(undefined), {
+        once: true,
+      });
+      return iterator;
+    },
   },
 });
 const {
@@ -459,7 +468,7 @@ test("directory navigation replaces only its stream and ignores an old moved eve
   stop();
   f.store.dispose();
 });
-test("active invalid credentials still clear pairing while cancelled errors cannot touch dependencies", async () => {
+test("credential errors in an explorer stream never clear pairing or close the shared session", async () => {
   for (const kind of ["roots", "directory"] as const) {
     const f = fixture(kind),
       owner = f.get(),
@@ -478,11 +487,11 @@ test("active invalid credentials still clear pairing while cancelled errors cann
       .at(-1)!
       .stream.fail(new RpcError("invalidCredentials", "current"));
     await flush();
-    assert.equal(f.invalidations(), 1);
-    assert.equal(f.machines().findMachine("a")!.clientSecret, undefined);
+    assert.equal(f.invalidations(), 0);
+    assert.equal(f.machines().findMachine("a")!.clientSecret, "fixture");
     assert.deepEqual((flushSolid(), owner.value.state()), {
       phase: "error",
-      message: "Pairing is no longer valid. Pair this machine again.",
+      message: "Access was rejected. Check this machine’s connection.",
     });
     off();
     stop();
@@ -533,4 +542,50 @@ test("navigation commands compose within one Solid update", () => {
   } finally {
     f.store.dispose();
   }
+});
+
+test("a lost directory stream renews at the same path without losing selection or undoing a later navigation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture("directory"),
+    owner = f.get(),
+    stop = owner.mount();
+  const off = createRoot((dispose) => {
+    createEffect(owner.value.rows, () => {});
+    return dispose;
+  });
+  t.after(() => {
+    off();
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  const navigation = f.navigation();
+  const selected = entry("selected");
+  f.channels[0].stream.send({ type: "snapshot", rows: [selected] });
+  await flush();
+  navigation.selectEntry(selected);
+  f.channels[0].stream.fail(new Error("stream interrupted"));
+  await flush();
+  assert.equal(navigation.selectedPath(), selected.path);
+  assert.equal(owner.value.rows()[0].name, "selected");
+  t.mock.timers.tick(500);
+  await flush();
+  assert.equal(f.channels.length, 2);
+  assert.equal(f.channels[1].path, "/first");
+  f.channels[1].stream.send({
+    type: "snapshot",
+    rows: [selected, entry("new")],
+  });
+  await flush();
+  assert.equal(navigation.selectedPath(), selected.path);
+  assert.equal(owner.value.rows().length, 2);
+  f.channels[1].stream.fail(new Error("another interruption"));
+  await flush();
+  navigation.navigate("/second");
+  await flush();
+  t.mock.timers.tick(10_000);
+  await flush();
+  assert.equal(f.channels.length, 3);
+  assert.equal(f.channels[2].path, "/second");
+  assert.equal(navigation.selectedPath(), undefined);
 });

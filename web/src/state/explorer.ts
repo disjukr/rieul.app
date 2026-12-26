@@ -8,11 +8,10 @@ import {
   type Setter,
 } from "solid-js";
 import { isInvalidCredentialsError } from "../protocol/client.ts";
+import { subscribeRpc } from "./rpc-recovery.ts";
 import {
-  subscribeDirectory,
-  subscribeRoots,
-} from "../protocol/generated/client.ts";
-import {
+  subscribeRootsProc,
+  subscribeDirectoryProc,
   type DirectorySubscriptionCloseReason,
   type DirectoryTableEvent,
   type FsEntry,
@@ -21,15 +20,15 @@ import {
   type RootsTableEvent,
 } from "../protocol/generated/rpc.ts";
 import { MachineIdScope } from "./machine-scopes.ts";
-import { machineBunja, machineStoreBunja } from "./machine-store.ts";
+import { machineBunja } from "./machine-store.ts";
 import { Machine } from "./machines.ts";
-import { rpcSessionBunja, type DaemonInfoState } from "./rpc-session.ts";
+import { rpcSessionBunja } from "./rpc-session.ts";
 import { StreamState } from "./types.ts";
 import { WorkbenchTabIdScope } from "./workbench-scopes.ts";
 
 export const trashLocationPath = "rieul://trash";
 const invalidPairingMessage =
-  "Pairing is no longer valid. Pair this machine again.";
+  "Access was rejected. Check this machine’s connection.";
 
 export type ExplorerSpecialLocation = "trash";
 
@@ -255,7 +254,6 @@ export const explorerRootsBunja = bunja(() => {
   bunja.use(MachineIdScope);
   bunja.use(WorkbenchTabIdScope);
   const machineState = bunja.use(explorerMachineBunja);
-  const machines = bunja.use(machineStoreBunja);
   const rpcSession = bunja.use(rpcSessionBunja);
   const refresh = bunja.use(explorerRefreshBunja);
   const [dataRows, setRoots] = createSignal<FsEntry[]>([]);
@@ -272,6 +270,7 @@ export const explorerRootsBunja = bunja(() => {
     [
       machineState.connectionKey(),
       machineState.isPaired() ? "paired" : "unpaired",
+      rpcSession.daemonInfo().phase === "error" ? "blocked" : "",
       refresh.refreshRevision(),
     ].join("\n"),
   );
@@ -297,54 +296,41 @@ export const explorerRootsBunja = bunja(() => {
           const activeMachine = untrack(machineState.machine);
           if (!activeMachine || !untrack(machineState.isPaired)) {
             setRoots([]);
-            const previous = untrack(rootsState);
-            if (
-              previous.phase === "error" &&
-              previous.message === invalidPairingMessage
-            )
-              return;
             setRootsState({ phase: "idle", message: "Roots idle" });
             return;
           }
-          let cancelled = false;
-          let iterator: AsyncGenerator<RootsTableEvent> | undefined;
-          const cancel = () => {
-            if (cancelled) return;
-            cancelled = true;
-            void iterator?.return(undefined);
-          };
+          const controller = new AbortController();
+          const cancel = () => controller.abort();
           cancelStream = cancel;
           setRootsState({ phase: "connecting", message: "Opening roots" });
           void (async () => {
             try {
-              const transport = await rpcSession.webTransport();
-              // Commit command intent before accepting a late network result.
-              flush();
-              if (cancelled || !alive) return;
-              iterator = subscribeRoots(transport);
-              for await (const event of iterator) {
+              for await (const event of subscribeRpc(
+                rpcSession,
+                subscribeRootsProc,
+                undefined,
+                controller.signal,
+                () =>
+                  setRootsState({
+                    phase: "connecting",
+                    message: "Reconnecting to roots…",
+                  }),
+              )) {
+                // Commit pending navigation before accepting a late event.
                 flush();
-                if (cancelled || !alive) break;
+                if (controller.signal.aborted || !alive) return;
                 applyRootsEvent(event, setRoots, setRootsState);
+                if (event.type === "closed") return;
               }
             } catch (error) {
               flush();
-              if (cancelled || !alive) return;
-              if (
-                handleInvalidCredentials(
-                  activeMachine,
-                  error,
-                  machines.clearMachineCredentials,
-                  rpcSession,
-                )
-              ) {
-                setRootsState({
-                  phase: "error",
-                  message: invalidPairingMessage,
-                });
-                return;
-              }
-              setRootsState({ phase: "error", message: errorMessage(error) });
+              if (controller.signal.aborted || !alive) return;
+              setRootsState({
+                phase: "error",
+                message: isInvalidCredentialsError(error)
+                  ? invalidPairingMessage
+                  : errorMessage(error),
+              });
             }
           })();
           return () => {
@@ -372,7 +358,6 @@ export const explorerDirectoryBunja = bunja(() => {
   bunja.use(MachineIdScope);
   bunja.use(WorkbenchTabIdScope);
   const machineState = bunja.use(explorerMachineBunja);
-  const machines = bunja.use(machineStoreBunja);
   const rpcSession = bunja.use(rpcSessionBunja);
   const refresh = bunja.use(explorerRefreshBunja);
   const navigation = bunja.use(explorerNavigationBunja);
@@ -390,6 +375,7 @@ export const explorerDirectoryBunja = bunja(() => {
     [
       machineState.connectionKey(),
       machineState.isPaired() ? "paired" : "unpaired",
+      rpcSession.daemonInfo().phase === "error" ? "blocked" : "",
       navigation.directoryPath() ?? "",
       refresh.refreshRevision(),
     ].join("\n"),
@@ -418,22 +404,11 @@ export const explorerDirectoryBunja = bunja(() => {
           const activeMachine = untrack(machineState.machine);
           const path = untrack(navigation.directoryPath);
           if (!activeMachine || !untrack(machineState.isPaired) || !path) {
-            const previous = untrack(directoryState);
-            if (
-              previous.phase === "error" &&
-              previous.message === invalidPairingMessage
-            )
-              return;
             setDirectoryState({ phase: "idle", message: "Directory idle" });
             return;
           }
-          let cancelled = false;
-          let iterator: AsyncGenerator<DirectoryTableEvent> | undefined;
-          const cancel = () => {
-            if (cancelled) return;
-            cancelled = true;
-            void iterator?.return(undefined);
-          };
+          const controller = new AbortController();
+          const cancel = () => controller.abort();
           cancelStream = cancel;
           setDirectoryState({
             phase: "connecting",
@@ -441,41 +416,36 @@ export const explorerDirectoryBunja = bunja(() => {
           });
           void (async () => {
             try {
-              const transport = await rpcSession.webTransport();
-              // Commit command intent before accepting a late network result.
-              flush();
-              if (cancelled || !alive) return;
-              iterator = subscribeDirectory(transport, { path });
-              for await (const event of iterator) {
+              for await (const event of subscribeRpc(
+                rpcSession,
+                subscribeDirectoryProc,
+                { path },
+                controller.signal,
+                () =>
+                  setDirectoryState({
+                    phase: "connecting",
+                    message: "Reconnecting to directory…",
+                  }),
+              )) {
+                // Commit pending navigation before accepting a late event.
                 flush();
-                if (cancelled || !alive) break;
+                if (controller.signal.aborted || !alive) return;
                 applyDirectoryEvent(
                   event,
                   setDirectoryRows,
                   setDirectoryState,
                   (path) => navigation.replaceWithMovedDirectory(path),
                 );
+                if (event.type === "closed") return;
               }
             } catch (error) {
               flush();
-              if (cancelled || !alive) return;
-              if (
-                handleInvalidCredentials(
-                  activeMachine,
-                  error,
-                  machines.clearMachineCredentials,
-                  rpcSession,
-                )
-              ) {
-                setDirectoryState({
-                  phase: "error",
-                  message: invalidPairingMessage,
-                });
-                return;
-              }
+              if (controller.signal.aborted || !alive) return;
               setDirectoryState({
                 phase: "error",
-                message: errorMessage(error),
+                message: isInvalidCredentialsError(error)
+                  ? invalidPairingMessage
+                  : errorMessage(error),
               });
             }
           })();
@@ -571,23 +541,6 @@ function explorerConnectionKey(machine?: Machine): string {
 function requireScopeValue(value: string | undefined, name: string): string {
   if (!value) throw new Error(`${name} is not provided.`);
   return value;
-}
-
-function handleInvalidCredentials(
-  machine: Machine,
-  err: unknown,
-  clearMachineCredentials: (machineId: string) => void,
-  session: { daemonInfo: () => DaemonInfoState; closeRpcSession: () => void },
-): boolean {
-  if (!isInvalidCredentialsError(err)) return false;
-  const info = session.daemonInfo();
-  // The shared controller already handled an opening-time rejection. Keep
-  // that state so a newly discovered cluster route can retry the connection.
-  if (info.phase !== "error" || !info.needsPairing) {
-    session.closeRpcSession();
-    clearMachineCredentials(machine.id);
-  }
-  return true;
 }
 
 function explorerNavigationStorageKey(
