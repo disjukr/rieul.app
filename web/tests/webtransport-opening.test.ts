@@ -6,6 +6,7 @@ for (const failure of [
   "ready rejection",
   "closed before ready",
   "timeout",
+  "extended timeout",
   "cancel",
 ] as const) {
   test(`opening transport handles ${failure} and closes the failed attempt`, async (t) => {
@@ -34,10 +35,12 @@ for (const failure of [
       else Reflect.deleteProperty(globalThis, "WebTransport");
     });
     const abort = new AbortController();
+    const readyTimeout = failure === "extended timeout" ? 120_000 : undefined;
     const result = openWebTransport(
       { id: "test", name: "fixture", baseUrl: "https://fixture.invalid" },
       undefined,
       abort.signal,
+      readyTimeout,
     );
     const rejected = assert.rejects(result);
     if (failure === "ready rejection") {
@@ -45,7 +48,12 @@ for (const failure of [
       closed.reject(new Error("refused"));
     }
     if (failure === "closed before ready") closed.resolve({});
-    if (failure === "timeout") t.mock.timers.tick(10_000);
+    if (failure === "timeout" || failure === "extended timeout") {
+      t.mock.timers.tick((readyTimeout ?? 10_000) - 1);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(closes, 0);
+      t.mock.timers.tick(1);
+    }
     if (failure === "cancel") abort.abort();
     await rejected;
     assert.equal(closes, 1);

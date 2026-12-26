@@ -87,6 +87,8 @@ async function readOwnPairingLabel(transport: WebTransport, clientId: string) {
 }
 
 const CLIENT_CREDENTIAL_RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const RPC_SETUP_TIMEOUT_MS = 10_000;
+const RECOVERY_TRANSPORT_TIMEOUT_MS = 120_000;
 const DATAGRAM_PING_INTERVAL_MS = 5000;
 const DATAGRAM_PING_TIMEOUT_MS = 5000;
 interface DatagramRuntime {
@@ -437,7 +439,9 @@ function createRpcSessionController(
   }
   function scheduleRetry(error: unknown) {
     if (closed || paused || retryTimer !== undefined) return;
-    const ceiling = Math.min(10_000, 500 * 2 ** Math.min(retryCount++, 5));
+    // Repeated failed handshakes can delay other machines in the same page.
+    // Keep the first retries fast, then give long outages more breathing room.
+    const ceiling = Math.min(60_000, 500 * 2 ** Math.min(retryCount++, 7));
     const delay = ceiling * (0.5 + Math.random() * 0.5);
     const since = (lostAt ??= Date.now());
     const recovery = {
@@ -639,15 +643,39 @@ function createRpcSessionController(
     const generation = sessionGeneration;
     const controller = new AbortController();
     attempt = controller;
-    // Cover authentication, renewal and the first daemon snapshot, even if pongs keep arriving.
-    const deadline = setTimeout(
-      () => controller.abort(new Error("RPC connection timed out")),
-      10_000,
-    );
-    const session = untilAborted(
-      openRpcSession(machine, generation, controller.signal, localPairing),
+    // A browser can queue WebTransport handshakes for longer than our setup
+    // timeout. Canceling a queued retry puts this machine back at the end.
+    const recovering = lostAt !== undefined && !localPairing;
+    const startDeadline = () =>
+      setTimeout(
+        () => controller.abort(new Error("RPC connection timed out")),
+        RPC_SETUP_TIMEOUT_MS,
+      );
+    let deadline = recovering ? undefined : startDeadline();
+    const openingTransport = openWebTransport(
+      machine,
+      undefined,
       controller.signal,
-    ).finally(() => clearTimeout(deadline));
+      recovering ? RECOVERY_TRANSPORT_TIMEOUT_MS : undefined,
+    ).then((transport) => {
+      if (controller.signal.aborted) {
+        closeProtocolWebTransport(transport);
+        controller.signal.throwIfAborted();
+      }
+      // Authentication, renewal and the first snapshot still have a short
+      // deadline, even if pongs keep arriving.
+      if (recovering) deadline = startDeadline();
+      return initializeRpcSession(
+        transport,
+        machine,
+        generation,
+        controller.signal,
+        localPairing,
+      );
+    });
+    const session = untilAborted(openingTransport, controller.signal).finally(
+      () => clearTimeout(deadline),
+    );
     rpcSession = session;
     session.catch((error) => {
       if (rpcSession === session) loseSession(generation, error);
@@ -666,14 +694,15 @@ function createRpcSessionController(
     session.signal.throwIfAborted();
     return session;
   }
-  async function openRpcSession(
+  async function initializeRpcSession(
+    transport: WebTransport,
     machine: Machine,
     generation: number,
     signal: AbortSignal,
     localPairing: boolean,
   ): Promise<ManagedRpcSession> {
     const session = manageRpcSession(
-      await openWebTransport(machine, undefined, signal),
+      transport,
       generation,
       signal,
       (rttMs) => {

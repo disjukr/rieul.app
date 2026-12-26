@@ -740,6 +740,91 @@ for (const loss of ["close", "error", "half-open"] as const) {
   });
 }
 
+test("a queued WebTransport recovery keeps its place past the initial connection deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.method(Math, "random", () => 0);
+  const initial = observableTransport();
+  const next = observableTransport();
+  const ready = Promise.withResolvers<void>();
+  let opens = 0;
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "WebTransport");
+  Object.defineProperty(globalThis, "WebTransport", {
+    configurable: true,
+    value: class {
+      constructor() {
+        return ++opens === 1
+          ? Object.assign(initial.remote, { ready: Promise.resolve() })
+          : Object.assign(next.remote, { ready: ready.promise });
+      }
+    },
+  });
+  open = protocol.openWebTransport;
+  getInfo = async (transport) =>
+    info(transport === initial.remote ? "old" : "new");
+  const f = fixture(),
+    entry = f.store.get(rpcSessionBunja, f.read),
+    stop = entry.mount();
+  t.after(() => {
+    stop();
+    f.store.dispose();
+    if (previous) Object.defineProperty(globalThis, "WebTransport", previous);
+    else Reflect.deleteProperty(globalThis, "WebTransport");
+  });
+  await flush();
+  assert.equal(entry.value.daemonInstanceId(), "old");
+  initial.closed.resolve();
+  await flush();
+  t.mock.timers.tick(250);
+  await flush();
+  t.mock.timers.tick(35_000);
+  await flush();
+  assert.equal(entry.value.connection().phase, "offline");
+  assert.equal(next.closeCount(), 0);
+  entry.value.reconnect();
+  await flush();
+  assert.equal(opens, 2);
+  ready.resolve();
+  await flush();
+  assert.equal(entry.value.daemonInstanceId(), "new");
+  assert.equal(entry.value.connection().phase, "reachable");
+});
+
+test("a recovery still times out a stalled snapshot ten seconds after transport readiness", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.method(Math, "random", () => 0);
+  const remote = observableTransport();
+  const queued = Promise.withResolvers<WebTransport>();
+  let attempts = 0;
+  open = async () => {
+    if (++attempts === 1) throw new Error("offline");
+    return queued.promise;
+  };
+  getInfo = () => new Promise(() => {});
+  const f = fixture(),
+    entry = f.store.get(rpcSessionBunja, f.read),
+    stop = entry.mount();
+  t.after(() => {
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  t.mock.timers.tick(250);
+  await flush();
+  t.mock.timers.tick(35_000);
+  queued.resolve(remote.remote);
+  await flush();
+  for (let i = 0; i < 2; i++) {
+    remote.pong(remote.pings.at(-1)!);
+    await flush();
+    t.mock.timers.tick(5000);
+    await flush();
+  }
+  assert.equal(remote.closeCount(), 1);
+  const state = entry.value.connection();
+  assert.ok(state.phase === "offline");
+  assert.equal(state.recovery?.error, "RPC connection timed out");
+});
+
 test("failed opening retries with capped jittered backoff; manual disconnect cancels retry", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   t.mock.method(Math, "random", () => 0);
@@ -756,7 +841,8 @@ test("failed opening retries with capped jittered backoff; manual disconnect can
     f.store.dispose();
   });
   await flush();
-  for (const delay of [250, 500, 1000, 2000, 4000, 5000, 5000]) {
+  const delays = [250, 500, 1000, 2000, 4000, 8000, 16000, 30000, 30000];
+  for (const delay of delays) {
     const before = opens;
     t.mock.timers.tick(delay - 1);
     await flush();
@@ -768,10 +854,10 @@ test("failed opening retries with capped jittered backoff; manual disconnect can
   entry.value.closeRpcSession();
   t.mock.timers.tick(60000);
   await flush();
-  assert.equal(opens, 8);
+  assert.equal(opens, delays.length + 1);
   entry.value.reconnect();
   await flush();
-  assert.equal(opens, 9);
+  assert.equal(opens, delays.length + 2);
 });
 
 test("hung renewal with healthy datagrams has a bounded attempt and cannot leak a late session", async (t) => {

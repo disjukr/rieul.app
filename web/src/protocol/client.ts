@@ -36,6 +36,7 @@ export async function openWebTransport(
   machine: Machine,
   path = "/rieul/rpc",
   signal?: AbortSignal,
+  readyTimeoutMs = CONNECT_TIMEOUT_MS,
 ): Promise<WebTransport> {
   signal?.throwIfAborted();
   const transport = new WebTransport(
@@ -57,7 +58,7 @@ export async function openWebTransport(
   try {
     await withTimeout(
       Promise.race([transport.ready, ended, aborted]),
-      CONNECT_TIMEOUT_MS,
+      readyTimeoutMs,
       "WebTransport connection",
     );
   } catch (err) {
