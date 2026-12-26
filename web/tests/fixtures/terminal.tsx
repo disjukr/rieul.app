@@ -20,6 +20,7 @@ import {
   decodeTakeTerminalControlReqValue,
   decodeWriteTerminalInputReqValue,
   encodeTakeTerminalControlResValue,
+  encodeAttachTerminalSessionErrorValue,
   encodeTerminalSessionInfoValue,
   encodeTerminalEventValue,
   ProcId,
@@ -29,6 +30,7 @@ import {
   decodeReqResMessageSequence,
   encodeReqResMessageSequence,
   ReqResMessageKind,
+  RpcErrorKind,
 } from "../../src/protocol/wire.ts";
 import { rpcSessionStub } from "../helpers/rpc-session.ts";
 
@@ -91,6 +93,31 @@ Object.assign(window, {
 });
 const lateCreate = new URLSearchParams(location.search).has("late-create");
 const resume = new URLSearchParams(location.search).has("resume");
+let connection = new AbortController();
+let generation = 1;
+let reconnect: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+const [instanceId, setInstanceId] = createSignal<string | undefined>("daemon");
+let missing = false;
+let loseCreateReply: (() => void) | undefined;
+Object.assign(window, {
+  terminalConnectionFixture: {
+    disconnect() {
+      reconnect = Promise.withResolvers<void>();
+      setInstanceId(undefined);
+      connection.abort();
+      loseCreateReply?.();
+      loseCreateReply = undefined;
+    },
+    restore(restarted = false) {
+      missing = restarted;
+      connection = new AbortController();
+      generation++;
+      setInstanceId(restarted ? "new-daemon" : "daemon");
+      reconnect?.resolve();
+      reconnect = undefined;
+    },
+  },
+});
 const resumeCursors: Array<number | undefined> = [];
 Object.assign(window, { terminalResumeCursors: resumeCursors });
 let sendResumeEvent = (
@@ -152,7 +179,10 @@ const transport = {
             throw new Error("Unexpected request kind");
           if (request.procId === ProcId.CreateTerminalSession) {
             rpcMetrics.creates++;
+            loseCreateReply = () =>
+              response.error(new Error("Lost launch reply"));
             completeCreate = () => {
+              loseCreateReply = undefined;
               response.enqueue(
                 encodeReqResMessageSequence([
                   {
@@ -180,6 +210,24 @@ const transport = {
                 decodeCbor(request.payload),
               );
               resumeCursors.push(attach.afterSeq);
+              if (missing) {
+                response.enqueue(
+                  encodeReqResMessageSequence([
+                    {
+                      kind: ReqResMessageKind.ResponseStreamErrorEnd,
+                      errorKind: RpcErrorKind.Method,
+                      error: encodeCbor(
+                        encodeAttachTerminalSessionErrorValue({
+                          type: "notFound",
+                          message: "gone",
+                        }),
+                      ),
+                    },
+                  ]),
+                );
+                response.close();
+                return;
+              }
               if (!attach.screenSnapshots)
                 throw new Error("Snapshots not requested");
             }
@@ -333,7 +381,12 @@ const overrides = [
     rpcSessionStub(
       lateCreate || resume || controlFixture || startupQuery
         ? {
-            daemonInstanceId: createSignal<string | undefined>("daemon")[0],
+            daemonInstanceId: instanceId,
+            async waitForConnection(signal) {
+              await reconnect?.promise;
+              signal.throwIfAborted();
+              return { transport, generation, signal: connection.signal };
+            },
             webTransport: async () => {
               const wait = heldTransport;
               if (wait) {

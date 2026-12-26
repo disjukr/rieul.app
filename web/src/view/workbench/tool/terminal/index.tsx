@@ -28,7 +28,7 @@ import {
   terminalAttachControl,
   type TerminalAttachControl,
 } from "./attach-control.ts";
-import { callServerStream, RpcError } from "../../../../protocol/client.ts";
+import { RpcError } from "../../../../protocol/client.ts";
 import { attachTerminalSessionProc } from "../../../../protocol/generated/rpc.ts";
 import type {
   WriteTerminalInputReq,
@@ -41,6 +41,7 @@ import type {
 import { machineModalBunja } from "../../../../state/machine-modal.ts";
 import { machineBunja } from "../../../../state/machine-store.ts";
 import type { Machine } from "../../../../state/machines.ts";
+import { retryAfter, snapshotStream } from "../../../../state/rpc-recovery.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import {
   workbenchTabBunja,
@@ -96,6 +97,10 @@ export function TerminalTool() {
   const machine = () => machineState().machine();
   const isPaired = () => machineState().isPaired();
   const daemonInstanceId = () => rpcSession().daemonInstanceId();
+  const needsPairing = createMemo(() => {
+    const info = rpcSession().daemonInfo();
+    return info.phase === "error" && info.needsPairing;
+  });
   const tab = () => tabState().tab();
   const focused = () => tabState().focused();
   const [hostElement, setHostElement] = createSignal<HTMLDivElement>();
@@ -128,6 +133,9 @@ export function TerminalTool() {
     current: undefined as string | undefined,
   };
   const terminalSessionFinishedRef = { current: false };
+  // Losing the reply to CreateTerminalSession is ambiguous. Only a user action
+  // may start another shell once this tab has submitted its launch.
+  let launchSubmitted = false;
   const xtermReadyPromiseRef = {
     current: undefined as Promise<TerminalRuntime | undefined> | undefined,
   };
@@ -327,6 +335,14 @@ export function TerminalTool() {
       return;
     }
     const currentTab = untrack(tab);
+    if (!currentTab?.terminalSessionId && launchSubmitted) {
+      setStatus({
+        phase: "error",
+        message:
+          "Could not confirm terminal creation. Check the daemon’s sessions before starting another.",
+      });
+      return;
+    }
     void openTerminal({
       cwd: currentTab?.terminalLastKnownCwd,
       existingSessionId: currentTab?.terminalSessionId,
@@ -355,7 +371,6 @@ export function TerminalTool() {
     terminalSessionFinishedRef.current = false;
     persistedSessionSnapshotKeyRef.current = undefined;
     setSessionInfo(undefined);
-    resetTerminalIfReady();
     try {
       if (options.existingSessionId) {
         terminalSessionIdRef.current = options.existingSessionId;
@@ -363,6 +378,7 @@ export function TerminalTool() {
         await attachTerminal(options.existingSessionId, generation);
         return;
       }
+      resetTerminalIfReady();
       setStatus({ phase: "waiting", message: "Waiting for terminal" });
       if (!options.launch?.command) {
         setStatus({
@@ -378,6 +394,8 @@ export function TerminalTool() {
       const transportPromise = rpc.webTransport();
       const runtimePromise = terminalRuntime();
       const transport = await transportPromise;
+      if (generationRef.current !== generation) return;
+      launchSubmitted = true;
       const session = await createTerminalSession(transport, {
         cols: size.cols,
         cwd: options.cwd,
@@ -400,15 +418,16 @@ export function TerminalTool() {
       await attachTerminal(session.terminalSessionId, generation, 0);
     } catch (err) {
       if (generationRef.current !== generation) return;
-      if (options.existingSessionId && isTerminalSessionNotFoundError(err)) {
-        clearTerminalSessionReference();
-        setStatus({
-          phase: "missing",
-          message: "The daemon no longer has this terminal session.",
-        });
-        return;
-      }
-      setStatus({ phase: "error", message: errorMessage(err) });
+      const ambiguousLaunch =
+        launchSubmitted &&
+        !terminalSessionIdRef.current &&
+        !(err instanceof RpcError);
+      setStatus({
+        phase: "error",
+        message: ambiguousLaunch
+          ? "Could not confirm terminal creation. Check the daemon’s sessions before starting another."
+          : errorMessage(err),
+      });
     }
   }
   async function attachTerminal(
@@ -432,16 +451,35 @@ export function TerminalTool() {
     if (!runtime || !current()) return;
     let retries = 0;
     let initialCursor = initialAfterSeq;
+    let replacingOutput = initialCursor === undefined;
     while (current() && !terminalSessionFinishedRef.current) {
       const attempt = new AbortController();
-      try {
-        const transport = await session.webTransport();
+      let lifetime: AbortSignal | undefined;
+      const releaseInput = () => {
         if (!current()) return;
+        stopTerminalInput();
+        attachIdRef.current = undefined;
+        primaryAttachIdRef.current = undefined;
+        attachControlRef.current = undefined;
+        takeControlPromiseRef.current = undefined;
+        deferredResizeRef.current = undefined;
+      };
+      try {
+        const connection = await session.waitForConnection(controller.signal);
+        if (!current()) return;
+        lifetime = connection.signal;
+        lifetime.addEventListener("abort", releaseInput, { once: true });
+        const transport = connection.transport;
+        const live = AbortSignal.any([
+          controller.signal,
+          attempt.signal,
+          lifetime,
+        ]);
         const requestControl = activeRef.current;
         const size = requestControl
           ? terminalSize(runtime.terminal)
           : (sessionInfo() ?? terminalDimensions());
-        for await (const event of callServerStream(
+        for await (const event of snapshotStream(
           transport,
           attachTerminalSessionProc,
           {
@@ -452,10 +490,17 @@ export function TerminalTool() {
             screenSnapshots: true,
             requestControl: requestControl || undefined,
           },
-          AbortSignal.any([controller.signal, attempt.signal]),
+          live,
         )) {
           if (!current()) return;
-          if (event.type === "attached") retries = 0;
+          if (live.aborted) break;
+          if (event.type === "attached") {
+            retries = 0;
+            // Keep scrollback while checking whether a restarted daemon
+            // still knows this session. Only clear it for a confirmed replay.
+            if (replacingOutput) resetTerminalIfReady();
+            replacingOutput = false;
+          }
           if (event.type === "historyGap" && event.reconnect) {
             initialCursor = undefined;
             latestSeqRef.current = undefined;
@@ -466,33 +511,35 @@ export function TerminalTool() {
         }
       } catch (err) {
         if (!current()) return;
-        if (isTerminalSessionNotFoundError(err)) {
-          clearTerminalSessionReference();
+        if (!lifetime?.aborted && isTerminalSessionNotFoundError(err)) {
+          // Retain the missing id so a later daemon restart or reload cannot
+          // silently launch a replacement shell.
+          terminalSessionFinishedRef.current = true;
           setStatus({
             phase: "missing",
             message: "The daemon no longer has this terminal session.",
           });
           return;
         }
-        if (err instanceof RpcError) throw err;
+        if (!lifetime?.aborted && (err instanceof RpcError || !lifetime))
+          throw err;
       } finally {
+        lifetime?.removeEventListener("abort", releaseInput);
         attempt.abort();
-        if (current()) {
-          stopTerminalInput();
-          attachIdRef.current = undefined;
-          primaryAttachIdRef.current = undefined;
-          attachControlRef.current = undefined;
-          takeControlPromiseRef.current = undefined;
-          deferredResizeRef.current = undefined;
-        }
+        releaseInput();
       }
       if (!current() || terminalSessionFinishedRef.current) return;
       suppressReplayGeneratedInputRef.current =
         initialCursor === undefined || latestSeqRef.current !== undefined;
       setStatus({ phase: "waiting", message: "Reconnecting to terminal…" });
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.min(250 * 2 ** Math.min(retries++, 4), 4000)),
-      );
+      if (!lifetime?.aborted) {
+        await retryAfter(
+          Math.min(250 * 2 ** Math.min(retries++, 4), 4000),
+          lifetime
+            ? AbortSignal.any([controller.signal, lifetime])
+            : controller.signal,
+        ).catch(() => {});
+      }
     }
   }
   async function terminalRuntime(): Promise<TerminalRuntime | undefined> {
@@ -639,7 +686,7 @@ export function TerminalTool() {
         replayOutputUntilSeqRef.current = undefined;
         suppressReplayGeneratedInputRef.current = false;
         replayWriteDepthRef.current = 0;
-        clearTerminalSessionReference();
+        // Keep the old ID on the tab. Only an explicit restart can create a new PTY.
         setStatus({
           phase: "closed",
           message: terminalSessionClosedMessage(event.reason),
@@ -957,6 +1004,7 @@ export function TerminalTool() {
       }
     }
     clearTerminalSessionReference();
+    launchSubmitted = false;
     void openTerminal({
       cwd,
       launch,
@@ -1004,8 +1052,17 @@ export function TerminalTool() {
             {status().phase === "waiting" ? (
               <div {...styles.terminalWaitingNotice()}>
                 <div>
-                  <Loader2 size={16} className={styles.loader2().class} />
-                  <span>{status().message}</span>
+                  {needsPairing() ? (
+                    <>
+                      <KeyRound size={16} />
+                      <span>Pairing required</span>
+                    </>
+                  ) : (
+                    <>
+                      <Loader2 size={16} className={styles.loader2().class} />
+                      <span>{status().message}</span>
+                    </>
+                  )}
                 </div>
               </div>
             ) : null}
@@ -1086,7 +1143,7 @@ function terminalNoticeFromState(
   if (status.phase === "missing") {
     return {
       actionLabel: "Start new terminal session",
-      presentation: "overlay",
+      presentation: "banner",
       title: "Terminal session closed",
       message: status.message,
     };

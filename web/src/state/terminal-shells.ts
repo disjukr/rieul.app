@@ -8,7 +8,8 @@ import {
   untrack,
 } from "solid-js";
 import { bunja } from "bunja";
-import { subscribeAvailableShells } from "../protocol/generated/client.ts";
+import { subscribeRpc } from "./rpc-recovery.ts";
+import { subscribeAvailableShellsProc } from "../protocol/generated/rpc.ts";
 import type {
   AvailableShellInfo,
   AvailableShellsTableEvent,
@@ -42,19 +43,17 @@ export const terminalShellsBunja = bunja(() => {
       setTerminalShells([]);
       const machine = untrack(machines.machine);
       if (!machine || !untrack(machines.isPaired)) return;
-      let cancelled = false;
-      let iterator: AsyncGenerator<AvailableShellsTableEvent> | undefined;
-      stopCurrent = () => {
-        cancelled = true;
-        void iterator?.return(undefined).catch(() => {});
-      };
+      const controller = new AbortController();
+      stopCurrent = () => controller.abort();
       void (async () => {
         try {
-          const transport = await rpcSession.webTransport();
-          if (cancelled) return;
-          iterator = subscribeAvailableShells(transport);
-          for await (const event of iterator) {
-            if (cancelled) break;
+          for await (const event of subscribeRpc(
+            rpcSession,
+            subscribeAvailableShellsProc,
+            undefined,
+            controller.signal,
+          )) {
+            if (controller.signal.aborted) return;
             if (event.type === "snapshot") {
               setTerminalShells(event.rows);
             } else {
@@ -62,7 +61,7 @@ export const terminalShellsBunja = bunja(() => {
             }
           }
         } catch {
-          if (!cancelled) setTerminalShells([]);
+          if (!controller.signal.aborted) setTerminalShells([]);
         }
       })();
     }

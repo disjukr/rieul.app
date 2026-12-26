@@ -162,8 +162,8 @@ test("shell consumers share per machine, ignore selection and release only the f
   assert.equal(f.streams[1].returns(), 1);
   stopA();
   assert.equal(f.streams[0].returns(), 0);
-  stopB();
   f.streams[0].send({ type: "snapshot", rows: [row("late")] });
+  stopB();
   await flush();
   assert.equal(f.streams[0].returns(), 1);
   assert.deepEqual((flushSolid(), a.value.terminalShells()), [row("sh")]);
@@ -187,7 +187,11 @@ test("pairing and daemon replacement reject late events/errors; pending transpor
     clientCredentialExpiresAtUnix: 100,
   });
   await flush();
-  f.streams[0].send({ type: "snapshot", rows: [row("stale")] });
+  assert.equal(
+    f.streams[0].returns(),
+    1,
+    "unpairing cancels a quiet stream immediately",
+  );
   f.streams[1].send({ type: "snapshot", rows: [row("new")] });
   await flush();
   assert.deepEqual((flushSolid(), a.value.terminalShells()), [row("new")]);

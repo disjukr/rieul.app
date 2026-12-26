@@ -18,7 +18,7 @@ export class Terminal {
     } };
   }
   attachCustomKeyEventHandler() {}
-  reset() { this.output = ""; }
+  reset() { this.output = ""; window.terminalFixtureOutput = ""; }
   resize(cols, rows) { this.cols = cols; this.rows = rows; }
   write(bytes, callback) {
     this.output = (this.output || "") + new TextDecoder().decode(bytes);
@@ -217,6 +217,35 @@ test("late terminal creation after unmount closes the orphan session without upd
   expect(errors).toEqual([]);
 });
 
+test("losing a terminal creation reply never automatically starts a second shell", async ({
+  page,
+}) => {
+  await fixture(page, false, "?late-create");
+  const rpc = () =>
+    page.evaluate(() => Reflect.get(window, "terminalRpcFixture"));
+  await page.getByRole("button", { name: "Select paired machine" }).click();
+  await expect.poll(rpc).toMatchObject({ creates: 1 });
+  await page.evaluate(() =>
+    Reflect.get(window, "terminalConnectionFixture").disconnect(),
+  );
+  const notice = page.getByText(/Could not confirm terminal creation/);
+  await expect(notice).toBeVisible();
+  await page.evaluate(() =>
+    Reflect.get(window, "terminalConnectionFixture").restore(true),
+  );
+  await expect(notice).toBeVisible();
+  expect(await rpc()).toEqual({
+    creates: 1,
+    closes: 0,
+    tabWrites: 0,
+    attaches: 0,
+  });
+  await page
+    .getByRole("button", { name: "Start new terminal session" })
+    .click();
+  await expect.poll(rpc).toMatchObject({ creates: 2 });
+});
+
 test("terminal session persistence and title updates do not restart the current attachment", async ({
   page,
 }) => {
@@ -344,6 +373,95 @@ test("reattach uses the applied sequence and live lag requests a fresh screen", 
   await page.getByRole("button", { name: "Lag terminal" }).click();
   await expect.poll(cursors).toEqual([undefined, 6, undefined]);
   expect(warnings).toEqual([]);
+});
+
+test("machine recovery resumes from applied bytes and preserves scrollback when the daemon loses a session", async ({
+  page,
+}) => {
+  await fixture(page, false, "?resume");
+  await page.getByRole("button", { name: "Select paired machine" }).click();
+  const cursors = () =>
+    page.evaluate(() => Reflect.get(window, "terminalResumeCursors"));
+  const output = () =>
+    page.evaluate(() => Reflect.get(window, "terminalFixtureOutput"));
+  const rpc = () =>
+    page.evaluate(() => Reflect.get(window, "terminalRpcFixture"));
+  await expect.poll(cursors).toEqual([undefined]);
+  await page.getByRole("button", { name: "Send snapshot" }).click();
+  await expect.poll(output).toEqual("S");
+  const disconnect = () =>
+    page.evaluate(() =>
+      Reflect.get(window, "terminalConnectionFixture").disconnect(),
+    );
+  const restore = (restarted = false) =>
+    page.evaluate(
+      (restarted) =>
+        Reflect.get(window, "terminalConnectionFixture").restore(restarted),
+      restarted,
+    );
+  const waiting = page.getByText("Reconnecting to terminal…");
+  await disconnect();
+  await expect(waiting).toBeVisible();
+  expect(await output()).toBe("S");
+  await restore();
+  await expect.poll(cursors).toEqual([undefined, 5]);
+  await expect(waiting).toHaveCount(0);
+  await page.getByRole("button", { name: "Send output" }).click();
+  await expect.poll(output).toEqual("SR");
+  await disconnect();
+  await expect(waiting).toBeVisible();
+  await restore(true);
+  await expect(
+    page.getByText("The daemon no longer has this terminal session."),
+  ).toBeVisible();
+  expect(await output()).toBe("SR");
+  expect((await metrics(page)).opened).toBe(1);
+  expect(await rpc()).toMatchObject({ creates: 0, closes: 0, tabWrites: 0 });
+  await page
+    .getByRole("button", { name: "Start new terminal session" })
+    .click();
+  await expect.poll(rpc).toMatchObject({ creates: 1 });
+});
+
+test("keystrokes during a machine outage do not reach the next attachment", async ({
+  page,
+}) => {
+  await controlFixture(page);
+  await page.evaluate(() =>
+    Reflect.get(window, "terminalControlFixture").completeAttach("granted"),
+  );
+  await expect(page.getByText("Waiting for terminal")).toHaveCount(0);
+  await page.evaluate(() => {
+    Reflect.get(window, "terminalConnectionFixture").disconnect();
+    Reflect.get(window, "terminalFixtureKey")("offline");
+  });
+  await expect(page.getByText("Reconnecting to terminal…")).toBeVisible();
+  await page.evaluate(() =>
+    Reflect.get(window, "terminalConnectionFixture").restore(),
+  );
+  const requests = () =>
+    page.evaluate(() =>
+      Reflect.get(window, "terminalControlFixture").inputRequests.map(
+        (item: { type: string }) => item.type,
+      ),
+    );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          Reflect.get(window, "terminalControlFixture").attachRequests.length,
+      ),
+    )
+    .toBe(2);
+  await page.evaluate(() =>
+    Reflect.get(window, "terminalControlFixture").completeAttach("granted"),
+  );
+  await expect(page.getByText("Reconnecting to terminal…")).toHaveCount(0);
+  expect(await requests()).toEqual([]);
+  await page.evaluate(() => Reflect.get(window, "terminalFixtureKey")("on"));
+  await expect
+    .poll(requests)
+    .toEqual(["writeTerminalInputStart", "writeTerminalInputChunk"]);
 });
 
 interface TerminalControlFixture {
