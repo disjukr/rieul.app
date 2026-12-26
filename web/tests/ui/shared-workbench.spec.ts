@@ -468,7 +468,7 @@ test.describe("phone touch controls", () => {
     page: Page,
     handle: Locator,
     destination: { x: number; y: number },
-    longPress = false,
+    action: "move" | "resize",
   ) {
     const bounds = (await handle.boundingBox())!;
     const x = bounds.x + bounds.width / 2,
@@ -478,7 +478,7 @@ test.describe("phone touch controls", () => {
       type: "touchStart",
       touchPoints: [{ x, y }],
     });
-    if (longPress)
+    if (action === "move")
       await expect(page.locator("body")).toHaveClass(
         /workbench-tab-dnd-active/,
       );
@@ -492,6 +492,23 @@ test.describe("phone touch controls", () => {
           },
         ],
       });
+    }
+    if (action === "resize") {
+      // Keep the finger down until the divider has followed the final move.
+      // Its last position also determines the compact header layout.
+      await expect
+        .poll(() =>
+          handle.evaluate((element, { x, y }) => {
+            const rect = element.getBoundingClientRect();
+            return (
+              rect.left <= x &&
+              x < rect.right &&
+              rect.top <= y &&
+              y < rect.bottom
+            );
+          }, destination),
+        )
+        .toBe(true);
     }
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchEnd",
@@ -514,7 +531,7 @@ test.describe("phone touch controls", () => {
       page,
       button(right, "Move pane"),
       { x: before.x + before.width / 2, y: before.y + before.height - 24 },
-      true,
+      "move",
     );
     await expect(
       page.getByRole("separator", { name: "Resize panes" }),
@@ -578,16 +595,24 @@ test.describe("phone touch controls", () => {
     );
     expect((await state(page)).layout).toEqual(saved.layout);
 
-    await touchDrag(page, divider, {
-      x: bounds.x + bounds.width / 2 + 45,
-      y: bounds.y + bounds.height / 2,
-    });
+    await touchDrag(
+      page,
+      divider,
+      {
+        x: bounds.x + bounds.width / 2 + 45,
+        y: bounds.y + bounds.height / 2,
+      },
+      "resize",
+    );
     await expect
       .poll(async () => (await left.boundingBox())!.width)
       .toBeGreaterThan(before.width + 30);
     await expect(tab).toBeInViewport({ ratio: 0.98 });
     const resized = await state(page);
-    await button(left, "Pane actions").tap();
+    const actions = button(left, "Pane actions");
+    await expect(actions).toBeInViewport({ ratio: 0.99 });
+    await actions.tap();
+    await expect(actions).toHaveAttribute("aria-expanded", "true");
     await item(page, "Move to pane 2").tap();
     await expect(right.locator('[data-page-id="a2"]')).toHaveAttribute(
       "data-retained",
