@@ -10,6 +10,7 @@ mod windows_file_rpc;
 mod windows_registry_rpc;
 #[cfg(any(windows, target_os = "macos"))]
 mod process_icons;
+mod daemon_images_rpc;
 mod daemon_name_rpc;
 mod desktop_rpc;
 mod promotion_rpc;
@@ -37,9 +38,9 @@ use rieul_daemon_core::config::{
     load_or_generated_default, save_client_credentials, ClientCredentialRecord,
     ClientCredentials, SystemConfig,
 };
-use rieul_daemon_core::generated::rpc::{
 #[cfg(test)]
 use rieul_daemon_core::config::save;
+use rieul_daemon_core::generated::rpc::{
     AgentProjectsTableEvent, AgentProvidersTableEvent, AgentSessionEvent, AttachAgentSessionReq,
     CreateAgentProjectReq, CreateAgentSessionReq, CreateAgentTurnReq, ListAgentSessionTurnsReq,
     ListAgentSessionsReq, RemoveAgentProjectReq, SetAgentSessionConfigReq,
@@ -136,6 +137,7 @@ type SharedTerminalManager = Arc<TerminalManager>;
 type SharedTerminalBackend = Arc<dyn TerminalBackend>;
 type SharedCommandManager = Arc<CommandManager>;
 type SharedAgentManager = Arc<AgentManager>;
+type SharedDaemonImages = Arc<crate::daemon_images::DaemonImages>;
 type SharedTrashEvents = watch::Sender<u64>;
 type SharedSendStream = Arc<Mutex<web_transport_quinn::SendStream>>;
 
@@ -340,6 +342,7 @@ async fn run_system_server_once(
     let credentials_path = client_credentials_path(&config_path);
     let state_db_path = daemon_state_database_path(&config_path);
     let commands = Arc::new(CommandManager::open(DaemonStateDb::open(&state_db_path)?)?);
+    let images = Arc::new(crate::daemon_images::DaemonImages::open(&config_path)?);
     let agents = Arc::new(AgentManager::open(
         DaemonStateDb::open(&state_db_path)?,
         daemon_agent_workspaces_path(&config_path),
@@ -472,6 +475,7 @@ async fn run_system_server_once(
         let terminals = terminals.clone();
         let commands = commands.clone();
         let agents = agents.clone();
+        let images = images.clone();
         let trash_events = trash_events.clone();
         let pairing_notifier = pairing_notifier.clone();
         tokio::spawn(async move {
@@ -493,6 +497,7 @@ async fn run_system_server_once(
                 terminals,
                 commands,
                 agents,
+                images,
                 trash_events,
                 pairing_notifier,
                 activity,
@@ -1053,6 +1058,7 @@ async fn handle_request(
     terminals: SharedTerminalManager,
     commands: SharedCommandManager,
     agents: SharedAgentManager,
+    images: SharedDaemonImages,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
     activity: Arc<std::sync::atomic::AtomicUsize>,
@@ -1082,6 +1088,7 @@ async fn handle_request(
                 terminals,
                 commands,
                 agents,
+                images,
                 trash_events,
                 pairing_notifier,
                 activity,
@@ -1116,6 +1123,7 @@ async fn run_rpc_session(
     terminals: SharedTerminalManager,
     commands: SharedCommandManager,
     agents: SharedAgentManager,
+    images: SharedDaemonImages,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
     activity: Arc<std::sync::atomic::AtomicUsize>,
@@ -1183,6 +1191,7 @@ async fn run_rpc_session(
                 let terminals = terminals.clone();
                 let commands = commands.clone();
                 let agents = agents.clone();
+                let images = images.clone();
                 let trash_events = trash_events.clone();
                 let pairing_notifier = pairing_notifier.clone();
                 let stream_session = session.clone();
@@ -1213,6 +1222,7 @@ async fn run_rpc_session(
                             terminals,
                             commands,
                             agents,
+                            images,
                             trash_events,
                             pairing_notifier,
                             updates,
@@ -1274,6 +1284,9 @@ fn build_rpc_handlers(
     let mut handlers = RpcHandlers::new()
         .get_daemon_info(HostRpcHandler::get_daemon_info_rpc)
         .set_daemon_name(HostRpcHandler::set_daemon_name_rpc)
+        .subscribe_daemon_image_info(HostRpcHandler::subscribe_daemon_image_info_rpc)
+        .get_daemon_image(HostRpcHandler::get_daemon_image_rpc)
+        .set_daemon_image(HostRpcHandler::set_daemon_image_rpc)
         .get_desktop_capabilities(HostRpcHandler::get_desktop_capabilities_rpc)
         .list_displays(HostRpcHandler::list_displays_rpc)
         .attach_desktop(HostRpcHandler::attach_desktop_rpc)
@@ -1605,6 +1618,7 @@ async fn handle_reqres_messages_with_events(
         terminals,
         commands,
         agents: test_agents(),
+        images: test_images(),
         trash_events,
         pairing_notifier,
     };
@@ -1631,6 +1645,7 @@ async fn handle_reqres_stream(
     terminals: SharedTerminalManager,
     commands: SharedCommandManager,
     agents: SharedAgentManager,
+    images: SharedDaemonImages,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
     updates: SharedUpdater,
@@ -1657,6 +1672,7 @@ async fn handle_reqres_stream(
         terminals,
         commands,
         agents,
+        images,
         trash_events,
         pairing_notifier,
     };
@@ -1823,6 +1839,7 @@ struct HostRpcContext {
     terminals: SharedTerminalManager,
     commands: SharedCommandManager,
     agents: SharedAgentManager,
+    images: SharedDaemonImages,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
 }
@@ -2128,6 +2145,7 @@ struct HostRpcHandler {
     terminals: SharedTerminalManager,
     commands: SharedCommandManager,
     agents: SharedAgentManager,
+    images: SharedDaemonImages,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
     send: Option<SharedSendStream>,
@@ -2179,6 +2197,7 @@ impl HostRpcHandler {
             terminals: context.terminals,
             commands: context.commands,
             agents: context.agents,
+            images: context.images,
             trash_events: context.trash_events,
             pairing_notifier: context.pairing_notifier,
             send,
@@ -4582,6 +4601,7 @@ async fn handle_rpc_messages_with_events(
         terminals,
         commands,
         agents: test_agents(),
+        images: test_images(),
         trash_events,
         pairing_notifier,
     };
@@ -4606,6 +4626,12 @@ async fn dispatch_unary_rpc(
     }
     if requires_authentication(proc_id) && !is_authenticated(&context.session_state).await {
         return Ok(vec![unauthorized_message(proc_id)]);
+    }
+    if let Some(error) = payload
+        .as_deref()
+        .and_then(|bytes| daemon_images_rpc::reject_payload(proc_id, bytes))
+    {
+        return Ok(vec![error]);
     }
     if matches!(
         ProcId::from_u64(proc_id),
@@ -5936,6 +5962,11 @@ async fn temporary_client_credentials_events(
 #[cfg(test)]
 fn test_commands() -> SharedCommandManager {
     Arc::new(CommandManager::open(DaemonStateDb::open_in_memory_for_tests().unwrap()).unwrap())
+}
+
+#[cfg(test)]
+fn test_images() -> SharedDaemonImages {
+    Arc::new(crate::daemon_images::DaemonImages::in_memory().unwrap())
 }
 
 #[cfg(test)]

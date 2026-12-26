@@ -43,6 +43,10 @@ pub(super) fn is_cluster_proc(proc: u64) -> bool {
 }
 // Bound nesting and item count before the generic CBOR decoder allocates/recurses.
 pub(super) fn bounded_payload(bytes: &[u8]) -> bool {
+    bytes.len() <= runtime::MAX_RPC_BYTES && bounded_cbor(bytes)
+}
+
+pub(super) fn bounded_cbor(bytes: &[u8]) -> bool {
     fn item(input: &[u8], at: &mut usize, depth: usize, budget: &mut usize) -> Option<()> {
         if depth > 16 || *budget == 0 {
             return None;
@@ -83,9 +87,6 @@ pub(super) fn bounded_payload(bytes: &[u8]) -> bool {
             _ => return None,
         };
         Some(())
-    }
-    if bytes.len() > runtime::MAX_RPC_BYTES {
-        return false;
     }
     let mut at = 0;
     let mut budget = 24000;

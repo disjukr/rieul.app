@@ -1774,6 +1774,7 @@ pub(super) mod tests {
                             test_terminals(),
                             test_commands(),
                             test_agents(),
+                            test_images(),
                             watch::channel(0).0,
                             pairing_notifier,
                             Arc::new(std::sync::atomic::AtomicUsize::new(0)),
