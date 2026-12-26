@@ -16,6 +16,9 @@ import {
 } from "../../src/state/workbench-context.ts";
 import { WorkbenchToolContent } from "../../src/view/workbench/tool/index.tsx";
 import { ToolLaunchers } from "../../src/view/top-bar/tool-launchers.tsx";
+import { rpcSessionBunja } from "../../src/state/rpc-session.ts";
+import type { ConnectionState } from "../../src/state/types.ts";
+import { rpcSessionStub } from "../helpers/rpc-session.ts";
 import { managedDesktopBunja } from "../../src/state/desktop.ts";
 import { DesktopDisplayIdScope } from "../../src/state/desktop-scopes.ts";
 import { DesktopTool } from "../../src/view/workbench/tool/desktop/index.tsx";
@@ -42,6 +45,9 @@ function cursorPng(width: number, height: number): Uint8Array {
   );
 }
 function Fixture() {
+  const [connection, setConnection] = createSignal<ConnectionState>({
+    phase: "reachable",
+  });
   const [cursorKind, setCursorKind] = createSignal("ibeam");
   const cursorShape = createMemo(() =>
     cursorKind() === "ibeam" ? cursorPng(8, 80) : cursorPng(24, 24),
@@ -392,12 +398,32 @@ function Fixture() {
         );
       },
     };
+    if (initialDisplayId && params.has("recovery")) {
+      Object.assign(window, {
+        screenFixture: {
+          lose() {
+            setConnection({
+              phase: "offline",
+              recovery: { since: Date.now(), error: "offline", attempt: 1 },
+            });
+            model.disconnect();
+          },
+          resume() {
+            setConnection({ phase: "reachable" });
+          },
+          reattach() {
+            return model.selectDisplay(initialDisplayId);
+          },
+        },
+      });
+    }
     return model;
   }
   return (
     <>
       <TestBunjaStoreProvider
         overrides={[
+          override(rpcSessionBunja, () => rpcSessionStub({ connection })),
           override(managedDesktopBunja, () => {
             const model = createModel(bunja.use(DesktopDisplayIdScope));
             bunja.effect(() => {

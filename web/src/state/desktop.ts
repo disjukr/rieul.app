@@ -269,7 +269,8 @@ export const desktopBunja = bunja(() => {
     retryTimer = setTimeout(
       () => {
         retryTimer = undefined;
-        if (active && managed()) void connect();
+        if (active && managed() && rpc.daemonInfo().phase === "ready")
+          void connect();
       },
       Math.round(retryDelay * (0.8 + Math.random() * 0.4)),
     );
@@ -805,7 +806,7 @@ export const desktopBunja = bunja(() => {
     }, 10_000);
     try {
       const nextTransport = await rpc.webTransport();
-      if (token !== generation) return;
+      if (token !== generation || !active) return;
       const caps = await getDesktopCapabilities(nextTransport);
       if (token !== generation) return;
       setMaxViewports(Math.max(1, Math.min(8, caps.maxViewports)));

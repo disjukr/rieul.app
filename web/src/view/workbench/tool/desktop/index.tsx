@@ -20,6 +20,7 @@ import {
   desktopCursorPng,
 } from "../../../../protocol/desktop-cursor.ts";
 import { useBunja } from "bunja/solid";
+import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { managedDesktopBunja } from "../../../../state/desktop.ts";
 import { DesktopDisplayIdContext } from "../../../../state/desktop-context.ts";
 import {
@@ -59,6 +60,23 @@ export function DesktopTool(
 }
 function DesktopSelectedView(props: { onBack: () => void }) {
   const desktop = useBunja(managedDesktopBunja);
+  const rpc = useBunja(rpcSessionBunja);
+  // Keep the canvas itself during a temporary loss, never the old input
+  // channel, video receiver or control lease. Drop it on unpair/removal.
+  const visibleTracks = createMemo((previous: DesktopTrack[] | undefined) => {
+    const screen = desktop();
+    const selected = screen.selectedDisplayId();
+    const tracks = screen.configuration()?.tracks;
+    if (tracks) return tracks.filter((t) => t.viewport.displayId === selected);
+    const connection = rpc().connection();
+    if (
+      (connection.phase === "offline" && connection.recovery) ||
+      (connection.phase === "reachable" &&
+        (screen.phase() === "idle" || screen.phase() === "connecting"))
+    )
+      return previous?.filter((t) => t.viewport.displayId === selected) ?? [];
+    return [];
+  });
   const viewer = Symbol("Screen viewer");
   const [fps, setFps] = createSignal(60);
   const [mbps, setMbps] = createSignal(20);
@@ -357,22 +375,11 @@ function DesktopSelectedView(props: { onBack: () => void }) {
         {...styles.viewports({ className: "rieul-desktop-viewports" })}
         data-workbench-clear-scene=""
       >
-        <For
-          each={desktop()
-            .configuration()
-            ?.tracks.filter(
-              (t) => t.viewport.displayId === desktop().selectedDisplayId(),
-            )
-            .map((t) => t.viewport.viewportId)}
-        >
+        <For each={visibleTracks().map((t) => t.viewport.viewportId)}>
           {(id) => (
             <DesktopSurface
               viewer={viewer}
-              track={
-                desktop()
-                  .configuration()!
-                  .tracks.find((t) => t.viewport.viewportId === id)!
-              }
+              track={visibleTracks().find((t) => t.viewport.viewportId === id)!}
             />
           )}
         </For>

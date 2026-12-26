@@ -51,6 +51,50 @@ test("Screen opens as a display catalog and selects one monitor in the same tab"
   );
 });
 
+test("Screen keeps the last frame during machine recovery and requires a new control request", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/desktop.html?recovery");
+  await page
+    .getByRole("button", { name: "Display fixture", exact: false })
+    .click();
+  const canvas = page.locator('canvas[aria-label="Display fixture"]');
+  const control = page.getByRole("button", {
+    name: "Control screen",
+    exact: true,
+  });
+  await control.click();
+  await expect(
+    page.getByRole("button", { name: "Release control", exact: true }),
+  ).toBeVisible();
+  await canvas.evaluate((canvas: HTMLCanvasElement) => {
+    canvas.dataset.original = "true";
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "red";
+    ctx.fillRect(0, 0, 1, 1);
+  });
+  const frame = () =>
+    canvas.evaluate((canvas: HTMLCanvasElement) =>
+      Array.from(canvas.getContext("2d")!.getImageData(0, 0, 1, 1).data),
+    );
+  await page.evaluate(() => Reflect.get(window, "screenFixture").lose());
+  await expect(control).toBeDisabled();
+  await expect(canvas).toHaveAttribute("data-original", "true");
+  expect(await frame()).toEqual([255, 0, 0, 255]);
+  await canvas.focus();
+  await page.keyboard.press("a");
+  await expect(page.getByLabel("Recorded input")).toHaveText("[]");
+  await page.evaluate(() => Reflect.get(window, "screenFixture").resume());
+  await expect(canvas).toHaveAttribute("data-original", "true");
+  expect(await frame()).toEqual([255, 0, 0, 255]);
+  await page.evaluate(() => Reflect.get(window, "screenFixture").reattach());
+  await expect(control).toBeEnabled();
+  await expect(canvas).toHaveAttribute("data-original", "true");
+  await canvas.focus();
+  await page.keyboard.press("b");
+  await expect(page.getByLabel("Recorded input")).toHaveText("[]");
+});
+
 test("viewing never takes control and preserves physical keys and drag transitions", async ({
   page,
 }) => {
