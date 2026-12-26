@@ -143,6 +143,9 @@ import {
   createWindowsDirectoryProc,
   mutateWindowsFileProc,
   readFileRangesProc,
+  subscribeDaemonImageInfoProc,
+  getDaemonImageProc,
+  setDaemonImageProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -206,6 +209,8 @@ import type {
   CreateTerminalSessionReq,
   CreateWindowsDirectoryReq,
   DaemonEnvironment,
+  DaemonImage,
+  DaemonImageInfo,
   DaemonInfo,
   DeleteAgentSessionReq,
   DeleteJobsReq,
@@ -229,6 +234,7 @@ import type {
   FinalizeClusterClientPromotionReq,
   FinishClusterJoinReq,
   GetClusterClientAdoptionReq,
+  GetDaemonImageReq,
   GetDetachedClientChallengeReq,
   GetProcessIconsReq,
   GetScheduleNextRunsReq,
@@ -289,6 +295,7 @@ import type {
   SetAgentSessionConfigReq,
   SetAgentSessionConfigRes,
   SetClusterClientLabelReq,
+  SetDaemonImageReq,
   SetDaemonNameReq,
   SetDesktopControlReq,
   SetDesktopQualityReq,
@@ -865,4 +872,16 @@ export function mutateWindowsFile(transport: WebTransport, request: MutateWindow
 
 export function readFileRanges(transport: WebTransport, first: ReadFileReq): Promise<RpcBidiCall<ReadFileReq, ReadFilesEvent>> {
   return callBidi(transport, readFileRangesProc, first);
+}
+
+export function subscribeDaemonImageInfo(transport: WebTransport): AsyncGenerator<DaemonImageInfo> {
+  return callServerStream(transport, subscribeDaemonImageInfoProc, undefined);
+}
+
+export function getDaemonImage(transport: WebTransport, request: GetDaemonImageReq): Promise<DaemonImage> {
+  return callUnary(transport, getDaemonImageProc, request);
+}
+
+export function setDaemonImage(transport: WebTransport, request: SetDaemonImageReq): Promise<undefined> {
+  return callUnary(transport, setDaemonImageProc, request);
 }

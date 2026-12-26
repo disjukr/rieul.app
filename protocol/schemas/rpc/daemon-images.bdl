@@ -1,0 +1,111 @@
+# standard - rieul-rpc
+# description - Per-daemon artwork shared by authenticated clients.
+
+@ description
+| Authenticated. Emit the full current snapshot first. Newer snapshots may
+| supersede intermediate ones. Omitted photoRevision means no photo.
+@ id - 137
+@ stream - server
+proc SubscribeDaemonImageInfo = void -> DaemonImageInfo throws DaemonImageError
+
+@ description
+| Return only the requested current revision. The icon is always present.
+| A stale revision or missing photo yields Conflict.
+@ id - 138
+@ stream - unary
+proc GetDaemonImage = GetDaemonImageReq -> DaemonImage throws DaemonImageError
+
+@ description
+| Replace or clear one image. An absent expectedRevision means the photo
+| must be absent. Clear on a custom icon restores the embedded icon.
+@ id - 139
+@ stream - unary
+proc SetDaemonImage = SetDaemonImageReq -> void throws DaemonImageError
+
+struct DaemonImageInfo {
+  @ id - 1
+  iconRevision: string,
+  @ id - 2
+  iconIsBuiltIn: bool,
+  @ id - 3
+  photoRevision?: string,
+}
+
+enum DaemonImageKind {
+  @ id - 0
+  Unspecified,
+  @ id - 1
+  Icon,
+  @ id - 2
+  Photo,
+}
+
+struct GetDaemonImageReq {
+  @ id - 1
+  kind: DaemonImageKind,
+  @ id - 2
+  revision: string,
+}
+
+@ description
+| Static SVG (64 KiB) or square PNG (128 px, 96 KiB) for icons.
+| Single JPEG (longest edge 1600 px, 1 MiB) for photos.
+union DaemonImage {
+  @ id - 1
+  Svg(
+    @ id - 1
+    data: bytes,
+  ),
+  @ id - 2
+  Png(
+    @ id - 1
+    data: bytes,
+  ),
+  @ id - 3
+  Jpeg(
+    @ id - 1
+    data: bytes,
+  ),
+}
+
+struct SetDaemonImageReq {
+  @ id - 1
+  kind: DaemonImageKind,
+  @ id - 2
+  expectedRevision?: string,
+  @ id - 3
+  change: DaemonImageChange,
+}
+
+union DaemonImageChange {
+  @ id - 1
+  Replace(
+    @ id - 1
+    image: DaemonImage,
+  ),
+  @ id - 2
+  Clear(),
+}
+
+union DaemonImageError {
+  @ id - 0
+  Failed(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 1
+  Invalid(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 2
+  TooLarge(
+    @ id - 1
+    message: string,
+  ),
+  @ id - 3
+  Conflict(
+    @ id - 1
+    message: string,
+  ),
+}

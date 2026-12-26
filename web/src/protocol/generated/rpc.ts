@@ -137,6 +137,9 @@ export enum ProcId {
   CreateWindowsDirectory = 134,
   MutateWindowsFile = 135,
   ReadFileRanges = 136,
+  SubscribeDaemonImageInfo = 137,
+  GetDaemonImage = 138,
+  SetDaemonImage = 139,
 }
 
 export enum WindowsRegistryHive {
@@ -1422,6 +1425,47 @@ export interface SelectDesktopInputSourceReq {
 export interface DesktopDisplayInventory {
   displays: DesktopDisplay[];
 }
+
+export interface DaemonImageInfo {
+  iconRevision: string;
+  iconIsBuiltIn: boolean;
+  photoRevision?: string;
+}
+
+export enum DaemonImageKind {
+  Unspecified = 0,
+  Icon = 1,
+  Photo = 2,
+}
+
+export interface GetDaemonImageReq {
+  kind: DaemonImageKind;
+  revision: string;
+}
+
+export type DaemonImage =
+  | { type: "svg"; data: Uint8Array }
+  | { type: "png"; data: Uint8Array }
+  | { type: "jpeg"; data: Uint8Array }
+;
+
+export interface SetDaemonImageReq {
+  kind: DaemonImageKind;
+  expectedRevision?: string;
+  change: DaemonImageChange;
+}
+
+export type DaemonImageChange =
+  | { type: "replace"; image: DaemonImage }
+  | { type: "clear" }
+;
+
+export type DaemonImageError =
+  | { type: "failed"; message: string }
+  | { type: "invalid"; message: string }
+  | { type: "tooLarge"; message: string }
+  | { type: "conflict"; message: string }
+;
 
 export interface SetDaemonNameReq {
   name: string;
@@ -4369,6 +4413,42 @@ export const readFileRangesProc: ProcCodec<ReadFileReq, ReadFilesEvent, ReadFile
   decodeError: decodeReadFilesErrorValue,
 };
 
+export const subscribeDaemonImageInfoProc: ProcCodec<undefined, DaemonImageInfo, DaemonImageError> = {
+  id: ProcId.SubscribeDaemonImageInfo,
+  name: "SubscribeDaemonImageInfo",
+  stream: "server",
+  requestType: "void",
+  responseType: "DaemonImageInfo",
+  errorType: "DaemonImageError",
+  encodeRequest: encodeVoidValue,
+  decodeResponse: decodeDaemonImageInfoValue,
+  decodeError: decodeDaemonImageErrorValue,
+};
+
+export const getDaemonImageProc: ProcCodec<GetDaemonImageReq, DaemonImage, DaemonImageError> = {
+  id: ProcId.GetDaemonImage,
+  name: "GetDaemonImage",
+  stream: "unary",
+  requestType: "GetDaemonImageReq",
+  responseType: "DaemonImage",
+  errorType: "DaemonImageError",
+  encodeRequest: encodeGetDaemonImageReqValue,
+  decodeResponse: decodeDaemonImageValue,
+  decodeError: decodeDaemonImageErrorValue,
+};
+
+export const setDaemonImageProc: ProcCodec<SetDaemonImageReq, undefined, DaemonImageError> = {
+  id: ProcId.SetDaemonImage,
+  name: "SetDaemonImage",
+  stream: "unary",
+  requestType: "SetDaemonImageReq",
+  responseType: "void",
+  errorType: "DaemonImageError",
+  encodeRequest: encodeSetDaemonImageReqValue,
+  decodeResponse: decodeVoidValue,
+  decodeError: decodeDaemonImageErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4504,6 +4584,9 @@ export const procs = {
   [ProcId.CreateWindowsDirectory]: createWindowsDirectoryProc,
   [ProcId.MutateWindowsFile]: mutateWindowsFileProc,
   [ProcId.ReadFileRanges]: readFileRangesProc,
+  [ProcId.SubscribeDaemonImageInfo]: subscribeDaemonImageInfoProc,
+  [ProcId.GetDaemonImage]: getDaemonImageProc,
+  [ProcId.SetDaemonImage]: setDaemonImageProc,
 } as const;
 
 export function encodeWindowsRegistryHiveValue(value: WindowsRegistryHive): CborValue {
@@ -10303,6 +10386,189 @@ export function decodeDesktopDisplayInventoryValue(value: CborValue): DesktopDis
   return {
     displays: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => decodeDesktopDisplayValue(item)), () => []),
   };
+}
+
+export function encodeDaemonImageInfoValue(value: DaemonImageInfo): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, text(required(value.iconRevision, "DaemonImageInfo.iconRevision")));
+  fields.set(2, bool(required(value.iconIsBuiltIn, "DaemonImageInfo.iconIsBuiltIn")));
+  if (value.photoRevision !== undefined) fields.set(3, text(value.photoRevision));
+  return fields;
+}
+
+export function decodeDaemonImageInfoValue(value: CborValue): DaemonImageInfo {
+  const fields = expectMap(value);
+  return {
+    iconRevision: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+    iconIsBuiltIn: fieldOrDefault(fields.get(2), (value) => boolValue(value), () => false),
+    photoRevision: optionalField(fields.get(3), (value) => textValue(value)),
+  };
+}
+
+export function encodeDaemonImageKindValue(value: DaemonImageKind): CborValue {
+  return integer(value);
+}
+
+export function decodeDaemonImageKindValue(value: CborValue): DaemonImageKind {
+  const id = integer(value);
+  if (![0, 1, 2].includes(id)) throw new Error(`unknown DaemonImageKind variant ${id}`);
+  return id as DaemonImageKind;
+}
+
+export function encodeGetDaemonImageReqValue(value: GetDaemonImageReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, encodeDaemonImageKindValue(required(value.kind, "GetDaemonImageReq.kind")));
+  fields.set(2, text(required(value.revision, "GetDaemonImageReq.revision")));
+  return fields;
+}
+
+export function decodeGetDaemonImageReqValue(value: CborValue): GetDaemonImageReq {
+  const fields = expectMap(value);
+  return {
+    kind: fieldOrDefault(fields.get(1), (value) => decodeDaemonImageKindValue(value), () => DaemonImageKind.Unspecified),
+    revision: fieldOrDefault(fields.get(2), (value) => textValue(value), () => ""),
+  };
+}
+
+export function encodeDaemonImageValue(value: DaemonImage): CborValue {
+  switch (value.type) {
+    case "svg": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, bytes(required(value.data, "DaemonImage.Svg.data")));
+      return [1, fields];
+    }
+    case "png": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, bytes(required(value.data, "DaemonImage.Png.data")));
+      return [2, fields];
+    }
+    case "jpeg": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, bytes(required(value.data, "DaemonImage.Jpeg.data")));
+      return [3, fields];
+    }
+  }
+}
+
+export function decodeDaemonImageValue(value: CborValue): DaemonImage {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "svg",
+        data: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+      };
+    case 2:
+      return {
+        type: "png",
+        data: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+      };
+    case 3:
+      return {
+        type: "jpeg",
+        data: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+      };
+  }
+  throw new Error(`unknown DaemonImage variant ${variantId}`);
+}
+
+export function encodeSetDaemonImageReqValue(value: SetDaemonImageReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, encodeDaemonImageKindValue(required(value.kind, "SetDaemonImageReq.kind")));
+  if (value.expectedRevision !== undefined) fields.set(2, text(value.expectedRevision));
+  fields.set(3, encodeDaemonImageChangeValue(required(value.change, "SetDaemonImageReq.change")));
+  return fields;
+}
+
+export function decodeSetDaemonImageReqValue(value: CborValue): SetDaemonImageReq {
+  const fields = expectMap(value);
+  return {
+    kind: fieldOrDefault(fields.get(1), (value) => decodeDaemonImageKindValue(value), () => DaemonImageKind.Unspecified),
+    expectedRevision: optionalField(fields.get(2), (value) => textValue(value)),
+    change: fieldOrDefault(fields.get(3), (value) => decodeDaemonImageChangeValue(value), () => defaultDaemonImageChange()),
+  };
+}
+
+export function encodeDaemonImageChangeValue(value: DaemonImageChange): CborValue {
+  switch (value.type) {
+    case "replace": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, encodeDaemonImageValue(required(value.image, "DaemonImageChange.Replace.image")));
+      return [1, fields];
+    }
+    case "clear": {
+      const fields = new Map<number, CborValue>();
+      return [2, fields];
+    }
+  }
+}
+
+export function decodeDaemonImageChangeValue(value: CborValue): DaemonImageChange {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "replace",
+        image: fieldOrDefault(fields.get(1), (value) => decodeDaemonImageValue(value), () => defaultDaemonImage()),
+      };
+    case 2:
+      return {
+        type: "clear",
+      };
+  }
+  throw new Error(`unknown DaemonImageChange variant ${variantId}`);
+}
+
+export function encodeDaemonImageErrorValue(value: DaemonImageError): CborValue {
+  switch (value.type) {
+    case "failed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "DaemonImageError.Failed.message")));
+      return [0, fields];
+    }
+    case "invalid": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "DaemonImageError.Invalid.message")));
+      return [1, fields];
+    }
+    case "tooLarge": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "DaemonImageError.TooLarge.message")));
+      return [2, fields];
+    }
+    case "conflict": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, text(required(value.message, "DaemonImageError.Conflict.message")));
+      return [3, fields];
+    }
+  }
+}
+
+export function decodeDaemonImageErrorValue(value: CborValue): DaemonImageError {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 0:
+      return {
+        type: "failed",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 1:
+      return {
+        type: "invalid",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 2:
+      return {
+        type: "tooLarge",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+    case 3:
+      return {
+        type: "conflict",
+        message: fieldOrDefault(fields.get(1), (value) => textValue(value), () => ""),
+      };
+  }
+  throw new Error(`unknown DaemonImageError variant ${variantId}`);
 }
 
 export function encodeSetDaemonNameReqValue(value: SetDaemonNameReq): CborValue {
@@ -17072,6 +17338,48 @@ function defaultSelectDesktopInputSourceReq(): SelectDesktopInputSourceReq {
 function defaultDesktopDisplayInventory(): DesktopDisplayInventory {
   return {
     displays: [],
+  };
+}
+
+function defaultDaemonImageInfo(): DaemonImageInfo {
+  return {
+    iconRevision: "",
+    iconIsBuiltIn: false,
+  };
+}
+
+function defaultGetDaemonImageReq(): GetDaemonImageReq {
+  return {
+    kind: DaemonImageKind.Unspecified,
+    revision: "",
+  };
+}
+
+function defaultDaemonImage(): DaemonImage {
+  return {
+    type: "svg",
+    data: new Uint8Array(),
+  };
+}
+
+function defaultSetDaemonImageReq(): SetDaemonImageReq {
+  return {
+    kind: DaemonImageKind.Unspecified,
+    change: defaultDaemonImageChange(),
+  };
+}
+
+function defaultDaemonImageChange(): DaemonImageChange {
+  return {
+    type: "replace",
+    image: defaultDaemonImage(),
+  };
+}
+
+function defaultDaemonImageError(): DaemonImageError {
+  return {
+    type: "failed",
+    message: "",
   };
 }
 

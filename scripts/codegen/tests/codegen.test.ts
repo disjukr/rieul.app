@@ -113,7 +113,8 @@ const rustBaseline = {
   // Bidirectional file range reads using the existing item replies at ID 136.
   // Optional volume number at request tag 3 and reply tag 6 on ID 133.
   // Optional read revision at request tag 4 and reply tag 7 on ID 133.
-  rpc: "26ab88a87c3f9ed7d5c988ad42fb10999bf6eaf92f716ab41a0f4d11965e59b2",
+  // Per-daemon icon and photo procedures at IDs 137 through 139.
+  rpc: "dc12a89a96e4bf8aa2a492c7f0aeeed7c9a76b63b8c7cb1dc32441d2cc1e747c",
   // Additive user-session Recycle Bin and Apps procedures at IDs 16 and 17.
   // Additive active-user Windows registry operation at ID 18.
   // User-session registry key queries and mutations.
