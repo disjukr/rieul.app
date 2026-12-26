@@ -80,6 +80,50 @@ jobs:
           PYCODE
           identities="$(/usr/bin/security find-identity -v)"
           [[ "$identities" != *'(D379GLRLPV)'* ]]
+      - name: Preflight pinned OpenSSL 3 CMS and exact public recipient before certificate access
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          ssl=/opt/homebrew/opt/openssl@3/bin/openssl
+          [[ -x "$ssl" && "$("$ssl" version)" == 'OpenSSL 3.'* ]]
+          recipient="$RUNNER_TEMP/rieul-repair-recipient"
+          [[ ! -e "$recipient" && ! -L "$recipient" ]]
+          /bin/mkdir -m 700 "$recipient"
+          cat > "$recipient/public.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEQjCCAqqgAwIBAgIUOskTWeq2rUfg4+YW1sE3baImZJowDQYJKoZIhvcNAQEL
+          BQAwKjEoMCYGA1UEAwwfUmlldWwgcmVjb3Zlcnkgb25lLXRpbWUgaGFuZG9mZjAe
+          Fw0yNjEyMjYwNzQwMjlaFw0yNjEyMjgwNzQwMjlaMCoxKDAmBgNVBAMMH1JpZXVs
+          IHJlY292ZXJ5IG9uZS10aW1lIGhhbmRvZmYwggGiMA0GCSqGSIb3DQEBAQUAA4IB
+          jwAwggGKAoIBgQDXBu6vy6rOcRasHxbcYTZPNqBche/b/QTtxlCFapnDXCxwHbzd
+          SDpoTVRvz2ylUMFLAVbVb72nK/cDXKLAlir41cuaEW4gAkSpEBDH6cvlUJwGsJ2u
+          A1ohD4YpohRZ6I8v151TlGjnpWpoSQCRdE83gbIKM//xENksXQ73OOXwb4bm4Rsw
+          vUpRbJ0Imiw+Sn7VCblIXdzRx9xydww/7xKtH3J0HH0U5Db5d4stfflNBrAL7otC
+          sHXuazsdyMnlozxfdThrA3yrf6lTquEpFgr5k30vrycJ+FOHPwg1zdzfDr79EzS8
+          Hw4/fsTqlhcqafcxHRTVXJWBJJ/fz+9x6kDlK1as3vT9QY/NvXxwdI74n0s7k3Ha
+          4hKARS48qNU+p03t0ZtjNOCUdX7neM0A03pUwaP9Vd5oY/+w26MV0ijjuJwBCrUL
+          XDYXG+IgmZYBNog48L1EEwBRrHdIe1crAAiU43I2Vn3NWACAWGZ8yrw4lK2bnSso
+          ZXTOvRMzXlxnfDMCAwEAAaNgMF4wHQYDVR0OBBYEFKJKckObkxNN0gt2Jm57UYyn
+          eOokMB8GA1UdIwQYMBaAFKJKckObkxNN0gt2Jm57UYyneOokMA4GA1UdDwEB/wQE
+          AwIFIDAMBgNVHRMBAf8EAjAAMA0GCSqGSIb3DQEBCwUAA4IBgQDAX1JSwnkdMZcX
+          hRm09ezDp2Rv7GCIkSu4qIrggqfFBJJfTSVGuz630gfkrB0l5mykR0CYx9VJHZU9
+          7B0tVCq+QOh5RDjEIQYEvkOxADvKpGOqriF10W1rizYPYU6BZ1fahHjmY0wZg9Kh
+          KWq9Wq7mIHftJdgVcNHlmKSMpMpKEUeN2ZtTjZ2W1ksPWlch4tEYod+Wk77gr93J
+          mUs9ttbaNdimxloWH1bSVoovthLqiuqqPnvuruKN1FovIflu5QvxFF7TvwLnog0Q
+          BcJ4URRFUzW76C06+QvBCoBtfnCMIftsOvI2JNyt+v08Y+N6k35/4r8eJcdFhHCn
+          mqnKG5yOaJXb56jSPq5fuWcILlLQnJWkGrz1c0FvvhfRUMD6fel1qw5WOgHLUrPM
+          EegX/4zBPVxiXuTaKKfq0uzclkttNgHE89wuP0tT20epd3jG9mKX7xbRMWntrnN/
+          wTEqRJiMkIZYXGe2/ktp6nkq75R6DeIN225osAnuZnEfVLl2wSc=
+          -----END CERTIFICATE-----
+          PEM
+          fingerprint="$("$ssl" x509 -in "$recipient/public.pem" -outform DER | "$ssl" dgst -sha256 -r | /usr/bin/awk '{print toupper($1)}')"
+          [[ "$fingerprint" == '2B2ACF0ECC36DC0DF419A796142B7D355C1A5A91005742851D91916B23A0CD94' ]]
+          printf 'CMS capability probe\n' | "$ssl" cms -encrypt -binary -aes-256-gcm \
+            -recip "$recipient/public.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -keyopt rsa_mgf1_md:sha256 \
+            -outform DER -out "$recipient/probe.cms"
+          "$ssl" cms -cmsout -inform DER -in "$recipient/probe.cms" -noout
+          /bin/rm -- "$recipient/probe.cms"
       - name: Sign and notarize only the reviewed scripts-only repair fixture
         id: package
         shell: bash
@@ -186,6 +230,7 @@ jobs:
             if /usr/bin/printenv "$var" >/dev/null; then exit 1; fi
           done
       - name: Guard and exercise signed package on this disposable runner
+        id: exercise
         shell: bash
         env:
           REPAIR_SHA: ${{ steps.package.outputs.sha }}
@@ -195,10 +240,52 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$REVIEWED_SHA" ]]
           ./scripts/macos/test-signed-device-repair-fixture.sh \
             "$RUNNER_TEMP/rieul-repair-handoff/rieul-updater-device-repair.pkg" "$FIXTURE_EXEC" "$REPAIR_SHA"
+      - name: Encrypt only that fixture-verified package for the pinned owner recipient
+        id: encrypt
+        if: ${{ success() && steps.exercise.outcome == 'success' }}
+        shell: bash
+        env:
+          REPAIR_SHA: ${{ steps.package.outputs.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ssl=/opt/homebrew/opt/openssl@3/bin/openssl
+          [[ -x "$ssl" && "$("$ssl" version)" == 'OpenSSL 3.'* ]]
+          recipient="$RUNNER_TEMP/rieul-repair-recipient/public.pem"
+          [[ -f "$recipient" && ! -L "$recipient" ]]
+          fingerprint="$("$ssl" x509 -in "$recipient" -outform DER | "$ssl" dgst -sha256 -r | /usr/bin/awk '{print toupper($1)}')"
+          [[ "$fingerprint" == '2B2ACF0ECC36DC0DF419A796142B7D355C1A5A91005742851D91916B23A0CD94' ]]
+          plain="$RUNNER_TEMP/rieul-repair-handoff/rieul-updater-device-repair.pkg"
+          [[ "$REPAIR_SHA" =~ ^[a-f0-9]{64}$ && -f "$plain" && ! -L "$plain" ]]
+          [[ "$(/usr/bin/shasum -a 256 "$plain" | /usr/bin/awk '{print $1}')" == "$REPAIR_SHA" ]]
+          out="$RUNNER_TEMP/rieul-repair-owner-only"
+          [[ ! -e "$out" && ! -L "$out" ]]
+          /bin/mkdir -m 700 "$out"
+          "$ssl" cms -encrypt -binary -aes-256-gcm \
+            -in "$plain" -recip "$recipient" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -keyopt rsa_mgf1_md:sha256 \
+            -outform DER -out "$out/rieul-updater-device-repair.pkg.cms"
+          [[ -s "$out/rieul-updater-device-repair.pkg.cms" ]]
+          printf 'Fixture-tested package SHA-256: %s\n' "$REPAIR_SHA"
+          printf 'Encrypted CMS SHA-256: %s\n' "$(/usr/bin/shasum -a 256 "$out/rieul-updater-device-repair.pkg.cms" | /usr/bin/awk '{print $1}')"
       - name: Discard the unshared fixture output
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          /bin/rm -rf -- "$RUNNER_TEMP/rieul-repair-handoff" "$RUNNER_TEMP/rieul-repair-keychains-before"
+          /bin/rm -rf -- "$RUNNER_TEMP/rieul-repair-handoff" "$RUNNER_TEMP/rieul-repair-keychains-before" "$RUNNER_TEMP/rieul-repair-recipient"
           [[ ! -e "$RUNNER_TEMP/rieul-repair-handoff" ]]
+      - name: Upload only owner-encrypted DER ciphertext
+        if: ${{ success() && steps.encrypt.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rieul-macos-updater-repair-owner-encrypted
+          path: ${{ runner.temp }}/rieul-repair-owner-only/rieul-updater-device-repair.pkg.cms
+          if-no-files-found: error
+          retention-days: 1
+      - name: Discard runner-local ciphertext copy
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          /bin/rm -rf -- "$RUNNER_TEMP/rieul-repair-owner-only"
+          [[ ! -e "$RUNNER_TEMP/rieul-repair-owner-only" ]]
