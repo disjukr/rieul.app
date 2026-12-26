@@ -93,6 +93,8 @@ function Fixture() {
     tool: "windows",
     title: "Windows",
   });
+  let listEpoch = 0;
+  let detailEpoch = 0;
   let list: ReadableStreamDefaultController<Uint8Array> | undefined;
   let detail: ReadableStreamDefaultController<Uint8Array> | undefined;
   let processList: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -163,7 +165,16 @@ function Fixture() {
               send({
                 kind: ReqResMessageKind.ResponseStreamStart,
                 payload: encodeCbor(
-                  encodeWindowsTableEventValue({ type: "snapshot", rows }),
+                  encodeWindowsTableEventValue({
+                    type: "snapshot",
+                    rows: listEpoch
+                      ? rows.map((r) =>
+                          r === titledWindow
+                            ? { ...r, title: "Recovered editor" }
+                            : r,
+                        )
+                      : rows,
+                  }),
                 ),
               });
             } else if (procId === ProcId.SubscribeWindowDetail) {
@@ -194,7 +205,12 @@ function Fixture() {
                     detail: {
                       info,
                       state: { visible: true },
-                      bounds: { x: -132, y: 54, width: 480, height: 120 },
+                      bounds: {
+                        x: detailEpoch ? 81 : -132,
+                        y: 54,
+                        width: 480,
+                        height: 120,
+                      },
                     },
                   }),
                 ),
@@ -326,8 +342,22 @@ function Fixture() {
       style={{ height: "100vh", display: "flex", "flex-direction": "column" }}
     >
       <div>
-        <button onClick={() => detail?.close()}>End detail stream</button>
-        <button onClick={() => list?.close()}>End list stream</button>
+        <button
+          onClick={() => {
+            detailEpoch++;
+            detail?.close();
+          }}
+        >
+          End detail stream
+        </button>
+        <button
+          onClick={() => {
+            listEpoch++;
+            list?.close();
+          }}
+        >
+          End list stream
+        </button>
         <button
           onClick={() => {
             detail?.enqueue(

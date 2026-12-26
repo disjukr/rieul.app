@@ -7,7 +7,7 @@ import {
   untrack,
 } from "solid-js";
 import { bunja } from "bunja";
-import { callServerStream } from "../protocol/client.ts";
+import { subscribeRpc } from "./rpc-recovery.ts";
 import {
   ProcId,
   subscribeProcessesProc,
@@ -17,7 +17,7 @@ import {
 import { rpcSessionBunja } from "./rpc-session.ts";
 interface ProcessesState {
   message?: string;
-  phase: "loading" | "ready" | "error" | "unsupported";
+  phase: "loading" | "stale" | "ready" | "error" | "unsupported";
   rows: ProcessInfo[];
 }
 export const processesBunja = bunja(() => {
@@ -42,7 +42,14 @@ export const processesBunja = bunja(() => {
         return;
       }
       if (info.phase !== "ready") {
-        setState({ phase: "loading", rows: [] });
+        const connection = untrack(session.connection);
+        const recovering =
+          connection.phase === "offline" && connection.recovery;
+        setState((current) =>
+          recovering && current.rows.length
+            ? { phase: "stale", rows: current.rows }
+            : { phase: "loading", rows: [] },
+        );
         return;
       }
       if (
@@ -55,18 +62,24 @@ export const processesBunja = bunja(() => {
         });
         return;
       }
-      setState({ phase: "loading", rows: [] });
+      setState((current) =>
+        current.phase === "stale" ? current : { phase: "loading", rows: [] },
+      );
       const controller = new AbortController();
       stop = () => controller.abort();
       void (async () => {
         try {
-          const transport = await session.webTransport();
-          if (controller.signal.aborted) return;
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            session,
             subscribeProcessesProc,
             undefined,
             controller.signal,
+            (error) =>
+              setState((current) => ({
+                phase: current.rows.length ? "stale" : "error",
+                rows: current.rows,
+                message: error instanceof Error ? error.message : String(error),
+              })),
           )) {
             if (controller.signal.aborted) return;
             setState((current) => ({

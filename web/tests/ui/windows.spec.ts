@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("titleless rows stay inspectable and a lost subscription clears stale window metadata", async ({
+test("Windows renews lost subscriptions but respects removed windows", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 670 });
@@ -35,10 +35,7 @@ test("titleless rows stay inspectable and a lost subscription clears stale windo
   await expect(property("X")).toHaveText("-132");
 
   await page.getByRole("button", { name: "End detail stream" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Window detail unavailable" }),
-  ).toBeVisible();
-  await expect(property("X")).toHaveCount(0);
+  await expect(property("X")).toHaveText("81");
   await expect(page.getByText("Window closed")).toHaveCount(0);
 
   const rootCrumb = page.getByRole("button", { name: "Windows", exact: true });
@@ -61,9 +58,9 @@ test("titleless rows stay inspectable and a lost subscription clears stale windo
   await expect(pidLabel).toBeVisible();
   await page.getByRole("button", { name: "End list stream" }).click();
   await expect(
-    page.getByRole("heading", { name: "Windows unavailable" }),
+    page.getByText("Recovered editor", { exact: true }),
   ).toBeVisible();
-  await expect(pidLabel).toHaveCount(0);
+  await expect(pidLabel).toBeVisible();
 });
 
 test("Windows and Processes are pages within the same Daemon tab", async ({

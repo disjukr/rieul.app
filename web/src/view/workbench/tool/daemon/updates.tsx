@@ -11,11 +11,18 @@ import { legacyDaemonUpgradeBunja } from "../../../../state/legacy-daemon-upgrad
 
 import { PropertyListItem, PropertyValue } from "../../../ui/property-list.tsx";
 
-export function DaemonVersionRow(props: { version: string }) {
+export function DaemonVersionRow(props: {
+  version: string;
+  recovering?: boolean;
+}) {
   return (
     <PropertyListItem label="Daemon version">
       <PropertyValue>{props.version}</PropertyValue>
-      <DaemonUpdateSection />
+      {props.recovering ? (
+        <span>Update status will refresh when reconnected.</span>
+      ) : (
+        <DaemonUpdateSection />
+      )}
     </PropertyListItem>
   );
 }

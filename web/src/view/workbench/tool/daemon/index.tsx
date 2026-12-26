@@ -3,7 +3,7 @@ import { useClusterClientRows } from "./cluster-client-rows.ts";
 import { hex } from "../../../../cluster/trust.ts";
 import { ClusterSection } from "./cluster.tsx";
 import type { Machine } from "../../../../state/machines.ts";
-import { style } from "../../../../zyzz.config.ts";
+import { style, theme } from "../../../../zyzz.config.ts";
 import { DaemonVersionRow } from "./updates.tsx";
 import { DaemonNameRow } from "./name.tsx";
 import {
@@ -11,13 +11,18 @@ import {
   subscribeClientsProc,
   subscribeTerminalSessionsProc,
 } from "../../../../protocol/generated/rpc.ts";
-import { callServerStream } from "../../../../protocol/client.ts";
+import { subscribeRpc } from "../../../../state/rpc-recovery.ts";
 import type {
   ClientsTableEvent,
+  DaemonInfo,
   TerminalSessionInfo,
   TerminalSessionsTableEvent,
 } from "../../../../protocol/generated/rpc.ts";
-import type { ConnectionState } from "../../../../state/types.ts";
+import {
+  recoveryOf,
+  connectionStageLabel,
+  type ConnectionState,
+} from "../../../../state/types.ts";
 import type { BreadcrumbItem } from "../../../ui/breadcrumb.tsx";
 import { createSignal, createMemo, createEffect, For } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -81,12 +86,23 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
   const rpcSession = useBunja(rpcSessionBunja);
   const tabState = useBunja(workbenchTabBunja);
   const daemonInfo = () => rpcSession().daemonInfo();
-  const readyDaemonInfo = createMemo(() => {
+  const recovering = createMemo(() => !!recoveryOf(rpcSession().connection()));
+  const readyDaemonInfo = createMemo((previous: DaemonInfo | undefined) => {
     const value = daemonInfo();
-    return value.phase === "ready" ? value.daemonInfo : undefined;
+    return value.phase === "ready"
+      ? value.daemonInfo
+      : recovering()
+        ? previous
+        : undefined;
   });
-  const daemonServerTimeMs = () => rpcSession().daemonServerTimeMs();
-  const daemonUptimeSeconds = () => rpcSession().daemonUptimeSeconds();
+  // The clock belongs to this snapshot. Freeze it during recovery instead
+  // of counting through an outage or implying that the daemon is still up.
+  const daemonServerTimeMs = createMemo((previous: number | undefined) =>
+    recovering() ? previous : rpcSession().daemonServerTimeMs(),
+  );
+  const daemonUptimeSeconds = createMemo((previous: number | undefined) =>
+    recovering() ? previous : rpcSession().daemonUptimeSeconds(),
+  );
   const connection = () => rpcSession().connection();
   const daemonInstanceId = () => rpcSession().daemonInstanceId();
   const machine = () => owner().machine();
@@ -170,28 +186,31 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
       : clientsState().phase === "ready";
     return ready ? undefined : id;
   });
+  const subscriptionKey = createMemo(
+    () =>
+      [
+        daemonInfo().phase,
+        recovering(),
+        isPaired(),
+        machine()?.baseUrl,
+        machine()?.clientId,
+        machine()?.clientSecret,
+        machine()?.id,
+        daemonInstanceId(),
+        rpcSession(),
+        tabState(),
+      ] as const,
+    {
+      equals: (a, b) =>
+        a.length === b.length &&
+        a.every((value, index) => Object.is(value, b[index])),
+    },
+  );
   createEffect(
-    createMemo(
-      () =>
-        [
-          daemonInfo().phase,
-          isPaired(),
-          machine()?.baseUrl,
-          machine()?.clientId,
-          machine()?.clientSecret,
-          machine()?.id,
-          daemonInstanceId(),
-          rpcSession(),
-          tabState(),
-        ] as const,
-      {
-        equals: (a, b) =>
-          a.length === b.length &&
-          a.every((value, index) => Object.is(value, b[index])),
-      },
-    ),
+    subscriptionKey,
     ([
       snapshotDaemonInfoPhase,
+      snapshotRecovering,
       snapshotIsPaired,
       ,
       ,
@@ -223,6 +242,7 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
         return;
       }
       if (snapshotDaemonInfoPhase !== "ready") {
+        if (snapshotRecovering) return;
         clientsRef.current = [];
         setClientsState({
           clients: [],
@@ -237,9 +257,8 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
       }));
       void (async () => {
         try {
-          const transport = await snapshotRpcSession.webTransport();
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            snapshotRpcSession,
             subscribeClientsProc,
             undefined,
             controller.signal,
@@ -266,27 +285,10 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
     },
   );
   createEffect(
-    createMemo(
-      () =>
-        [
-          daemonInfo().phase,
-          isPaired(),
-          machine()?.baseUrl,
-          machine()?.clientId,
-          machine()?.clientSecret,
-          machine()?.id,
-          daemonInstanceId(),
-          rpcSession(),
-          tabState(),
-        ] as const,
-      {
-        equals: (a, b) =>
-          a.length === b.length &&
-          a.every((value, index) => Object.is(value, b[index])),
-      },
-    ),
+    subscriptionKey,
     ([
       snapshotDaemonInfoPhase,
+      snapshotRecovering,
       snapshotIsPaired,
       ,
       ,
@@ -297,6 +299,7 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
       ,
     ]) => {
       if (!snapshotMachineId || snapshotDaemonInfoPhase !== "ready") {
+        if (snapshotMachineId && snapshotRecovering) return;
         setTerminalSessionsState({
           phase: "idle",
           sessions: [],
@@ -317,9 +320,8 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
       }));
       void (async () => {
         try {
-          const transport = await snapshotRpcSession.webTransport();
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            snapshotRpcSession,
             subscribeTerminalSessionsProc,
             undefined,
             controller.signal,
@@ -426,11 +428,15 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
                 onOpenClients={openClientsPage}
                 onOpenRoot={openRootPage}
               />
-              {clientsPageOpen() || rpcSupportPageOpen() ? null : (
+              {!recovering() &&
+              (clientsPageOpen() || rpcSupportPageOpen()) ? null : (
                 <span
-                  class={`${styles.statusPill().class} ${connection().phase}`}
+                  role={recovering() ? "status" : undefined}
+                  class={`${styles.statusPill().class} ${recovering() ? "recovering" : connection().phase}`}
                 >
-                  {connection().phase === "reachable" ? (
+                  {recovering() ? (
+                    <Loader2 size={13} />
+                  ) : connection().phase === "reachable" ? (
                     <CheckCircle2 size={13} />
                   ) : connection().phase === "offline" ? (
                     <WifiOff size={13} />
@@ -443,6 +449,7 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
             </div>
             <div
               {...styles.daemonContent()}
+              inert={recovering()}
               ref={(node) => {
                 content = node;
               }}
@@ -453,8 +460,9 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
                   categoryId={rpcSupportCategory()?.id}
                   onOpenCategory={openRpcSupportCategory}
                 />
-              ) : daemonInfo().phase === "ready" ? (
+              ) : readyDaemonInfo() ? (
                 <DaemonInfoView
+                  recovering={recovering()}
                   managementLinks={props.managementLinks}
                   endpoint={machine()?.baseUrl}
                   daemonName={readyDaemonInfo()!.daemonName}
@@ -518,8 +526,9 @@ function formatDaemonConnectionLabel(connection: ConnectionState): string {
     if (connection.rttMs === undefined) return "Connected";
     return `Connected - latency ${connection.rttMs} ms`;
   }
-  if (connection.phase === "idle") return "Machine unavailable";
-  return "Unconnected";
+  if (connection.phase === "idle")
+    return connectionStageLabel(connection.stage);
+  return connection.recovery ? "Reconnecting…" : "Disconnected";
 }
 interface DaemonBreadcrumbProps {
   clientsPageOpen: boolean;
@@ -637,6 +646,7 @@ type ClientDetail =
     });
 
 interface DaemonInfoViewProps {
+  recovering: boolean;
   clientsPageOpen: boolean;
   clientDetailId?: string;
   clientDetail?: ClientDetail;
@@ -728,7 +738,10 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
                   <PropertyListItem label="Endpoint">
                     <PropertyValue>{props.endpoint ?? "Unknown"}</PropertyValue>
                   </PropertyListItem>
-                  <DaemonVersionRow version={props.version} />
+                  <DaemonVersionRow
+                    version={props.version}
+                    recovering={props.recovering}
+                  />
                   <PropertyListItem label="Machine OS">
                     <PropertyValue>{props.os}</PropertyValue>
                   </PropertyListItem>
@@ -1632,11 +1645,20 @@ namespace styles {
     minWidth: 0,
   });
   export const statusPill = style({
+    "@media (prefers-reduced-motion: no-preference)": {
+      selectors: {
+        "&.recovering svg": { animation: "spin 1.4s linear infinite" },
+      },
+    },
     minWidth: "0",
     display: "inline-flex",
     selectors: {
       "& svg": {
         flex: "0 0 auto",
+      },
+      "&.recovering": {
+        backgroundColor: theme.warningSoft,
+        color: theme.warning,
       },
       "&.offline": {
         backgroundColor: "rgb(255 241 243 / 1)",

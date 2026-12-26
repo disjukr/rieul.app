@@ -19,7 +19,7 @@ import {
   type UpdateStatus,
 } from "../protocol/generated/rpc.ts";
 
-import { callServerStream } from "../protocol/client.ts";
+import { subscribeRpc } from "./rpc-recovery.ts";
 
 export const daemonUpdatesBunja = bunja(() => {
   const rpc = bunja.use(rpcSessionBunja);
@@ -54,7 +54,6 @@ export const daemonUpdatesBunja = bunja(() => {
     );
   });
   let subscription: AbortController | undefined;
-  let retry: ReturnType<typeof setTimeout> | undefined;
   const retiredEpochs = new Set<string>();
   function accept(next: UpdateStatus, source: "subscription" | "command") {
     const current = storedStatus()?.ordering;
@@ -81,25 +80,23 @@ export const daemonUpdatesBunja = bunja(() => {
     const controller = new AbortController();
     subscription = controller;
     try {
-      const transport = await rpc.webTransport();
-      if (!active || token !== generation || controller.signal.aborted) return;
-      for await (const next of callServerStream(
-        transport,
+      for await (const next of subscribeRpc(
+        rpc,
         subscribeUpdateStatusProc,
         undefined,
         controller.signal,
+        () =>
+          setSubscriptionMessage("Update status disconnected. Reconnecting…"),
       )) {
         if (!active || token !== generation || controller.signal.aborted)
           return;
         accept(next, "subscription");
       }
-      if (!controller.signal.aborted)
-        throw new Error("Update subscription ended");
-    } catch {
-      if (active && token === generation && !controller.signal.aborted) {
-        setSubscriptionMessage("Update status disconnected. Reconnecting…");
-        retry = setTimeout(() => void subscribe(token), 1000);
-      }
+    } catch (error) {
+      if (active && token === generation && !controller.signal.aborted)
+        setSubscriptionMessage(
+          error instanceof Error ? error.message : "Update status unavailable.",
+        );
     }
   }
   let active = false,
@@ -107,7 +104,6 @@ export const daemonUpdatesBunja = bunja(() => {
     requestPending = false;
   async function refresh() {
     if (active && supported()) {
-      clearTimeout(retry);
       await subscribe(generation);
     }
   }
@@ -154,7 +150,6 @@ export const daemonUpdatesBunja = bunja(() => {
           ({ info, canSubscribe }) => {
             generation++;
             subscription?.abort();
-            clearTimeout(retry);
             retiredEpochs.clear();
             requestPending = false;
             setSessionEpoch(generation);
@@ -178,7 +173,6 @@ export const daemonUpdatesBunja = bunja(() => {
       generation++;
       requestPending = false;
       subscription?.abort();
-      clearTimeout(retry);
       dispose();
     };
   });

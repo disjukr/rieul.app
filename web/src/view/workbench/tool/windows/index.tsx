@@ -13,7 +13,12 @@ import {
   KeyRound,
   Loader2,
 } from "../../../../solid/icons.tsx";
-import { callServerStream, RpcError } from "../../../../protocol/client.ts";
+import { recoveryOf, type ConnectionState } from "../../../../state/types.ts";
+import {
+  subscribeRpc,
+  type SubscriptionSession,
+} from "../../../../state/rpc-recovery.ts";
+import { RpcError } from "../../../../protocol/client.ts";
 import {
   ProcId,
   subscribeWindowDetailProc,
@@ -34,11 +39,11 @@ import {
 } from "../../../ui/property-list.tsx";
 interface WindowsState {
   message?: string;
-  phase: "idle" | "loading" | "ready" | "error" | "unavailable";
+  phase: "idle" | "loading" | "stale" | "ready" | "error" | "unavailable";
   rows: WindowInfo[];
 }
-interface WindowsRpcSession {
-  webTransport: () => Promise<WebTransport>;
+interface WindowsRpcSession extends SubscriptionSession {
+  connection: () => ConnectionState;
 }
 interface WindowDetailState {
   detail?: WindowDetail;
@@ -213,6 +218,7 @@ function WindowListView(props: WindowListViewProps) {
           props.machineId,
           props.rpcSession,
           props.supported,
+          !!recoveryOf(props.rpcSession.connection()),
         ] as const,
       {
         equals: (a, b) =>
@@ -220,7 +226,13 @@ function WindowListView(props: WindowListViewProps) {
           a.every((value, index) => Object.is(value, b[index])),
       },
     ),
-    ([snapshotDaemonInfoPhase, , snapshotRpcSession, snapshotSupported]) => {
+    ([
+      snapshotDaemonInfoPhase,
+      ,
+      snapshotRpcSession,
+      snapshotSupported,
+      recovering,
+    ]) => {
       if (snapshotDaemonInfoPhase === "error") {
         rowsRef.current = [];
         setState({
@@ -231,6 +243,10 @@ function WindowListView(props: WindowListViewProps) {
         return;
       }
       if (snapshotDaemonInfoPhase !== "ready") {
+        if (recovering && rowsRef.current.length) {
+          setState({ phase: "stale", rows: rowsRef.current });
+          return;
+        }
         rowsRef.current = [];
         setState({
           phase: "loading",
@@ -248,16 +264,17 @@ function WindowListView(props: WindowListViewProps) {
         return;
       }
       const controller = new AbortController();
-      rowsRef.current = [];
-      setState({ phase: "loading", rows: [] });
+      setState((current) =>
+        current.phase === "stale" ? current : { phase: "loading", rows: [] },
+      );
       void (async () => {
         try {
-          const transport = await snapshotRpcSession.webTransport();
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            snapshotRpcSession,
             subscribeWindowsProc,
             undefined,
             controller.signal,
+            () => setState({ phase: "stale", rows: rowsRef.current }),
           )) {
             if (controller.signal.aborted) return;
             const rows = applyWindowsEvent(rowsRef.current, event);
@@ -267,13 +284,6 @@ function WindowListView(props: WindowListViewProps) {
               rows,
             });
           }
-          if (controller.signal.aborted) return;
-          rowsRef.current = [];
-          setState({
-            message: "The window list is no longer available.",
-            phase: "unavailable",
-            rows: [],
-          });
         } catch (err) {
           if (controller.signal.aborted) return;
           rowsRef.current = [];
@@ -337,7 +347,9 @@ function WindowListView(props: WindowListViewProps) {
                   <div
                     class={`${styles.windowRow().class} ${styles.interactiveRow().class}`}
                     role="row"
-                    onDblClick={() => props.onOpenWindow(window)}
+                    onDblClick={() =>
+                      state().phase === "ready" && props.onOpenWindow(window)
+                    }
                   >
                     <span
                       class={`${styles.windowCell().class} ${styles.windowFirstColumn().class}`}
@@ -363,6 +375,9 @@ function WindowListView(props: WindowListViewProps) {
               )}
             </div>
             <footer {...styles.windowsFooter()}>
+              {state().phase === "stale"
+                ? "Reconnecting · Last snapshot · "
+                : ""}
               {state().rows.length}{" "}
               {state().rows.length === 1 ? "window" : "windows"}
             </footer>
@@ -433,18 +448,21 @@ function WindowDetailView(props: WindowDetailViewProps) {
       });
       void (async () => {
         try {
-          const transport = await snapshotRpcSession.webTransport();
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            snapshotRpcSession,
             subscribeWindowDetailProc,
             { windowId: snapshotWindowId },
             controller.signal,
+            () =>
+              setState({
+                phase: "unavailable",
+                message: "Reconnecting to window details…",
+              }),
           )) {
             if (controller.signal.aborted) return;
             setState((current) => applyWindowDetailEvent(current, event));
             if (event.type === "closed") return;
           }
-          if (!controller.signal.aborted) setState(windowNoLongerAvailable());
         } catch (err) {
           if (controller.signal.aborted) return;
           setState(

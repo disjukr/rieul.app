@@ -6,7 +6,7 @@ import {
   createUniqueId,
   For,
 } from "solid-js";
-import { callServerStream } from "../../../../protocol/client.ts";
+import { subscribeRpc } from "../../../../state/rpc-recovery.ts";
 import {
   ProcId,
   subscribeWindowsProc,
@@ -102,10 +102,8 @@ function WindowsSummary(props: ManagementLinkProps) {
       const rows = new Map<string, WindowInfo>();
       void (async () => {
         try {
-          const transport = await rpc.webTransport();
-          if (stop.signal.aborted) return;
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            rpc,
             subscribeWindowsProc,
             undefined,
             stop.signal,

@@ -24,7 +24,10 @@ import {
   Loader2,
   X,
 } from "../../../../solid/icons.tsx";
-import { callServerStream } from "../../../../protocol/client.ts";
+import {
+  subscribeRpc,
+  type SubscriptionSession,
+} from "../../../../state/rpc-recovery.ts";
 import { killProcess } from "../../../../protocol/generated/client.ts";
 import {
   FsEntryKind,
@@ -58,7 +61,7 @@ import {
   PropertyListItem,
   PropertyValue,
 } from "../../../ui/property-list.tsx";
-interface ProcessesRpcSession {
+interface ProcessesRpcSession extends SubscriptionSession {
   webTransport: () => Promise<WebTransport>;
 }
 interface ProcessDetailState {
@@ -402,7 +405,9 @@ function ProcessListView(props: ProcessListViewProps) {
                   <div
                     class={`${styles.processRow().class} ${styles.interactiveRow().class} `}
                     role="row"
-                    onDblClick={() => props.onOpenProcess(process)}
+                    onDblClick={() =>
+                      state().phase === "ready" && props.onOpenProcess(process)
+                    }
                   >
                     <span
                       class={`${`${styles.processCell().class} ${styles.monospaceCell().class} `} ${styles.processFirstColumn().class}`}
@@ -430,6 +435,9 @@ function ProcessListView(props: ProcessListViewProps) {
               )}
             </div>
             <footer {...styles.processesFooter()}>
+              {state().phase === "stale"
+                ? "Reconnecting · Last snapshot · "
+                : ""}
               {state().rows.length}{" "}
               {state().rows.length === 1 ? "process" : "processes"}
             </footer>
@@ -505,7 +513,9 @@ function ProcessChildrenView(props: ProcessChildrenViewProps) {
                   <div
                     class={`${styles.processRow().class} ${styles.interactiveRow().class} `}
                     role="row"
-                    onDblClick={() => props.onOpenProcess(process)}
+                    onDblClick={() =>
+                      state().phase === "ready" && props.onOpenProcess(process)
+                    }
                   >
                     <span
                       {...styles.processCell()}
@@ -630,10 +640,8 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
       });
       void (async () => {
         try {
-          const transport = await snapshotRpcSession.webTransport();
-          if (controller.signal.aborted) return;
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            snapshotRpcSession,
             subscribeProcessDetailProc,
             { pid: snapshotPid },
             controller.signal,
@@ -987,10 +995,8 @@ function ProcessResourcesInUseView(props: ProcessResourcesInUseViewProps) {
       }));
       void (async () => {
         try {
-          const transport = await snapshotRpcSession.webTransport();
-          if (controller.signal.aborted) return;
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            snapshotRpcSession,
             subscribeProcessResourcesInUseProc,
             { pid: snapshotPid },
             controller.signal,
@@ -1236,10 +1242,8 @@ function ProcessSocketsInUseView(props: ProcessSocketsInUseViewProps) {
       }));
       void (async () => {
         try {
-          const transport = await snapshotRpcSession.webTransport();
-          if (controller.signal.aborted) return;
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            snapshotRpcSession,
             subscribeProcessSocketsInUseProc,
             { pid: snapshotPid },
             controller.signal,
@@ -1446,10 +1450,8 @@ function ProcessModulesView(props: ProcessModulesViewProps) {
       }));
       void (async () => {
         try {
-          const transport = await snapshotRpcSession.webTransport();
-          if (controller.signal.aborted) return;
-          for await (const event of callServerStream(
-            transport,
+          for await (const event of subscribeRpc(
+            snapshotRpcSession,
             subscribeProcessModulesProc,
             { pid: snapshotPid },
             controller.signal,

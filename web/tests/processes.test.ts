@@ -73,6 +73,9 @@ function stream() {
         ]),
       );
     },
+    end() {
+      controller.close();
+    },
     fail(error: unknown) {
       controller.error(error);
     },
@@ -244,4 +247,81 @@ test("unsupported, daemon failure, and stream failure remain visible states", as
   });
   stop();
   f.store.dispose();
+});
+
+test("losing one process stream restores its snapshot without disturbing the other machine", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(),
+    a = f.get(),
+    b = f.get(1);
+  const releaseA = a.mount(),
+    releaseB = b.mount();
+  t.after(() => {
+    releaseB();
+    f.store.dispose();
+  });
+  await flush();
+  f.streams[0].send({ type: "snapshot", rows: [row(1)] });
+  f.streams[1].send({ type: "snapshot", rows: [row(2)] });
+  await flush();
+  f.streams[0].end();
+  await flush();
+  assert.equal(a.value.state().phase, "stale");
+  assert.deepEqual(a.value.state().rows, [row(1)]);
+  t.mock.timers.tick(500);
+  await flush();
+  assert.equal(f.streams.length, 3);
+  f.streams[2].send({ type: "snapshot", rows: [row(3)] });
+  await flush();
+  assert.deepEqual(a.value.state(), { phase: "ready", rows: [row(3)] });
+  f.streams[2].fail(new Error("stream reset"));
+  await flush();
+  t.mock.timers.tick(500);
+  await flush();
+  assert.equal(f.streams.length, 3, "repeated short-lived streams back off");
+  t.mock.timers.tick(500);
+  await flush();
+  assert.equal(f.streams.length, 4);
+  f.streams[3].send({ type: "snapshot", rows: [row(4)] });
+  await flush();
+  assert.deepEqual(a.value.state(), { phase: "ready", rows: [row(4)] });
+  assert.deepEqual(b.value.state(), { phase: "ready", rows: [row(2)] });
+  assert.equal(f.streams[1].returns(), 0);
+  f.streams[3].end();
+  await flush();
+  releaseA();
+  t.mock.timers.tick(30000);
+  await flush();
+  assert.equal(f.streams.length, 4);
+});
+
+test("a stalled first snapshot retries only that subscription, but a quiet live snapshot never times out", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(),
+    waiting = f.get(),
+    live = f.get(1);
+  const closeWaiting = waiting.mount(),
+    closeLive = live.mount();
+  t.after(() => {
+    closeWaiting();
+    closeLive();
+    f.store.dispose();
+  });
+  await flush();
+  f.streams[1].send({ type: "snapshot", rows: [row(2)] });
+  await flush();
+  t.mock.timers.tick(30_000);
+  await flush();
+  assert.equal(f.streams[0].returns(), 1);
+  assert.equal(f.streams[1].returns(), 0);
+  t.mock.timers.tick(500);
+  await flush();
+  assert.equal(f.streams.length, 3);
+  f.streams[2].send({ type: "snapshot", rows: [row(3)] });
+  await flush();
+  t.mock.timers.tick(60_000);
+  await flush();
+  assert.equal(f.streams.length, 3);
+  assert.deepEqual(waiting.value.state().rows, [row(3)]);
+  assert.deepEqual(live.value.state().rows, [row(2)]);
 });
