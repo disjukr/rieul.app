@@ -301,17 +301,17 @@ test("Screen workbench opens the catalog without manual connection controls", as
     .getByRole("button", { name: "Screen", exact: true })
     .first()
     .click();
-  await expect(page.getByRole("region", { name: "Screen" })).toBeVisible();
+  const screen = page.getByRole("region", { name: "Screen" });
+  await expect(screen).toBeVisible();
   await expect(
-    page.getByRole("navigation", { name: "Displays", exact: true }),
+    screen.getByRole("navigation", { name: "Displays", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", {
+    screen.getByRole("button", {
       name: /Open screen|Close screen|Reconnect|Open in another window/,
     }),
   ).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /control/i })).toHaveCount(0);
-  const screen = page.getByRole("region", { name: "Screen" });
+  await expect(screen.getByRole("button", { name: /control/i })).toHaveCount(0);
   await expect(screen.locator(":scope > p")).toHaveCount(0);
   await expect(
     screen.getByLabel("Connection status", { exact: true }),

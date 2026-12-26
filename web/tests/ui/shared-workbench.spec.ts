@@ -188,6 +188,10 @@ test("the expand button follows rail hover and keyboard focus without shifting t
   await collapse.click();
   await workbench.hover();
   await expect(expand).toHaveCSS("opacity", "0");
+  // The controls already have their final size while the grid edge is still moving.
+  await expect(page.locator(".app-shell")).not.toHaveClass(
+    /machine-panel-transitioning/,
+  );
   const initialLogo = await logo.boundingBox();
   const initialAdd = await add.boundingBox();
   await expect(add).toBeVisible();

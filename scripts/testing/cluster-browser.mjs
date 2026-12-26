@@ -44,11 +44,19 @@ try {
   await context.addInitScript(
     ({ urls, hashes }) => {
       const Native = window.WebTransport;
+      const live = urls.map(() => new Set());
+      const blocked = new Set();
+      const failures = urls.map(() => 0);
+      window.fixtureNetwork = { live, blocked, failures };
       window.WebTransport = class extends Native {
         constructor(url, options = {}) {
           const index = urls.indexOf(String(url));
           if (index < 0)
             throw new Error("Transport outside isolated fixture denied");
+          if (blocked.has(index)) {
+            failures[index]++;
+            throw new Error("Simulated machine outage");
+          }
           const value = Uint8Array.from(hashes[index].match(/../g), (h) =>
             parseInt(h, 16),
           );
@@ -56,6 +64,9 @@ try {
             ...options,
             serverCertificateHashes: [{ algorithm: "sha-256", value }],
           });
+          live[index].add(this);
+          const release = () => live[index].delete(this);
+          this.closed.then(release, release);
         }
       };
     },
@@ -245,6 +256,77 @@ try {
   await expectBothMachines();
   await page.reload();
   await expectBothMachines();
+  // Promotion retires the original direct pairing. Use a separate local
+  // pairing for operations that intentionally leave and rejoin this cluster.
+  await page.waitForFunction(() =>
+    JSON.parse(localStorage.getItem("rieul.machines.v1")).every(
+      (m) => !m.clientSecret,
+    ),
+  );
+  // Disconnect only B. A must keep the very same QUIC session and active
+  // tab, even as B goes through failed attempts and resumes subscriptions.
+  await page.waitForFunction(() =>
+    window.fixtureNetwork.live.every((sessions) => sessions.size === 1),
+  );
+  const selectedTabs = () =>
+    panes
+      .getByRole("tab", { selected: true })
+      .evaluateAll((tabs) =>
+        tabs.map((tab) => tab.closest("[data-tab-id]").dataset.tabId),
+      );
+  const beforeOutage = await selectedTabs();
+  assert.equal(beforeOutage.length, 2);
+  await page.evaluate(() => {
+    const network = window.fixtureNetwork;
+    network.primary = [...network.live[0]][0];
+    network.blocked.add(1);
+    for (const session of network.live[1]) session.close();
+  });
+  await expect(
+    replica.getByRole("button", { name: /Reconnecting/ }),
+  ).toBeVisible();
+  await expect(
+    panes.first().getByRole("status").filter({ hasText: "Reconnecting…" }),
+  ).toBeVisible();
+  await page.waitForFunction(() => window.fixtureNetwork.failures[1] >= 2);
+  await expect(ready).toHaveCount(1);
+  await expect(panes.first().locator(localNode)).toContainText("Replica");
+  await expect(panes.first()).toContainText(
+    "Update status will refresh when reconnected.",
+  );
+  await expect(panes.first()).not.toContainText("Uptime Unknown");
+  await expect(panes.last().locator(localNode)).toContainText("Primary");
+  assert.deepEqual(await selectedTabs(), beforeOutage);
+  await page.screenshot({
+    path: fileURLToPath(
+      new URL("../../tmp/recovery-disconnected.png", import.meta.url),
+    ),
+  });
+  await page.evaluate(() => window.fixtureNetwork.blocked.delete(1));
+  await expect(ready).toHaveCount(2, { timeout: 15000 });
+  await expectBothMachines();
+  assert.ok(
+    await page.evaluate(() => {
+      const network = window.fixtureNetwork;
+      return network.live[0].has(network.primary) && network.live[1].size === 1;
+    }),
+    "the primary connection must survive replica recovery",
+  );
+  // A changed table row must reach the already-open UI via the restored
+  // client stream, without relying on a reload or another info request.
+  const localPair = await pairReplica("isolated direct client");
+  await expect(
+    panes.first().getByRole("region", { name: "Clients", exact: true }),
+  ).toContainText("isolated direct client");
+  await expect(
+    panes.last().getByRole("region", { name: "Clients", exact: true }),
+  ).not.toContainText("isolated direct client");
+  assert.deepEqual(await selectedTabs(), beforeOutage);
+  await page.screenshot({
+    path: fileURLToPath(
+      new URL("../../tmp/recovery-restored.png", import.meta.url),
+    ),
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await expectBothMachines();
   await expect(panes.first()).toBeInViewport({ ratio: 0.99 });
@@ -269,14 +351,6 @@ try {
       .pathname,
   });
   await page.setViewportSize({ width: 1280, height: 900 });
-  // Promotion retires the original direct pairing. Use a separate local
-  // pairing for operations that intentionally leave and rejoin this cluster.
-  await page.waitForFunction(() =>
-    JSON.parse(localStorage.getItem("rieul.machines.v1")).every(
-      (m) => !m.clientSecret,
-    ),
-  );
-  const localPair = await pairReplica("isolated direct client");
   const endpoints = { a: fixture.a, local: localPair };
   const second = await context.newPage();
   await second.goto(url);
@@ -641,7 +715,7 @@ try {
     0,
   );
   console.log(
-    "PASS: browser pairing → automatic adoption/discovery → second-node RPC; nonextractable key, concurrent tabs, reload, actual synthetic process restart, narrow UI, storage failure, leave, cancel/rejoin, primary transfer UI, shared panes on two machines, replica → primary TLS approval revocation without automatic re-adoption",
+    "PASS: browser pairing → automatic adoption/discovery → second-node RPC; nonextractable key, concurrent tabs, reload, actual synthetic process restart, narrow UI, storage failure, leave, cancel/rejoin, primary transfer UI, shared panes on two machines, single-machine recovery and live subscription update, replica → primary TLS approval revocation without automatic re-adoption",
   );
 } finally {
   await browser?.close();

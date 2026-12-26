@@ -7,7 +7,8 @@ import type {
 import { createMemo, Show } from "solid-js";
 
 import { useBunja } from "bunja/solid";
-import { WifiOff, X } from "../../../solid/icons.tsx";
+import { recoveryOf } from "../../../state/types.ts";
+import { KeyRound, Loader2, WifiOff, X } from "../../../solid/icons.tsx";
 import { MachineIcon } from "../../machine-icon.tsx";
 import { rpcSessionBunja } from "../../../state/rpc-session.ts";
 import { machineBunja } from "../../../state/machine-store.ts";
@@ -37,9 +38,24 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
   const label = useWorkbenchTabLabel(tab);
   const machine = useBunja(machineBunja);
   const session = useBunja(rpcSessionBunja);
-  const offline = createMemo(
-    () => !machine().machine() || session().connection().phase === "offline",
-  );
+  const issue = createMemo(() => {
+    if (!machine().machine()) return "offline";
+    const info = session().daemonInfo();
+    if (info.phase === "error" && info.needsPairing) return "pairing";
+    const connection = session().connection();
+    if (recoveryOf(connection)) return "recovering";
+    return connection.phase === "offline" ? "offline" : undefined;
+  });
+  const issueLabel = () => {
+    switch (issue()) {
+      case "recovering":
+        return "Reconnecting…";
+      case "pairing":
+        return "Pairing required";
+      case "offline":
+        return "Offline";
+    }
+  };
   const machineName = () => machine().machine()?.name ?? tab()?.machineId;
   const tabClassName = createMemo(() =>
     className(
@@ -82,14 +98,24 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
               onClick={() => tabState().selectTab()}
               title={machineName() + " · " + label()}
               aria-description={
-                offline() ? machineName() + " · Offline" : machineName()
+                issue() ? machineName() + " · " + issueLabel() : machineName()
               }
             >
               <MachineIcon machine={machine().machine()} size={14} />
               <span {...styles.workbenchTabTitle()}>{label()}</span>
-              {offline() ? (
-                <span {...styles.offline()} aria-hidden="true" title="Offline">
-                  <WifiOff size={11} />
+              {issue() ? (
+                <span
+                  {...styles.offline()}
+                  aria-hidden="true"
+                  title={issueLabel()}
+                >
+                  {issue() === "recovering" ? (
+                    <Loader2 size={12} className={styles.retrying().class} />
+                  ) : issue() === "pairing" ? (
+                    <KeyRound size={11} />
+                  ) : (
+                    <WifiOff size={11} />
+                  )}
                 </span>
               ) : null}
             </button>
@@ -338,6 +364,12 @@ namespace styles {
     padding: "0",
     color: theme.textSecondary,
     opacity: 0.48,
+  });
+  export const retrying = style({
+    color: theme.warning,
+    "@media (prefers-reduced-motion: no-preference)": {
+      animation: "spin 1.4s linear infinite",
+    },
   });
   export const offline = style({
     display: "inline-flex",

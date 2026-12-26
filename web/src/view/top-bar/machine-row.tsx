@@ -5,6 +5,8 @@ import {
   ChevronDown,
   ChevronRight,
   MoreHorizontal,
+  KeyRound,
+  Loader2,
   Radio,
   RefreshCw,
   Settings,
@@ -18,7 +20,12 @@ import {
   rpcSessionBunja,
   type DaemonInfoState,
 } from "../../state/rpc-session.ts";
-import type { ConnectionState } from "../../state/types.ts";
+import { nowBunja } from "../../state/now.ts";
+import {
+  connectionStageLabel,
+  recoveryOf,
+  type ConnectionState,
+} from "../../state/types.ts";
 import { workbenchBunja } from "../../state/workbench.ts";
 import { style, theme } from "../../zyzz.config.ts";
 import {
@@ -55,7 +62,17 @@ export function MachineRow(props: {
   const focused = () => workbench().activeTab()?.machineId === props.id;
   const expanded = () => store().expandedIds().includes(props.id);
   const detail = () => connectionDetail(rpc().connection(), rpc().daemonInfo());
-  const phase = () => rpc().connection().phase;
+  const needsPairing = () => {
+    const info = rpc().daemonInfo();
+    return info.phase === "error" && info.needsPairing;
+  };
+  const phase = () => {
+    if (needsPairing()) return "pairing";
+    const connection = rpc().connection();
+    const recovery = recoveryOf(connection);
+    if (recovery) return recovery.attempt >= 6 ? "unavailable" : "recovering";
+    return connection.phase;
+  };
   const menuRef = { current: null as HTMLDivElement | null };
   const [menu, setMenu] = createSignal<{
     kind: MenuKind;
@@ -128,7 +145,15 @@ export function MachineRow(props: {
         aria-expanded={menu()?.kind === "connection" ? "true" : "false"}
         onClick={(event) => open("connection", event.currentTarget)}
       >
-        <span {...styles.dot()} data-phase={phase()} />
+        {phase() === "recovering" || phase() === "unavailable" ? (
+          <span {...styles.reconnecting()} data-phase={phase()}>
+            <Loader2 size={14} aria-hidden="true" />
+          </span>
+        ) : needsPairing() ? (
+          <KeyRound size={14} className={styles.pairing().class} />
+        ) : (
+          <span {...styles.dot()} data-phase={phase()} />
+        )}
       </button>
     );
   }
@@ -167,7 +192,7 @@ export function MachineRow(props: {
             props.reorder.preview()?.target === props.id ? "" : undefined
           }
           aria-label={name()}
-          title={name()}
+          title={props.collapsed ? name() + " · " + detail() : name()}
           aria-expanded={
             (props.collapsed ? menu()?.kind === "tools" : expanded())
               ? "true"
@@ -219,6 +244,14 @@ export function MachineRow(props: {
           machine={machine()}
           connection={rpc().connection()}
           daemonInfo={rpc().daemonInfo()}
+          pairAgain={
+            needsPairing()
+              ? () => {
+                  unpair();
+                  modal().openPairMachineModal(props.id);
+                }
+              : undefined
+          }
           reconnect={() => {
             close();
             rpc().reconnect();
@@ -333,12 +366,23 @@ export function MachineRow(props: {
 }
 function ConnectionPopover(componentProps: {
   reconnect: () => void;
+  pairAgain?: () => void;
   connection?: ConnectionState;
   daemonInfo: DaemonInfoState;
   machine?: Machine;
   menuRef: { current: HTMLDivElement | null };
   position?: FloatingMenuPosition;
 }) {
+  const clock = useBunja(nowBunja);
+  const recovery = () => recoveryOf(componentProps.connection);
+  const retryLabel = () => {
+    const retry = recovery();
+    if (!retry?.retryAt) return connectionStageLabel(retry?.stage);
+    const seconds = Math.ceil(
+      (retry.retryAt - clock().nowEverySecond()) / 1000,
+    );
+    return seconds > 0 ? `In ${seconds}s` : "Now";
+  };
   const daemon = createMemo(() =>
     componentProps.daemonInfo.phase === "ready"
       ? componentProps.daemonInfo.daemonInfo
@@ -382,33 +426,62 @@ function ConnectionPopover(componentProps: {
           componentProps.machine?.baseUrl.replace(/^https?:\/\//, "") ?? "-"
         }
       />
-      <ConnectionRow label="OS" value={daemon()?.os ?? "-"} />
-      <ConnectionRow label="Version" value={daemon()?.version ?? "-"} />
-      <ConnectionRow
-        label="Instance"
-        value={daemon()?.instanceId ?? componentProps.daemonInfo.phase}
-      />
-      <ConnectionRow
-        label="RPC"
-        value={
-          daemon() ? `${daemon()!.supportedProcIds.length} procedures` : "-"
-        }
-      />
-      {componentProps.connection?.phase === "offline" ? (
+      {recovery() ? (
+        <>
+          <ConnectionRow
+            label="Disconnected"
+            value={new Date(recovery()!.since).toLocaleTimeString()}
+          />
+          <ConnectionRow label="Last error" value={recovery()!.error} wrap />
+          <ConnectionRow label="Next retry" value={retryLabel()} />
+        </>
+      ) : daemon() ? (
+        <>
+          <ConnectionRow label="OS" value={daemon()?.os ?? "-"} />
+          <ConnectionRow label="Version" value={daemon()?.version ?? "-"} />
+          <ConnectionRow
+            label="Instance"
+            value={daemon()?.instanceId ?? componentProps.daemonInfo.phase}
+          />
+          <ConnectionRow
+            label="RPC"
+            value={
+              daemon() ? `${daemon()!.supportedProcIds.length} procedures` : "-"
+            }
+          />
+        </>
+      ) : null}
+      {componentProps.pairAgain ? (
+        <FloatingMenuItem onClick={componentProps.pairAgain}>
+          <KeyRound size={15} />
+          Pair again
+        </FloatingMenuItem>
+      ) : null}
+      {componentProps.connection?.phase === "offline" && !recovery()?.stage ? (
         <FloatingMenuItem onClick={componentProps.reconnect}>
           <RefreshCw size={15} />
-          Reconnect
+          {recovery() ? "Reconnect now" : "Reconnect"}
         </FloatingMenuItem>
       ) : null}
     </FloatingMenu>
   );
 }
 
-function ConnectionRow(componentProps: { label: string; value: string }) {
+function ConnectionRow(componentProps: {
+  label: string;
+  value: string;
+  wrap?: boolean;
+}) {
   return (
     <div {...styles.popoverRow()}>
       <span {...styles.popoverLabel()}>{componentProps.label}</span>
-      <span {...styles.popoverValue()}>{componentProps.value}</span>
+      <span
+        {...styles.popoverValue()}
+        data-wrap={componentProps.wrap ? "" : undefined}
+        title={componentProps.value}
+      >
+        {componentProps.value}
+      </span>
     </div>
   );
 }
@@ -417,6 +490,9 @@ function connectionDetail(
   connection: ConnectionState | undefined,
   daemonInfo: DaemonInfoState,
 ): string {
+  if (daemonInfo.phase === "error" && daemonInfo.needsPairing)
+    return "Pairing required";
+  if (recoveryOf(connection)) return "Daemon unavailable · Reconnecting…";
   if (connection?.phase === "reachable") {
     const rtt =
       connection.rttMs === undefined ? "live" : `${connection.rttMs} ms`;
@@ -424,7 +500,8 @@ function connectionDetail(
       ? `Daemon ready · ${rtt}`
       : `Transport ready · daemon ${daemonInfo.phase}`;
   }
-  if (connection?.phase === "idle") return "Checking daemon availability";
+  if (connection?.phase === "idle")
+    return connectionStageLabel(connection.stage);
   return "Daemon unavailable";
 }
 
@@ -517,6 +594,15 @@ namespace styles {
     },
     "@media (max-width: 680px)": { width: "38px", height: "40px" },
   });
+  export const reconnecting = style({
+    display: "inline-flex",
+    color: theme.warning,
+    selectors: { '&[data-phase="unavailable"]': { color: theme.danger } },
+    "@media (prefers-reduced-motion: no-preference)": {
+      animation: "spin 1.4s linear infinite",
+    },
+  });
+  export const pairing = style({ color: theme.danger });
   export const dot = style({
     height: "7px",
     width: "7px",
@@ -524,7 +610,10 @@ namespace styles {
     backgroundColor: theme.warning,
     selectors: {
       '&[data-phase="reachable"]': { backgroundColor: theme.success },
-      '&[data-phase="offline"]': { backgroundColor: theme.danger },
+      '&[data-phase="offline"]': { backgroundColor: theme.textTertiary },
+      '&[data-phase="unavailable"], &[data-phase="pairing"]': {
+        backgroundColor: theme.danger,
+      },
       "&[data-compact]": {
         position: "absolute",
         bottom: "5px",
@@ -596,6 +685,7 @@ namespace styles {
     backdropFilter: "blur(40px)",
     zIndex: 60,
     width: "320px",
+    maxWidth: "calc(100vw - 16px)",
     gap: "0",
     borderRadius: theme.radiusXl,
     padding: "0",
@@ -650,6 +740,14 @@ namespace styles {
     fontWeight: 650,
   });
   export const popoverValue = style({
+    selectors: {
+      "&[data-wrap]": {
+        whiteSpace: "normal",
+        overflowWrap: "anywhere",
+        paddingTop: "6px",
+        paddingBottom: "6px",
+      },
+    },
     minWidth: "0",
     overflow: "hidden",
     textOverflow: "ellipsis",

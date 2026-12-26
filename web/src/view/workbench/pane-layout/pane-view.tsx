@@ -22,6 +22,7 @@ import {
   Columns2,
   Copy,
   GripVertical,
+  Loader2,
   MoreHorizontal,
   Plus,
   Rows2,
@@ -31,6 +32,7 @@ import {
 import { closeTerminalSession } from "../../../protocol/generated/client.ts";
 import { MachineIcon } from "../../machine-icon.tsx";
 import { machineStoreBunja } from "../../../state/machine-store.ts";
+import { recoveryOf } from "../../../state/types.ts";
 import { rpcSessionBunja } from "../../../state/rpc-session.ts";
 import {
   workbenchBunja,
@@ -654,6 +656,45 @@ function TerminalCloseBinding(props: { closers: TerminalClosers }) {
   return null;
 }
 
+function RecoveryNotice() {
+  const rpc = useBunja(rpcSessionBunja);
+  const tab = useBunja(workbenchTabBunja);
+  const since = createMemo(() => {
+    const current = tab().tab();
+    if (!tab().active() || !current) return;
+    // The daemon overview and terminal already expose their own live status.
+    if (
+      current.tool === "terminal" ||
+      (current.tool === "desktop" && !current.desktopDisplayId) ||
+      (current.tool === "daemon" &&
+        current.daemonManagementPage !== "processes" &&
+        current.daemonManagementPage !== "windows")
+    )
+      return;
+    return recoveryOf(rpc().connection())?.since;
+  });
+  const [visible, setVisible] = createSignal(false);
+  createEffect(since, (lost) => {
+    setVisible(false);
+    if (lost === undefined) return;
+    const timer = setTimeout(
+      () => setVisible(true),
+      Math.max(0, lost + 1500 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  });
+  return (
+    <>
+      {visible() && since() !== undefined ? (
+        <div role="status" {...styles.recoveryNotice()}>
+          <Loader2 size={14} aria-hidden="true" />
+          Reconnecting…
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export function WorkbenchTabPage(props: {
   tabId: string;
   machineId: string;
@@ -683,6 +724,7 @@ export function WorkbenchTabPage(props: {
               <TerminalCloseBinding closers={props.terminalClosers} />
             ) : null}
             <WorkbenchToolContent />
+            <RecoveryNotice />
           </MachineProvider>
         </WorkbenchTabIdContext>
       ) : (
@@ -1063,7 +1105,31 @@ namespace styles {
       borderRadius: "0",
     },
   });
+  export const recoveryNotice = style({
+    position: "absolute",
+    bottom: "10px",
+    left: "50%",
+    transform: "translateX(-50%)",
+    zIndex: 12,
+    pointerEvents: "none",
+    borderRadius: "999px",
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    color: theme.warning,
+    backgroundColor: theme.warningSoft,
+    boxShadow: "0 2px 12px rgb(0 0 0 / .12)",
+    padding: "6px 11px",
+    fontSize: "12px",
+    fontWeight: 650,
+    maxWidth: "calc(100% - 12px)",
+    overflow: "hidden",
+    "@media (prefers-reduced-motion: no-preference)": {
+      selectors: { "& svg": { animation: "spin 1.4s linear infinite" } },
+    },
+  });
   export const workbenchTabPage = style({
+    position: "relative",
     container: "workbench-tab-page / inline-size",
     display: "block",
     selectors: {
