@@ -9,6 +9,14 @@ interface ClientDetailFixtureWindow extends Window {
   };
 }
 
+test.afterEach(async ({ page }) => {
+  expect(await page.pageErrors()).toEqual([]);
+  const errors = (await page.consoleMessages())
+    .filter((message) => message.type() === "error")
+    .map((message) => message.text());
+  expect(errors).toEqual([]);
+});
+
 test("cluster and direct client details share a view without mixing terminal ownership", async ({
   page,
 }) => {

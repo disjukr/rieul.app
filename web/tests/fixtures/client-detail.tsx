@@ -269,6 +269,7 @@ render(
           workbenchTabBunja,
           () =>
             ({
+              active: () => true,
               tab,
               openRelatedTab: (session: { terminalSessionId: string }) =>
                 opened.push(session.terminalSessionId),
