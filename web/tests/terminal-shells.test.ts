@@ -1,13 +1,8 @@
+import { rpcSessionStub } from "./helpers/rpc-session.ts";
 import { createRoot, createSignal, flush as flushSolid } from "solid-js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  bunja,
-  createBunjaStore,
-  createReadScopeFn,
-  override,
-  type Bunja,
-} from "bunja";
+import { bunja, createBunjaStore, createReadScopeFn, override } from "bunja";
 import { terminalShellsBunja } from "../src/state/terminal-shells.ts";
 import { rpcSessionBunja } from "../src/state/rpc-session.ts";
 import { encodeAvailableShellsTableEventValue } from "../src/protocol/generated/rpc.ts";
@@ -87,36 +82,16 @@ function fixture() {
       return channel.transportStream;
     },
   } as WebTransport;
-  type RpcSession =
-    typeof rpcSessionBunja extends Bunja<infer Value> ? Value : never;
-  function unused(): never {
-    throw new Error("Unexpected RPC method in shell test");
-  }
   const sessions = machines.map(() => {
     const [daemonInstanceId, setDaemonInstanceId] = createSignal<
       string | undefined
     >("daemon");
     return {
-      cluster: () => ({ supported: false, message: "fixture" }),
-      refreshCluster: async () => {},
-      refreshDaemonInfo: async () => {},
-      closeRpcSession: unused,
-      reconnect: unused,
-      resetController: unused,
-      startPairingSession: async () => unused(),
-      completePairingSession: async () => unused(),
-      connection: createSignal({ phase: "idle" as const })[0],
-      daemonInfo: createSignal({ phase: "idle" as const })[0],
-      daemonServerTimeMs: createSignal(undefined)[0],
-      daemonUptimeSeconds: createSignal(undefined)[0],
-      daemonInstanceId,
+      ...rpcSessionStub({
+        daemonInstanceId,
+        webTransport: async () => transport,
+      }),
       setDaemonInstanceId,
-      openUdpAssociation: async () => {
-        throw new Error("Unexpected UDP association");
-      },
-      webTransport: async () => transport,
-    } satisfies RpcSession & {
-      setDaemonInstanceId: typeof setDaemonInstanceId;
     };
   });
   const store = createBunjaStore({

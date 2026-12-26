@@ -1,9 +1,11 @@
 import { style, theme } from "../zyzz.config.ts";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createMemo } from "solid-js";
+import { createEffect, createMemo, For } from "solid-js";
 
 import { useBunja } from "bunja/solid";
 
+import { MachineProvider } from "../state/machine.tsx";
+import { rpcSessionBunja } from "../state/rpc-session.ts";
 import { machineStoreBunja } from "../state/machine-store.ts";
 import { className } from "./class-name.ts";
 import { MachineModalHost } from "./machine-panel/index.tsx";
@@ -18,11 +20,35 @@ import "./workbench/backdrop.css";
 export default function View() {
   return (
     <Layout>
+      <MachineConnections />
       <TopBarRegion />
       <WorkbenchRegion />
       <MachineModalHost />
     </Layout>
   );
+}
+
+// Keep every registered machine alive independently of which rows or tabs
+// are visible. Bunja shares the same id + endpoint instance with all tools.
+function MachineConnections() {
+  const store = useBunja(machineStoreBunja);
+  return (
+    <For
+      each={store()
+        .machines()
+        .map((machine) => machine.id)}
+    >
+      {(id) => (
+        <MachineProvider id={id}>
+          <MachineConnection />
+        </MachineProvider>
+      )}
+    </For>
+  );
+}
+function MachineConnection() {
+  useBunja(rpcSessionBunja);
+  return null;
 }
 
 interface LayoutProps {

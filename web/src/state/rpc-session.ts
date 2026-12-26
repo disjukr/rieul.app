@@ -1,11 +1,17 @@
 import {
+  ClusterAccessError,
   authenticateCluster,
   authenticateDetached,
   synchronizeCluster,
   type ClusterStatus,
 } from "../cluster/connection.ts";
 import { storeHistory, type ClusterRecord } from "../cluster/storage.ts";
-import { endpoint, hex, verifyHistory } from "../cluster/trust.ts";
+import {
+  ClusterIdentityError,
+  endpoint,
+  hex,
+  verifyHistory,
+} from "../cluster/trust.ts";
 import {
   createSignal,
   createMemo,
@@ -17,12 +23,14 @@ import {
   type Accessor,
 } from "solid-js";
 import { bunja } from "bunja";
+import { retryAfter, untilAborted } from "./rpc-recovery.ts";
 import { nowBunja } from "./now.ts";
 import {
   authenticateWebTransport,
   closeWebTransport as closeProtocolWebTransport,
   openWebTransport,
   isInvalidCredentialsError,
+  RpcError,
 } from "../protocol/client.ts";
 import {
   associateUdpSocket,
@@ -53,7 +61,7 @@ import { MachineBaseUrlScope } from "./machine-scopes.ts";
 import { machineBunja, machineStoreBunja } from "./machine-store.ts";
 import type { Machine } from "./machines.ts";
 import { browserClientLabel, clusterDisplayLabel } from "./client-label.ts";
-import type { ConnectionState } from "./types.ts";
+import type { ConnectionStage, ConnectionState } from "./types.ts";
 // The first client-table event is an authenticated snapshot. Read the exact
 // direct ID before retiring it; never match cluster and local rows by label.
 async function readOwnPairingLabel(transport: WebTransport, clientId: string) {
@@ -86,7 +94,7 @@ interface DatagramRuntime {
   udp: ReturnType<typeof createUdpAssociations>;
   nextPingId: number;
   onRtt: (rttMs: number) => void;
-  onFailure: () => void;
+  onFailure: (error: Error) => void;
   pendingPing?: DatagramPing;
   pingInterval: ReturnType<typeof setInterval>;
   writer: WritableStreamDefaultWriter<Uint8Array>;
@@ -97,9 +105,13 @@ interface DatagramPing {
   startedAt: number;
   timeout: ReturnType<typeof setTimeout>;
 }
-interface ManagedRpcSession {
+export interface RpcConnection {
+  readonly transport: WebTransport;
+  readonly generation: number;
+  readonly signal: AbortSignal;
+}
+interface ManagedRpcSession extends RpcConnection {
   closed: boolean;
-  generation: number;
   localPairing?: boolean;
   authenticatedClientId?: string;
   detached?: boolean;
@@ -113,7 +125,6 @@ interface ManagedRpcSession {
   clusterTimer?: ReturnType<typeof setTimeout>;
   clusterSyncing?: boolean;
   newPairing?: boolean;
-  transport: WebTransport;
 }
 interface IdleDaemonInfoState {
   phase: "idle";
@@ -159,6 +170,7 @@ interface RpcSessionController {
     signal?: AbortSignal,
   ) => Promise<UdpAssociation>;
   webTransport: () => Promise<WebTransport>;
+  waitForConnection: (signal: AbortSignal) => Promise<RpcConnection>;
 }
 interface RpcSessionControllerEnv {
   applyCluster: (
@@ -178,7 +190,6 @@ interface RpcSessionControllerEnv {
   ) => void;
   machineId: string;
   setReportedDaemonName: (machineId: string, name: string | undefined) => void;
-  onAuthenticatedSessionInvalidated: () => void;
   setMachineCredentialExpiry: (
     machineId: string,
     clientCredentialExpiresAtUnix: number,
@@ -198,6 +209,7 @@ export const rpcSessionBunja = bunja(() => {
   const now = bunja.use(nowBunja);
   const owner = getOwner();
   let activeController: RpcSessionController | undefined;
+  let disposed = false;
   const idleRpcSessionState = initialRpcSessionState();
   const [activeControllerValue, writeActiveController] = createSignal<
     RpcSessionController | undefined
@@ -232,12 +244,15 @@ export const rpcSessionBunja = bunja(() => {
     return Math.max(0, uptimeSeconds);
   });
   bunja.effect(() => {
-    replaceController();
+    disposed = false;
+    if (!activeController) setActiveController(instantiateController());
     return () => {
+      disposed = true;
       disposeController();
     };
   });
   function controller(): RpcSessionController {
+    if (disposed) throw new Error("RPC session is disconnected");
     const current = activeController;
     if (current) return current;
     const controller = instantiateController();
@@ -248,6 +263,7 @@ export const rpcSessionBunja = bunja(() => {
     return controller;
   }
   function replaceController() {
+    if (disposed) return;
     disposeController();
     setActiveController(instantiateController());
   }
@@ -261,16 +277,14 @@ export const rpcSessionBunja = bunja(() => {
   }
   function instantiateController(): RpcSessionController | undefined {
     const machineId = machineState.machineId;
-    if (!machineId || !untrack(machineState.machine)) {
+    const machine = untrack(machineState.machine);
+    if (!machineId || !machine) {
       return undefined;
     }
     const created = runWithOwner(owner, () =>
       createRoot((dispose) => {
         const controller = createRpcSessionController(
-          controllerEnv(machineId, () => {
-            if (activeController === rpcController)
-              rpcController.closeRpcSession();
-          }),
+          controllerEnv(machineId, machine.baseUrl),
         );
         const rpcController: RpcSessionController = {
           ...controller,
@@ -303,15 +317,17 @@ export const rpcSessionBunja = bunja(() => {
   }
   function controllerEnv(
     machineId: string,
-    onAuthenticatedSessionInvalidated: () => void,
+    baseUrl: string,
   ): RpcSessionControllerEnv {
     return {
       applyCluster: machines.applyCluster,
       finishPromotion: machines.finishPromotion,
       markDetached: machines.markDetached,
-      getMachine: () => machines.findMachine(machineId),
+      getMachine: () => {
+        const machine = machines.findMachine(machineId);
+        return machine?.baseUrl === baseUrl ? machine : undefined;
+      },
       machineId,
-      onAuthenticatedSessionInvalidated,
       setMachineCredentialExpiry: machines.setMachineCredentialExpiry,
       setReportedDaemonName: machines.setReportedDaemonName,
     };
@@ -331,8 +347,24 @@ export const rpcSessionBunja = bunja(() => {
   function completePairingSession(code: string) {
     return controller().completePairingSession(code);
   }
-  function webTransport(): Promise<WebTransport> {
+  async function webTransport(): Promise<WebTransport> {
     return controller().webTransport();
+  }
+  async function waitForConnection(
+    signal: AbortSignal,
+  ): Promise<RpcConnection> {
+    for (;;) {
+      signal.throwIfAborted();
+      const current = controller();
+      try {
+        return await current.waitForConnection(signal);
+      } catch (error) {
+        // A local re-pair may replace a controller inside this scope. Keep
+        // reads on this machine only; disposing the scope always ends them.
+        if (disposed || current === activeController || !activeController)
+          throw error;
+      }
+    }
   }
   return {
     cluster: () => rpcSession().cluster,
@@ -351,6 +383,7 @@ export const rpcSessionBunja = bunja(() => {
     openUdpAssociation: (family: UdpAddressFamily, signal?: AbortSignal) =>
       controller().openUdpAssociation(family, signal),
     webTransport,
+    waitForConnection,
   };
 });
 function createRpcSessionController(
@@ -361,6 +394,9 @@ function createRpcSessionController(
   let pairingStarted = false;
   let paused = false;
   let retryCount = 0;
+  let lostAt: number | undefined;
+  let ready: ManagedRpcSession | undefined;
+  const waiters = new Set<() => void>();
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let attempt: AbortController | undefined;
   let managed: ManagedRpcSession | undefined;
@@ -371,7 +407,11 @@ function createRpcSessionController(
   browserWindow?.addEventListener("online", resume);
   browserWindow?.addEventListener("pageshow", resume);
   browserDocument?.addEventListener("visibilitychange", resume);
-  function resume() {
+  function resume(event: Event) {
+    // Normal navigation also fires pageshow. It must not bypass the very
+    // first backoff if a machine failed before the document finished loading.
+    if (event.type === "pageshow" && !(event as PageTransitionEvent).persisted)
+      return;
     if (closed || paused || browserDocument?.visibilityState === "hidden")
       return;
     // pageshow/online/visibilitychange commonly arrive together on mobile.
@@ -395,20 +435,47 @@ function createRpcSessionController(
     clearTimeout(retryTimer);
     retryTimer = undefined;
   }
-  function scheduleRetry() {
+  function scheduleRetry(error: unknown) {
     if (closed || paused || retryTimer !== undefined) return;
     const ceiling = Math.min(10_000, 500 * 2 ** Math.min(retryCount++, 5));
-    retryTimer = setTimeout(
-      () => {
-        retryTimer = undefined;
-        void openInitialSession();
-      },
-      ceiling * (0.5 + Math.random() * 0.5),
-    );
+    const delay = ceiling * (0.5 + Math.random() * 0.5);
+    const since = (lostAt ??= Date.now());
+    const recovery = {
+      since,
+      attempt: retryCount,
+      error: error instanceof Error ? error.message : "Connection lost",
+      retryAt: Date.now() + delay,
+    };
+    setState((state) => ({
+      ...state,
+      connection: { phase: "offline", recovery },
+    }));
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      void openInitialSession();
+    }, delay);
+  }
+  function opening(stage: ConnectionStage) {
+    setState((state) => {
+      const recovery =
+        state.connection.phase === "offline" && state.connection.recovery;
+      return {
+        ...state,
+        connection: recovery
+          ? {
+              phase: "offline",
+              recovery: { ...recovery, retryAt: undefined, stage },
+            }
+          : { phase: "idle", stage },
+        daemonInfo:
+          stage === "initializing" ? { phase: "loading" } : state.daemonInfo,
+      };
+    });
   }
   function loseSession(generation: number, error?: unknown) {
     if (closed || generation !== sessionGeneration) return;
-    const needsPairing = isInvalidCredentialsError(error);
+    const needsPairing =
+      isInvalidCredentialsError(error) || error instanceof ClusterAccessError;
     if (needsPairing) paused = true;
     invalidateSession(
       needsPairing
@@ -419,7 +486,7 @@ function createRpcSessionController(
           }
         : undefined,
     );
-    scheduleRetry();
+    scheduleRetry(error);
   }
   let rpcSession: Promise<ManagedRpcSession> | undefined;
   const [state, setState] = createSignal<RpcSessionState>(
@@ -444,8 +511,8 @@ function createRpcSessionController(
         reconnect();
     },
     refreshCluster,
-    refreshDaemonInfo: () =>
-      refreshDaemonInfoForCurrentMachine({ loadingAlreadySet: true }),
+    refreshDaemonInfo,
+    waitForConnection,
     close,
     closeRpcSession,
     completePairingSession,
@@ -465,9 +532,20 @@ function createRpcSessionController(
   }
   function reconnect() {
     if (closed) return;
+    // Repeated clicks while a bounded recovery attempt is already opening
+    // must not reset the backoff or replace the last snapshot.
+    if (lostAt !== undefined && !paused && rpcSession && !ready) return;
+    if (retryTimer !== undefined) {
+      // Online/pageshow and manual retry can shorten the wait without
+      // clearing the outage or discarding a tool's last snapshot.
+      cancelRetry();
+      void openInitialSession();
+      return;
+    }
     invalidateSession();
     paused = false;
     retryCount = 0;
+    lostAt = undefined;
     void openInitialSession();
   }
   async function openInitialSession(): Promise<void> {
@@ -488,7 +566,51 @@ function createRpcSessionController(
     ) {
       throw new Error("missing paired client credentials");
     }
-    return getAuthenticatedRpcSession(machine);
+    // Commands may join the current attempt, but they never start one,
+    // bypass backoff, or get queued for replay on the next transport.
+    if (!rpcSession || (lostAt !== undefined && !ready))
+      throw new Error("RPC session is disconnected");
+    return getAuthenticatedRpcSession(rpcSession, machine);
+  }
+  // Only read-only subscriptions use this gate. Cancelling a waiter must
+  // not cancel the machine's shared opening attempt or another tab's wait.
+  async function waitForConnection(
+    signal: AbortSignal,
+  ): Promise<RpcConnection> {
+    for (;;) {
+      signal.throwIfAborted();
+      if (closed) throw new Error("RPC session is disconnected");
+      const current = ready;
+      if (!current) {
+        // A pause holds subscribers without timers. Only the scheduler or an
+        // explicit user action may open a connection and release them.
+        await new Promise<void>((resolve, reject) => {
+          const finish = () => {
+            waiters.delete(finish);
+            signal.removeEventListener("abort", finish);
+            if (signal.aborted) reject(signal.reason);
+            else resolve();
+          };
+          waiters.add(finish);
+          signal.addEventListener("abort", finish, { once: true });
+        });
+        continue;
+      }
+      const live = AbortSignal.any([signal, current.signal]);
+      try {
+        const session = await untilAborted(authenticatedRpcSession(), live);
+        live.throwIfAborted();
+        return session;
+      } catch (error) {
+        signal.throwIfAborted();
+        // A connection can disappear between a wake-up and authentication.
+        if (current.signal.aborted) continue;
+        throw error;
+      }
+    }
+  }
+  function notifyWaiters() {
+    for (const finish of waiters) finish();
   }
   async function openUdpAssociation(
     family: UdpAddressFamily,
@@ -496,16 +618,7 @@ function createRpcSessionController(
   ) {
     signal?.throwIfAborted();
     const pending = authenticatedRpcSession();
-    const session = await (signal
-      ? new Promise<ManagedRpcSession>((resolve, reject) => {
-          const onAbort = () => reject(signal.reason);
-          signal.addEventListener("abort", onAbort, { once: true });
-          void pending
-            .then(resolve, reject)
-            .finally(() => signal.removeEventListener("abort", onAbort));
-          if (signal.aborted) onAbort();
-        })
-      : pending);
+    const session = await (signal ? untilAborted(pending, signal) : pending);
     return session.datagrams.udp.open(
       family,
       () => associateUdpSocket(session.transport, { type: "open", family }),
@@ -520,28 +633,21 @@ function createRpcSessionController(
       return Promise.reject(new Error("RPC session is disconnected"));
     if (rpcSession) return rpcSession;
     cancelRetry();
+    opening("connecting");
     const machine = currentMachine();
     if (!machine) throw new Error("missing machine");
     const generation = sessionGeneration;
     const controller = new AbortController();
     attempt = controller;
-    // Bound the entire opening/authentication/renewal attempt, not only QUIC ready.
+    // Cover authentication, renewal and the first daemon snapshot, even if pongs keep arriving.
     const deadline = setTimeout(
       () => controller.abort(new Error("RPC connection timed out")),
       10_000,
     );
-    let onAbort: () => void;
-    const aborted = new Promise<never>((_, reject) => {
-      onAbort = () => reject(controller.signal.reason);
-      controller.signal.addEventListener("abort", onAbort, { once: true });
-    });
-    const session = Promise.race([
+    const session = untilAborted(
       openRpcSession(machine, generation, controller.signal, localPairing),
-      aborted,
-    ]).finally(() => {
-      clearTimeout(deadline);
-      controller.signal.removeEventListener("abort", onAbort);
-    });
+      controller.signal,
+    ).finally(() => clearTimeout(deadline));
     rpcSession = session;
     session.catch((error) => {
       if (rpcSession === session) loseSession(generation, error);
@@ -549,12 +655,15 @@ function createRpcSessionController(
     return session;
   }
   async function getAuthenticatedRpcSession(
+    pending: Promise<ManagedRpcSession>,
     machine: Machine,
   ): Promise<ManagedRpcSession> {
-    const session = await getRpcSession();
-    if (session.localPairing && !session.authenticatedClientId)
+    const session = await pending;
+    session.signal.throwIfAborted();
+    if (session.localPairing && ready !== session)
       throw new Error("Local pairing is in progress");
     await authenticateManagedSession(session, machine);
+    session.signal.throwIfAborted();
     return session;
   }
   async function openRpcSession(
@@ -566,12 +675,11 @@ function createRpcSessionController(
     const session = manageRpcSession(
       await openWebTransport(machine, undefined, signal),
       generation,
+      signal,
       (rttMs) => {
         if (!closed && generation === sessionGeneration) setDatagramRtt(rttMs);
       },
-      () => {
-        loseSession(generation);
-      },
+      (error) => loseSession(generation, error),
     );
     session.localPairing = localPairing;
     if (closed || generation !== sessionGeneration) {
@@ -580,13 +688,18 @@ function createRpcSessionController(
     }
     managed = session;
     const current = currentMachine();
-    if (current?.baseUrl === machine.baseUrl) machine = current;
+    if (!current || current.baseUrl !== machine.baseUrl) {
+      closeManagedRpcSession(session);
+      throw new Error("Machine endpoint changed");
+    }
+    machine = current;
     if (
       !localPairing &&
       (machine.cluster ||
         machine.detached ||
         (machine.clientId && machine.clientSecret))
     ) {
+      opening("authenticating");
       try {
         await authenticateManagedSession(session, machine);
       } catch (err) {
@@ -603,13 +716,16 @@ function createRpcSessionController(
         throw new Error("RPC session was closed");
       }
     }
-    retryCount = 0;
-    setState((state) => ({
-      ...state,
-      connection: { phase: "reachable" },
-      daemonInfo: { phase: "loading" },
-    }));
-    void refreshDaemonInfoForCurrentMachine({ loadingAlreadySet: true });
+    // Re-pairing uses a fresh connection without cluster credentials. The
+    // daemon can require a pairing code before it will disclose its info.
+    if (localPairing) {
+      opening("authenticating");
+      return session;
+    }
+    opening("initializing");
+    const info = await readDaemonInfo(session);
+    signal.throwIfAborted();
+    publishDaemonInfo(session, info);
     return session;
   }
   async function renewCredential(session: ManagedRpcSession): Promise<void> {
@@ -658,6 +774,7 @@ function createRpcSessionController(
   function invalidateSession(daemonInfo?: ErrorDaemonInfoState) {
     cancelRetry();
     sessionGeneration++;
+    ready = undefined;
     attempt?.abort(new Error("RPC session was closed"));
     attempt = undefined;
     if (managed) closeManagedRpcSession(managed);
@@ -667,6 +784,7 @@ function createRpcSessionController(
     rpcSession = undefined;
     session?.then(closeManagedRpcSession).catch(() => {});
     if (!closed) setConnectionOffline(daemonInfo);
+    if (closed) notifyWaiters();
   }
   async function startPairingSession(
     confirmationCode: string,
@@ -692,6 +810,7 @@ function createRpcSessionController(
           clientLabel,
           clientId: machine.clientId,
         });
+        session.signal.throwIfAborted();
         pairingStarted = true;
         return response;
       },
@@ -701,17 +820,21 @@ function createRpcSessionController(
     if (!pairingStarted || !rpcSession) {
       throw new Error("Pairing was not started on this connection");
     }
-    const credentials = await withControllerRpcSession(rpcSession, (session) =>
-      completePairing(session.transport, { code }),
-    );
-    const session = await rpcSession;
-    session.newPairing = true;
-    await authenticateManagedSessionWithCredential(
-      session,
-      credentials.clientId,
-      credentials.clientSecret,
-    );
-    return credentials;
+    return withControllerRpcSession(rpcSession, async (session) => {
+      const credentials = await completePairing(session.transport, { code });
+      session.signal.throwIfAborted();
+      session.newPairing = true;
+      await authenticateManagedSessionWithCredential(
+        session,
+        credentials.clientId,
+        credentials.clientSecret,
+      );
+      if (session.localPairing) {
+        opening("initializing");
+        void refreshDaemonInfo();
+      }
+      return credentials;
+    });
   }
   async function withControllerRpcSession<T>(
     session: Promise<ManagedRpcSession>,
@@ -722,7 +845,7 @@ function createRpcSessionController(
       closeManagedRpcSession(managedSession);
       throw new Error("Pairing was not started on this connection");
     }
-    return run(managedSession);
+    return untilAborted(run(managedSession), managedSession.signal);
   }
   function isControllerRpcSession(
     session: Promise<ManagedRpcSession>,
@@ -761,10 +884,11 @@ function createRpcSessionController(
         try {
           await authenticateManagedSessionWithKey(session, current);
           return;
-        } catch {
-          // With neither form of authorization accepted, keep the normal
-          // direct pairing recovery. Never clear either credential here.
-          throw error;
+        } catch (fallbackError) {
+          // A network or storage failure says nothing about the grant.
+          // Keep both credentials and retry the route that actually failed.
+          if (fallbackError instanceof ClusterIdentityError) throw error;
+          throw fallbackError;
         }
       }
     }
@@ -804,12 +928,22 @@ function createRpcSessionController(
         try {
           await openDetached();
           return;
-        } catch {
-          throw error;
+        } catch (detachedError) {
+          // A definitive rejection on one route must not mask a transient
+          // failure on the other. Never treat a generic RPC failure as expiry.
+          if (!accessDenied(error)) throw error;
+          if (!accessDenied(detachedError)) throw detachedError;
+          throw new ClusterAccessError("Cluster access was rejected");
         }
       }
     }
-    await openDetached();
+    try {
+      await openDetached();
+    } catch (error) {
+      if (accessDenied(error))
+        throw new ClusterAccessError("Detached access was rejected");
+      throw error;
+    }
     async function openDetached() {
       const { record, binding } = await authenticateDetached(
         session.transport,
@@ -839,46 +973,63 @@ function createRpcSessionController(
     startCredentialRenewalLoop(session);
     void refreshCluster();
   }
-  async function refreshDaemonInfoForCurrentMachine(
-    options: {
-      loadingAlreadySet?: boolean;
-    } = {},
-  ): Promise<void> {
-    const generation = sessionGeneration;
-    if (!options.loadingAlreadySet) {
-      setState((state) => ({
-        ...state,
-        daemonInfo: { phase: "loading" },
-      }));
-    }
+  async function readDaemonInfo(
+    session: ManagedRpcSession,
+  ): Promise<DaemonInfo> {
     try {
-      const session = await getRpcSession();
-      if (closed || generation !== sessionGeneration) return;
-      const daemonInfo = await getDaemonInfo(session.transport);
-      if (closed || generation !== sessionGeneration) return;
-      if (
-        session.authenticatedClientId &&
-        daemonInfo.supportedProcIds.includes(ProcId.SetDaemonName)
-      )
-        env.setReportedDaemonName(env.machineId, daemonInfo.daemonName);
-      setState((state) => ({
-        ...state,
-        daemonInfo: {
-          phase: "ready",
-          daemonInfo,
-          receivedAtMs: Date.now(),
-        },
-      }));
-      void refreshCluster(daemonInfo);
-    } catch (err) {
-      if (closed || generation !== sessionGeneration) return;
-      setState((state) => ({
-        ...state,
-        daemonInfo: {
-          phase: "error",
-          message: err instanceof Error ? err.message : String(err),
-        },
-      }));
+      return await getDaemonInfo(session.transport);
+    } catch (error) {
+      if (isInvalidCredentialsError(error)) throw error;
+      // A single lost RPC need not tear down a healthy QUIC connection.
+      await retryAfter(500, session.signal);
+      session.signal.throwIfAborted();
+      return getDaemonInfo(session.transport);
+    }
+  }
+  function publishDaemonInfo(
+    session: ManagedRpcSession,
+    daemonInfo: DaemonInfo,
+  ) {
+    ready = session;
+    retryCount = 0;
+    lostAt = undefined;
+    notifyWaiters();
+    if (
+      session.authenticatedClientId &&
+      daemonInfo.supportedProcIds.includes(ProcId.SetDaemonName)
+    )
+      env.setReportedDaemonName(env.machineId, daemonInfo.daemonName);
+    setState((state) => ({
+      ...state,
+      connection:
+        state.connection.phase === "reachable"
+          ? state.connection
+          : { phase: "reachable", generation: session.generation },
+      daemonInfo: { phase: "ready", daemonInfo, receivedAtMs: Date.now() },
+    }));
+    void refreshCluster(daemonInfo);
+  }
+  let infoRevision = 0;
+  async function refreshDaemonInfo(): Promise<void> {
+    const session = managed;
+    if (!session || (!ready && !session.authenticatedClientId)) return;
+    const revision = ++infoRevision;
+    const timeout = new AbortController();
+    const deadline = setTimeout(
+      () => timeout.abort(new Error("Daemon information timed out")),
+      10_000,
+    );
+    try {
+      const info = await untilAborted(
+        readDaemonInfo(session),
+        AbortSignal.any([session.signal, timeout.signal]),
+      );
+      if (managed === session && revision === infoRevision)
+        publishDaemonInfo(session, info);
+    } catch (error) {
+      if (revision === infoRevision) loseSession(session.generation, error);
+    } finally {
+      clearTimeout(deadline);
     }
   }
   async function refreshCluster(
@@ -1147,15 +1298,24 @@ function createRpcSessionController(
   }
   return rpcController;
 }
+function accessDenied(error: unknown) {
+  return (
+    error instanceof ClusterAccessError ||
+    isInvalidCredentialsError(error) ||
+    (error instanceof RpcError && error.code === "unauthorized")
+  );
+}
 function manageRpcSession(
   transport: WebTransport,
   generation: number,
+  signal: AbortSignal,
   onDatagramRtt: (rttMs: number) => void,
-  onFailure: () => void,
+  onFailure: (error: Error) => void,
 ): ManagedRpcSession {
   const managed: ManagedRpcSession = {
     closed: false,
     generation,
+    signal,
     authenticatedClientId: undefined,
     datagrams: startDatagramRuntime(transport, onDatagramRtt, fail),
     credentialRenewalStarted: false,
@@ -1163,11 +1323,19 @@ function manageRpcSession(
   };
   // Observe loss as soon as transport.ready resolves, including while auth or
   // credential renewal is still pending. Both clean close and rejection count.
-  transport.closed.then(fail, fail);
-  function fail() {
+  transport.closed.then(
+    () => fail(new Error("WebTransport connection closed")),
+    (error) =>
+      fail(
+        error instanceof Error
+          ? error
+          : new Error("WebTransport connection failed"),
+      ),
+  );
+  function fail(error: Error) {
     if (managed.closed) return;
     closeManagedRpcSession(managed);
-    onFailure();
+    onFailure(error);
   }
   return managed;
 }
@@ -1182,7 +1350,7 @@ function closeManagedRpcSession(session: ManagedRpcSession): void {
 function startDatagramRuntime(
   transport: WebTransport,
   onRtt: (rttMs: number) => void,
-  onFailure: () => void,
+  onFailure: (error: Error) => void,
 ): DatagramRuntime {
   const runtime: DatagramRuntime = {
     closed: false,
@@ -1284,7 +1452,7 @@ function sendDatagramPing(runtime: DatagramRuntime): void {
     startedAt: performance.now(),
     timeout: setTimeout(() => {
       if (runtime.pendingPing !== pending) return;
-      failDatagramRuntime(runtime);
+      failDatagramRuntime(runtime, new Error("Heartbeat timed out"));
     }, DATAGRAM_PING_TIMEOUT_MS),
   };
   runtime.pendingPing = pending;
@@ -1310,10 +1478,13 @@ function clearPendingDatagramPing(runtime: DatagramRuntime): void {
   clearTimeout(runtime.pendingPing.timeout);
   runtime.pendingPing = undefined;
 }
-function failDatagramRuntime(runtime: DatagramRuntime): void {
+function failDatagramRuntime(
+  runtime: DatagramRuntime,
+  error = new Error("Datagram channel closed"),
+): void {
   if (runtime.closed) return;
   closeDatagramRuntime(runtime);
-  runtime.onFailure();
+  runtime.onFailure(error);
 }
 function closeDatagramRuntime(runtime: DatagramRuntime): void {
   if (runtime.closed) return;

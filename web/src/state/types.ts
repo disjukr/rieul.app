@@ -1,7 +1,32 @@
+export type ConnectionStage = "connecting" | "authenticating" | "initializing";
 export type ConnectionState =
-  | { phase: "idle" }
-  | { phase: "reachable"; rttMs?: number }
-  | { phase: "offline" };
+  | { phase: "idle"; stage?: ConnectionStage }
+  | { phase: "reachable"; rttMs?: number; generation?: number }
+  | {
+      phase: "offline";
+      recovery?: {
+        since: number;
+        error: string;
+        attempt: number;
+        retryAt?: number;
+        stage?: ConnectionStage;
+      };
+    };
+
+export function recoveryOf(connection: ConnectionState | undefined) {
+  return connection?.phase === "offline" ? connection.recovery : undefined;
+}
+
+export function connectionStageLabel(stage?: ConnectionStage) {
+  switch (stage) {
+    case "authenticating":
+      return "Authenticating…";
+    case "initializing":
+      return "Reading daemon information…";
+    default:
+      return "Connecting…";
+  }
+}
 
 export type StreamState =
   | { phase: "idle"; message: string }

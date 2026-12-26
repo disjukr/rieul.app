@@ -1,3 +1,4 @@
+import { rpcSessionStub } from "../helpers/rpc-session.ts";
 import { TestBunjaStoreProvider } from "./bunja-store.tsx";
 import { bunja, createScope, override } from "bunja";
 import { bindScope, useBunja } from "bunja/solid";
@@ -18,25 +19,11 @@ const MachineScope = createScope<string>();
 bindScope(MachineScope, MachineContext);
 const diagnostics = { starts: 0, stops: 0 };
 Object.assign(window, { processesFixture: diagnostics });
-function unused(): never {
-  throw new Error("Unexpected RPC method");
-}
 const overrides = [
   override(rpcSessionBunja, () => {
     const id = bunja.use(MachineScope);
-    return {
-      cluster: () => ({ supported: false, message: "fixture" }),
-      refreshCluster: async () => {},
-      refreshDaemonInfo: async () => {},
-      closeRpcSession: unused,
-      reconnect: unused,
-      resetController: unused,
-      startPairingSession: async () => unused(),
-      completePairingSession: async () => unused(),
-      connection: createSignal({ phase: "idle" as const })[0],
+    return rpcSessionStub({
       daemonInstanceId: createSignal<string | undefined>(id)[0],
-      daemonServerTimeMs: createSignal<number | undefined>(undefined)[0],
-      daemonUptimeSeconds: createSignal<number | undefined>(undefined)[0],
       daemonInfo: createSignal<DaemonInfoState>({
         phase: "ready",
         receivedAtMs: 0,
@@ -49,9 +36,6 @@ const overrides = [
           serverTimeMs: 0,
         },
       })[0],
-      openUdpAssociation: async () => {
-        throw new Error("Unexpected UDP association");
-      },
       webTransport: async () =>
         ({
           async createBidirectionalStream() {
@@ -86,7 +70,7 @@ const overrides = [
             return { readable, writable: new WritableStream<Uint8Array>() };
           },
         }) as WebTransport,
-    };
+    });
   }),
 ];
 function Consumer(props: { name: string }) {

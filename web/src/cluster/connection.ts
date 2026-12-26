@@ -68,6 +68,8 @@ export async function findSavedClusterBinding(
   }
   return binding;
 }
+// A missing/expired local grant is distinct from a failed storage or network read.
+export class ClusterAccessError extends Error {}
 export async function authenticateCluster(
   transport: WebTransport,
   machine: Machine,
@@ -76,7 +78,7 @@ export async function authenticateCluster(
   if (!binding) throw new Error("Missing cluster membership");
   const saved = await readCluster(binding.id);
   if (!saved?.history || !saved.grantId)
-    throw new Error(
+    throw new ClusterAccessError(
       "Cluster key or accepted grant is missing. Pair with a cluster member again.",
     );
   const verified = await verifyHistory(saved.history);
@@ -89,7 +91,7 @@ export async function authenticateCluster(
     !same(grant.client, saved.publicKey) ||
     grant.expires * 1000 <= Date.now()
   )
-    throw new Error("Cluster member or grant is no longer valid");
+    throw new ClusterAccessError("Cluster member or grant is no longer valid");
   const nonce = await rpc.getClusterPeerChallenge(transport);
   const request = await signSessionRequest(
     saved,
@@ -112,18 +114,19 @@ export async function authenticateDetached(
   const route = machine.detached ?? machine.cluster;
   if (!route) throw new Error("Missing detached pairing");
   const saved = await readCluster(route.id);
-  if (!saved?.history) throw new Error("Missing saved cluster identity");
+  if (!saved?.history)
+    throw new ClusterAccessError("Missing saved cluster identity");
   const grantId = machine.detached
     ? Uint8Array.from(machine.detached.grantId.match(/../g)!, (pair) =>
         parseInt(pair, 16),
       )
     : saved.grantId;
-  if (!grantId) throw new Error("Missing saved cluster grant");
+  if (!grantId) throw new ClusterAccessError("Missing saved cluster grant");
   const pinned = await verifyHistory(saved.history);
   const removal = pinned.removedMembers.get(route.admissionId);
   const target = removal?.member ?? pinned.members.get(route.admissionId);
   if (!target || endpoint(target.endpoint) !== new URL(machine.baseUrl).origin)
-    throw new Error("Unknown detached daemon identity");
+    throw new ClusterAccessError("Unknown detached daemon identity");
   const nonce = await rpc.getDetachedClientChallenge(transport, {
     clusterId: pinned.head.clusterId,
     admissionId: target.admissionId,

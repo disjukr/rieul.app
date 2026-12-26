@@ -20,6 +20,10 @@ export function rpcSessionStub(values: Partial<RpcSession>): RpcSession {
     completePairingSession: async () => unused(),
     openUdpAssociation: async () => unused(),
     webTransport: async () => unused(),
+    async waitForConnection(signal) {
+      signal.throwIfAborted();
+      return { transport: await this.webTransport(), generation: 1, signal };
+    },
     connection: createSignal({ phase: "idle" as const })[0],
     daemonInfo: createSignal({ phase: "idle" as const })[0],
     daemonInstanceId: createSignal(undefined)[0],

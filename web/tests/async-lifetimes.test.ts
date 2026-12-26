@@ -31,6 +31,7 @@ let renew: typeof client.renewClientCredential;
 let openUdp: typeof client.associateUdpSocket;
 let authenticate: typeof protocol.authenticateWebTransport = async () => {};
 let clusterAuthenticate = cluster.authenticateCluster;
+let detachedAuthenticate = cluster.authenticateDetached;
 let clusterSync = cluster.synchronizeCluster;
 let finalizePromotion = client.finalizeClusterClientPromotion;
 mock.module("../src/cluster/connection.ts", {
@@ -38,6 +39,8 @@ mock.module("../src/cluster/connection.ts", {
     ...cluster,
     authenticateCluster: (...args: Parameters<typeof clusterAuthenticate>) =>
       clusterAuthenticate(...args),
+    authenticateDetached: (...args: Parameters<typeof detachedAuthenticate>) =>
+      detachedAuthenticate(...args),
     synchronizeCluster: (...args: Parameters<typeof clusterSync>) =>
       clusterSync(...args),
   },
@@ -97,17 +100,18 @@ function fixture(overrides: Parameters<typeof createBunjaStore>[0] = {}) {
     setItem() {},
     removeItem() {},
   };
-  const read = createReadScopeFn(
-    [
-      [MachineStorageScope, storage],
-      [MachineIdScope, "a"],
-      [MachineBaseUrlScope, "https://a"],
-      [WorkbenchTabIdScope, "tab"],
-      [pathScope, "/file.txt"],
-    ],
-    () => undefined as never,
-  );
-  return { store, read };
+  const readFor = (id: string) =>
+    createReadScopeFn(
+      [
+        [MachineStorageScope, storage],
+        [MachineIdScope, id],
+        [MachineBaseUrlScope, "https://" + id],
+        [WorkbenchTabIdScope, "tab"],
+        [pathScope, "/file.txt"],
+      ],
+      () => undefined as never,
+    );
+  return { store, read: readFor("a"), readFor };
 }
 function transport() {
   const closed = Promise.withResolvers<void>();
@@ -170,7 +174,9 @@ test("pageshow does not replace an initial RPC connection that is still opening"
   });
   await flush();
   assert.equal(opens, 1);
-  windowFixture.dispatchEvent(new Event("pageshow"));
+  windowFixture.dispatchEvent(
+    Object.assign(new Event("pageshow"), { persisted: true }),
+  );
   await flush();
   assert.equal(opens, 1);
   opening.resolve(transport());
@@ -712,7 +718,16 @@ for (const loss of ["close", "error", "half-open"] as const) {
     else if (loss === "error") old.closed.reject(new Error("restart"));
     else t.mock.timers.tick(5000);
     await flush();
-    assert.equal(entry.value.connection().phase, "offline");
+    const offline = entry.value.connection();
+    assert.ok(offline.phase === "offline");
+    assert.equal(
+      offline.recovery?.error,
+      loss === "half-open"
+        ? "Heartbeat timed out"
+        : loss === "close"
+          ? "WebTransport connection closed"
+          : "restart",
+    );
     t.mock.timers.tick(249);
     await flush();
     assert.equal(opens, 1);
@@ -803,6 +818,305 @@ test("hung renewal with healthy datagrams has a bounded attempt and cannot leak 
   pending.resolve({ clientCredentialExpiresAtUnix: 100 });
   await flush();
   assert.equal(entry.value.daemonInstanceId(), "fresh");
+});
+
+test("only the lost machine retries, and commands and subscriptions cannot bypass its backoff", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.method(Math, "random", () => 0);
+  const a = observableTransport(),
+    b = observableTransport(),
+    next = observableTransport();
+  const opens: string[] = [];
+  open = async (machine) => {
+    opens.push(machine.id);
+    if (machine.id === "b") return b.remote;
+    if (opens.length === 3) throw new Error("still offline");
+    return opens.length === 1 ? a.remote : next.remote;
+  };
+  getInfo = async (transport) => info(transport === b.remote ? "B" : "A");
+  renew = async () => ({ clientCredentialExpiresAtUnix: 200 });
+  const f = fixture(),
+    machines = f.store.get(machineStoreBunja, f.read).value;
+  machines.addMachine({ id: "b", name: "B", baseUrl: "https://b" });
+  for (const id of ["a", "b"])
+    machines.setMachineCredentials(id, {
+      clientId: id,
+      clientSecret: "fixture",
+      clientCredentialExpiresAtUnix: 0,
+    });
+  await flush();
+  const left = f.store.get(rpcSessionBunja, f.read),
+    right = f.store.get(rpcSessionBunja, f.readFor("b"));
+  const stopA = left.mount(),
+    stopB = right.mount();
+  t.after(() => {
+    stopA();
+    stopB();
+    f.store.dispose();
+  });
+  await flush();
+  const owner = new AbortController();
+  const before = await left.value.waitForConnection(owner.signal);
+  const unaffected = await right.value.waitForConnection(owner.signal);
+  a.closed.resolve();
+  await flush();
+  assert.equal(before.signal.aborted, true);
+  const first = left.value.waitForConnection(owner.signal);
+  const second = left.value.waitForConnection(owner.signal);
+  const closedTab = new AbortController();
+  const canceled = assert.rejects(
+    left.value.waitForConnection(closedTab.signal),
+    { name: "AbortError" },
+  );
+  closedTab.abort();
+  await canceled;
+  for (let i = 0; i < 5; i++)
+    await assert.rejects(left.value.webTransport(), /disconnected/);
+  assert.deepEqual(opens, ["a", "b"]);
+  t.mock.timers.tick(250);
+  await flush();
+  t.mock.timers.tick(499);
+  await flush();
+  assert.deepEqual(opens, ["a", "b", "a"]);
+  t.mock.timers.tick(1);
+  await flush();
+  const [one, two] = await Promise.all([first, second]);
+  assert.deepEqual(opens, ["a", "b", "a", "a"]);
+  assert.equal(one.transport, next.remote);
+  assert.equal(two.transport, next.remote);
+  assert.notEqual(one.generation, before.generation);
+  assert.equal(left.value.daemonInstanceId(), "A");
+  assert.equal(unaffected.signal.aborted, false);
+  assert.equal(await right.value.webTransport(), b.remote);
+  assert.equal(b.closeCount(), 0);
+  assert.equal(right.value.daemonInstanceId(), "B");
+});
+
+test("disposing a machine rejects pending subscribers and cancels the next attempt", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  let opens = 0;
+  open = async () => {
+    opens++;
+    throw new Error("offline");
+  };
+  const f = fixture(),
+    entry = f.store.get(rpcSessionBunja, f.read),
+    stop = entry.mount();
+  await flush();
+  const waiting = assert.rejects(
+    entry.value.waitForConnection(new AbortController().signal),
+    /disconnected/,
+  );
+  stop();
+  f.store.dispose();
+  await waiting;
+  await assert.rejects(entry.value.webTransport(), /disconnected/);
+  await assert.rejects(
+    entry.value.waitForConnection(new AbortController().signal),
+    /disconnected/,
+  );
+  t.mock.timers.tick(60000);
+  await flush();
+  assert.equal(opens, 1);
+});
+
+test("subscriptions survive a pause or a replacement just as a reader joins, while commands fail during recovery", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.method(Math, "random", () => 0);
+  const original = observableTransport(),
+    pending = Promise.withResolvers<WebTransport>();
+  const next = observableTransport();
+  let opens = 0;
+  open = async () =>
+    ++opens === 1
+      ? original.remote
+      : opens === 2
+        ? pending.promise
+        : next.remote;
+  getInfo = async () => info("same");
+  renew = async () => ({ clientCredentialExpiresAtUnix: 200 });
+  const f = fixture();
+  f.store.get(machineStoreBunja, f.read).value.setMachineCredentials("a", {
+    clientId: "a",
+    clientSecret: "s",
+    clientCredentialExpiresAtUnix: 0,
+  });
+  await flush();
+  const entry = f.store.get(rpcSessionBunja, f.read),
+    stop = entry.mount();
+  t.after(() => {
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  const owner = new AbortController();
+  const racing = entry.value.waitForConnection(owner.signal);
+  original.closed.resolve();
+  await flush();
+  t.mock.timers.tick(250);
+  await flush();
+  assert.equal(opens, 2);
+  entry.value.reconnect();
+  await flush();
+  assert.equal(opens, 2);
+  await assert.rejects(entry.value.webTransport(), /disconnected/);
+  entry.value.closeRpcSession();
+  const waiting = entry.value.waitForConnection(owner.signal);
+  pending.resolve(observableTransport().remote);
+  t.mock.timers.tick(60000);
+  await flush();
+  assert.equal(opens, 2);
+  entry.value.reconnect();
+  await flush();
+  for (const connected of await Promise.all([racing, waiting])) {
+    assert.equal(connected.transport, next.remote);
+    assert.equal(connected.signal.aborted, false);
+  }
+  assert.equal(opens, 3);
+});
+
+test("a transient info failure after reconnect cannot strand a healthy transport", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.method(Math, "random", () => 0);
+  const old = observableTransport(),
+    fresh = observableTransport();
+  let opens = 0,
+    reads = 0;
+  open = async () => (++opens === 1 ? old.remote : fresh.remote);
+  getInfo = async () => {
+    if (++reads === 2) throw new Error("temporary RPC failure");
+    return info("same-daemon");
+  };
+  const f = fixture(),
+    entry = f.store.get(rpcSessionBunja, f.read),
+    stop = entry.mount();
+  t.after(() => {
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  old.closed.resolve();
+  await flush();
+  t.mock.timers.tick(250);
+  await flush();
+  assert.notEqual(entry.value.connection().phase, "reachable");
+  fresh.pong(fresh.pings[0]);
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal(reads, 3);
+  assert.equal(opens, 2);
+  assert.equal(entry.value.daemonInstanceId(), "same-daemon");
+  assert.equal(entry.value.connection().phase, "reachable");
+});
+
+test("hung daemon info times out even when heartbeat works and the late result is ignored", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.method(Math, "random", () => 0);
+  const old = observableTransport(),
+    fresh = observableTransport();
+  const hung = Promise.withResolvers<DaemonInfo>();
+  let opens = 0;
+  open = async () => (++opens === 1 ? old.remote : fresh.remote);
+  getInfo = async () => (opens === 1 ? hung.promise : info("fresh"));
+  const f = fixture(),
+    entry = f.store.get(rpcSessionBunja, f.read),
+    stop = entry.mount();
+  t.after(() => {
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  for (let i = 0; i < 2; i++) {
+    old.pong(old.pings.at(-1)!);
+    await flush();
+    t.mock.timers.tick(5000);
+    await flush();
+  }
+  assert.equal(old.closeCount(), 1);
+  t.mock.timers.tick(250);
+  await flush();
+  hung.resolve(info("stale"));
+  await flush();
+  assert.equal(entry.value.daemonInstanceId(), "fresh");
+});
+
+test("a network failure on the cluster route after direct rejection still retries", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.method(Math, "random", () => 0);
+  let attempts = 0;
+  open = async () => observableTransport().remote;
+  authenticate = async () => {
+    throw new protocol.RpcError("invalidCredentials", "revoked");
+  };
+  clusterAuthenticate = async () => {
+    attempts++;
+    throw new Error("network interruption");
+  };
+  const f = fixture(),
+    machines = f.store.get(machineStoreBunja, f.read).value;
+  machines.updateMachine("a", (m) => ({
+    ...m,
+    clientId: "local",
+    clientSecret: "old",
+    cluster: { id: "cluster", admissionId: "node" },
+  }));
+  await flush();
+  const entry = f.store.get(rpcSessionBunja, f.read),
+    stop = entry.mount();
+  t.after(() => {
+    authenticate = async () => {};
+    clusterAuthenticate = cluster.authenticateCluster;
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  assert.equal(attempts, 1);
+  t.mock.timers.tick(250);
+  await flush();
+  assert.equal(attempts, 2);
+  assert.equal(entry.value.daemonInfo().phase, "idle");
+  assert.equal(machines.findMachine("a")?.clientSecret, "old");
+});
+
+test("a rejected cluster grant only blocks recovery after the detached route also rejects access", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.method(Math, "random", () => 0);
+  let attempts = 0;
+  open = async () => observableTransport().remote;
+  clusterAuthenticate = async () => {
+    throw new protocol.RpcError("unauthorized", "grant rejected");
+  };
+  detachedAuthenticate = async () => {
+    if (++attempts === 1) throw new Error("interrupted");
+    throw new protocol.RpcError("unauthorized", "access denied");
+  };
+  const f = fixture(),
+    machines = f.store.get(machineStoreBunja, f.read).value;
+  machines.updateMachine("a", (m) => ({
+    ...m,
+    cluster: { id: "cluster", admissionId: "node" },
+  }));
+  await flush();
+  const entry = f.store.get(rpcSessionBunja, f.read),
+    stop = entry.mount();
+  t.after(() => {
+    clusterAuthenticate = cluster.authenticateCluster;
+    detachedAuthenticate = cluster.authenticateDetached;
+    stop();
+    f.store.dispose();
+  });
+  await flush();
+  assert.equal(attempts, 1);
+  assert.equal(entry.value.daemonInfo().phase, "idle");
+  t.mock.timers.tick(250);
+  await flush();
+  assert.equal(attempts, 2);
+  const failure = entry.value.daemonInfo();
+  assert.ok(failure.phase === "error" && failure.needsPairing);
+  t.mock.timers.tick(60000);
+  await flush();
+  assert.equal(attempts, 2);
+  assert.equal(machines.findMachine("a")?.cluster?.admissionId, "node");
 });
 
 test("invalid credentials do not create an automatic authentication loop", async (t) => {
@@ -1076,8 +1390,11 @@ test("online/pageshow/visible resume coalesce, probe live sessions and respect e
     Object.assign(globals, previous);
   });
   await flush();
+  win.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: false }));
+  await flush();
+  assert.equal(opens, 1);
   win.dispatchEvent(new Event("online"));
-  win.dispatchEvent(new Event("pageshow"));
+  win.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
   doc.dispatchEvent(new Event("visibilitychange"));
   await flush();
   assert.equal(opens, 2);

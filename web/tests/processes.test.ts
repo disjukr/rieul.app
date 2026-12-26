@@ -1,3 +1,4 @@
+import { rpcSessionStub } from "./helpers/rpc-session.ts";
 import { createRoot, createSignal, flush as flushSolid } from "solid-js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -7,7 +8,6 @@ import {
   createReadScopeFn,
   createScope,
   override,
-  type Bunja,
 } from "bunja";
 import { processesBunja } from "../src/state/processes.ts";
 import { rpcSessionBunja } from "../src/state/rpc-session.ts";
@@ -80,11 +80,6 @@ function stream() {
 }
 function fixture() {
   const SessionScope = createScope<ReturnType<typeof session>>();
-  type RpcSession =
-    typeof rpcSessionBunja extends Bunja<infer Value> ? Value : never;
-  function unused(): never {
-    throw new Error("Unexpected RPC method");
-  }
   const streams: ReturnType<typeof stream>[] = [];
   const transport = {
     async createBidirectionalStream() {
@@ -99,28 +94,13 @@ function fixture() {
     >("fixture");
     const [daemonInfo, setDaemonInfo] = createSignal<DaemonInfoState>(ready());
     return {
-      cluster: () => ({ supported: false, message: "fixture" }),
-      refreshCluster: async () => {},
-      refreshDaemonInfo: async () => {},
-      closeRpcSession: unused,
-      reconnect: unused,
-      resetController: unused,
-      startPairingSession: async () => unused(),
-      completePairingSession: async () => unused(),
-      connection: createSignal({ phase: "idle" as const })[0],
-      daemonInstanceId,
+      ...rpcSessionStub({
+        daemonInstanceId,
+        daemonInfo,
+        webTransport: async () => transport,
+      }),
       setDaemonInstanceId,
-      daemonServerTimeMs: createSignal(undefined)[0],
-      daemonUptimeSeconds: createSignal(undefined)[0],
-      daemonInfo,
       setDaemonInfo,
-      openUdpAssociation: async () => {
-        throw new Error("Unexpected UDP association");
-      },
-      webTransport: async () => transport,
-    } satisfies RpcSession & {
-      setDaemonInstanceId: typeof setDaemonInstanceId;
-      setDaemonInfo: typeof setDaemonInfo;
     };
   }
   const sessions = [session(), session()];

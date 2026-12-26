@@ -10,8 +10,9 @@ import type {
 export const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 export const same = (a: Uint8Array, b: Uint8Array) => hex(a) === hex(b);
+export class ClusterIdentityError extends Error {}
 const fail = (): never => {
-  throw new Error("Invalid cluster identity or signed history");
+  throw new ClusterIdentityError("Invalid cluster identity or signed history");
 };
 const id = (b: Uint8Array) => {
   if (!(b instanceof Uint8Array) || b.length !== 32) fail();
