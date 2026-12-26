@@ -5,9 +5,8 @@ import { ClusterSection } from "./cluster.tsx";
 import type { Machine } from "../../../../state/machines.ts";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { DaemonVersionRow } from "./updates.tsx";
-import { DaemonNameRow } from "./name.tsx";
+import { DaemonAppearance } from "./appearance.tsx";
 import {
-  ProcId,
   subscribeClientsProc,
   subscribeTerminalSessionsProc,
 } from "../../../../protocol/generated/rpc.ts";
@@ -106,6 +105,8 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
   const connection = () => rpcSession().connection();
   const daemonInstanceId = () => rpcSession().daemonInstanceId();
   const machine = () => owner().machine();
+  // A name or icon edit doesn't change which client owns this connection.
+  const currentClientId = createMemo(() => localClientSubject(machine()));
   const isPaired = () => owner().isPaired();
   function pairAgain() {
     const current = machine();
@@ -170,7 +171,7 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
         id,
         scope: "direct",
         label: client.label || "Unnamed client",
-        current: id === localClientSubject(machine()),
+        current: id === currentClientId(),
         createdAtUnix: client.createdAtUnix,
         expiresAtUnix: client.expiresAtUnix,
       }
@@ -466,12 +467,7 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
                   managementLinks={props.managementLinks}
                   endpoint={machine()?.baseUrl}
                   daemonName={readyDaemonInfo()!.daemonName}
-                  canEditDaemonName={
-                    isPaired() &&
-                    readyDaemonInfo()!.supportedProcIds.includes(
-                      ProcId.SetDaemonName,
-                    )
-                  }
+                  active={tabState().active()}
                   instanceId={readyDaemonInfo()!.instanceId}
                   os={readyDaemonInfo()!.os}
                   serverTimeMs={daemonServerTimeMs()}
@@ -484,7 +480,7 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
                   clientDetailId={clientDetailId()}
                   clientDetail={clientDetail()}
                   cluster={cluster}
-                  currentClientId={localClientSubject(machine())}
+                  currentClientId={currentClientId()}
                   terminalSessionsState={terminalSessionsState()}
                   onOpenClient={openClientDetail}
                   onOpenClients={openClientsPage}
@@ -656,7 +652,7 @@ interface DaemonInfoViewProps {
   managementLinks?: JSX.Element;
   endpoint?: string;
   daemonName?: string;
-  canEditDaemonName: boolean;
+  active: boolean;
   instanceId: string;
   onCloseTerminalSession: (terminalSessionId: string) => Promise<void>;
   onOpenClient: (clientId: string) => void;
@@ -723,6 +719,13 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
         }
         return (
           <div {...daemonOverview()} aria-label="Daemon overview">
+            <DaemonOverviewEntry fullWidth>
+              <DaemonAppearance
+                active={props.active}
+                name={props.daemonName}
+                endpoint={props.endpoint}
+              />
+            </DaemonOverviewEntry>
             <DaemonOverviewEntry>
               <section
                 {...styles.overviewSection()}
@@ -730,14 +733,6 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
               >
                 <h2 {...daemonOverviewHeading()}>Daemon information</h2>
                 <PropertyList className="daemon-overview-properties">
-                  <DaemonNameRow
-                    name={props.daemonName}
-                    endpoint={props.endpoint}
-                    editable={props.canEditDaemonName}
-                  />
-                  <PropertyListItem label="Endpoint">
-                    <PropertyValue>{props.endpoint ?? "Unknown"}</PropertyValue>
-                  </PropertyListItem>
                   <DaemonVersionRow
                     version={props.version}
                     recovering={props.recovering}
@@ -834,13 +829,13 @@ interface ClientsOverviewContentProps {
 const inlineClientLimit = 5;
 
 function ClientsOverviewContent(props: ClientsOverviewContentProps) {
+  const directClients = createMemo(() => props.clientsState.clients);
   const count = createMemo(
-    () =>
-      props.clientsState.clients.length + (props.cluster.grants()?.size ?? 0),
+    () => directClients().length + (props.cluster.grants()?.size ?? 0),
   );
   const rows = createMemo(() => {
     if (count() > inlineClientLimit) return [];
-    const clients = props.clientsState.clients.map((client) => ({
+    const clients = directClients().map((client) => ({
       id: client.clientId,
       label: client.label || "Unnamed client",
       meta: "Direct pairing",

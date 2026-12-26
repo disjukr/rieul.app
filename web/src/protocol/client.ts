@@ -112,9 +112,10 @@ export async function callUnary<Request, Response, ErrorPayload>(
   transport: WebTransport,
   proc: ProcCodec<Request, Response, ErrorPayload>,
   request: Request,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const payload = encodeRequest(proc, request);
-  const response = await sendUnary(transport, proc, payload);
+  const response = await sendUnary(transport, proc, payload, signal);
   if (!response) return proc.decodeResponse(undefined as never);
   return proc.decodeResponse(decodeCbor(response));
 }
@@ -300,7 +301,9 @@ async function sendUnary<Request, Response, ErrorPayload>(
   transport: WebTransport,
   proc: ProcCodec<Request, Response, ErrorPayload>,
   payload?: Uint8Array,
+  signal?: AbortSignal,
 ): Promise<Uint8Array | undefined> {
+  signal?.throwIfAborted();
   const stream = await transport.createBidirectionalStream();
   const request = encodeReqResMessageSequence([{
     kind: ReqResMessageKind.RequestUnary,
@@ -308,11 +311,20 @@ async function sendUnary<Request, Response, ErrorPayload>(
     payload,
   }]);
   const writer = stream.writable.getWriter();
+  const abort = () => {
+    void writer.abort(signal?.reason).catch(() => {});
+    if (!stream.readable.locked) void stream.readable.cancel(signal?.reason).catch(() => {});
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
   try {
+    signal?.throwIfAborted();
     await writer.write(request);
-    const bytes = await readAll(stream.readable, writer);
+    signal?.throwIfAborted();
+    const bytes = await readAll(stream.readable, writer, signal);
     return decodeUnaryResponse(proc, decodeReqResMessageSequence(bytes));
   } finally {
+    signal?.removeEventListener("abort", abort);
     writer.releaseLock();
   }
 }
@@ -549,19 +561,24 @@ function finishRequest(
 async function readAll(
   readable: ReadableStream<Uint8Array>,
   request?: WritableStreamDefaultWriter<Uint8Array>,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
   const reader = readable.getReader();
+  const abort = () => void reader.cancel(signal?.reason).catch(() => {});
+  signal?.addEventListener("abort", abort, { once: true });
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     const read = request ? finishRequest(request, reader) : () => reader.read();
     while (true) {
       const { done, value } = await read();
+      signal?.throwIfAborted();
       if (done) break;
       chunks.push(value);
       total += value.length;
     }
   } finally {
+    signal?.removeEventListener("abort", abort);
     reader.releaseLock();
   }
   const out = new Uint8Array(total);

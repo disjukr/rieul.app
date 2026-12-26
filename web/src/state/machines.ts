@@ -5,8 +5,9 @@ export interface Machine {
   name: string;
   nameSource?: "daemon" | "client";
   baseUrl: string;
-  icon?: MachineIconName;
-  color?: MachineColor;
+  /** Local palette slot. Keep the preference while a custom icon is in use. */
+  iconSlot?: number;
+  customIcon?: boolean;
   cluster?: { id: string; admissionId: string };
   detached?: { id: string; admissionId: string; grantId: string };
   clientId?: string;
@@ -14,38 +15,54 @@ export interface Machine {
   clientCredentialExpiresAtUnix?: number;
 }
 
-export const machineIconNames = [
-  "monitor",
-  "laptop",
-  "server",
-  "cpu",
-  "hard-drive",
-  "router",
-  "circuit-board",
-  "pc-case",
-] as const;
-
-export type MachineIconName = (typeof machineIconNames)[number];
-
-export const machineColors = [
-  "blue",
-  "violet",
-  "teal",
-  "orange",
-  "rose",
-  "indigo",
-] as const;
-export type MachineColor = (typeof machineColors)[number];
-
-export function nextMachineColor(machines: readonly Machine[]): MachineColor {
-  const counts = new Map<MachineColor, number>();
-  for (const { color } of machines) {
-    if (!color) continue;
-    counts.set(color, (counts.get(color) ?? 0) + 1);
-  }
-  return machineColors.reduce((best, color) =>
-    (counts.get(color) ?? 0) < (counts.get(best) ?? 0) ? color : best,
+export function isPaired(machine?: Machine): boolean {
+  return Boolean(
+    machine?.cluster ||
+      machine?.detached ||
+      (machine?.clientId && machine?.clientSecret),
   );
+}
+
+function usesSlot(machine: Machine) {
+  return isPaired(machine) && !machine.customIcon;
+}
+
+// Reserve existing built-ins first, even when restoring a custom icon at the
+// front of the list. A machine keeps its old preference until it needs a slot.
+export function assignIconSlots(
+  machines: Machine[],
+  previous: readonly Machine[] = machines,
+): Machine[] {
+  const used = new Set<number>();
+  const active = new Set(previous.filter(usesSlot).map((m) => m.id));
+  const reserved = new Set<Machine>();
+  for (const machine of machines) {
+    const slot = machine.iconSlot;
+    if (
+      active.has(machine.id) &&
+      usesSlot(machine) &&
+      slot !== undefined &&
+      !used.has(slot)
+    ) {
+      used.add(slot);
+      reserved.add(machine);
+    }
+  }
+  let next = 0;
+  let result = machines;
+  for (const [index, machine] of machines.entries()) {
+    if (!usesSlot(machine) || reserved.has(machine)) continue;
+    let slot = machine.iconSlot;
+    if (slot === undefined || used.has(slot)) {
+      while (used.has(next)) next++;
+      slot = next;
+    }
+    used.add(slot);
+    if (slot === machine.iconSlot) continue;
+    if (result === machines) result = machines.slice();
+    result[index] = { ...machine, iconSlot: slot };
+  }
+  return result;
 }
 
 const STORAGE_KEY = "rieul.machines.v1";
@@ -62,11 +79,7 @@ export function loadMachines(
     const machines = parsed
       .map((item) => normalizeMachine(item))
       .filter((item): item is Machine => item !== undefined);
-    // Reserve explicit choices before assigning the remaining palette. Keep
-    // each color on its machine so sorting never changes the tab markers.
-    for (const machine of machines)
-      machine.color ??= nextMachineColor(machines);
-    return machines;
+    return assignIconSlots(machines);
   } catch {
     return [];
   }
@@ -154,10 +167,14 @@ function normalizeMachine(item: unknown): Machine | undefined {
         record.nameSource === "daemon" || record.nameSource === "client"
           ? record.nameSource
           : undefined,
-      icon: normalizeMachineIcon(record.icon),
-      color: machineColors.includes(record.color as MachineColor)
-        ? (record.color as MachineColor)
-        : undefined,
+      iconSlot:
+        typeof record.iconSlot === "number" &&
+        Number.isSafeInteger(record.iconSlot) &&
+        record.iconSlot >= 0 &&
+        record.iconSlot <= 1_000_000
+          ? record.iconSlot
+          : undefined,
+      customIcon: record.customIcon === true || undefined,
       cluster,
       detached,
       clientId:
@@ -175,13 +192,6 @@ function normalizeMachine(item: unknown): Machine | undefined {
   } catch {
     return undefined;
   }
-}
-
-function normalizeMachineIcon(value: unknown): MachineIconName | undefined {
-  return typeof value === "string" &&
-    machineIconNames.includes(value as MachineIconName)
-    ? (value as MachineIconName)
-    : undefined;
 }
 
 function normalizeStoredMachine(machine: Machine): Machine {

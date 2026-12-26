@@ -96,10 +96,13 @@ test("machine disclosures and metadata never replace a page, tool launches follo
     page.getByRole("tab", { name: "Daemon" }),
   ).toHaveAccessibleDescription("Build");
   await button(studio, "Machine actions").click();
-  await item(page, "orange").click();
-  await expect(trash.locator("[data-color]")).toHaveAttribute(
-    "data-color",
-    "orange",
+  await expect(item(page, "orange")).toHaveCount(0);
+  await expect(
+    page.getByRole("group", { name: "Icon", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(trash.locator('[data-icon-source="placeholder"]')).toHaveCount(
+    1,
   );
   await expect(firstPage).toHaveAttribute("data-identity", "retained");
   await button(page, "Split right").click();
@@ -127,9 +130,8 @@ test("machine disclosures and metadata never replace a page, tool launches follo
   ]);
   await page.reload();
   await expect(page.getByRole("tab")).toHaveCount(5);
-  await expect(trash.locator("[data-color]")).toHaveAttribute(
-    "data-color",
-    "orange",
+  await expect(trash.locator('[data-icon-source="placeholder"]')).toHaveCount(
+    1,
   );
   await expect(button(studio, "Studio")).toHaveAttribute(
     "aria-expanded",

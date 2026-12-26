@@ -5,11 +5,12 @@ test("daemon name editor persists a name and restores the endpoint default", asy
 }) => {
   await page.setViewportSize({ width: 350, height: 750 });
   await page.goto("/tests/fixtures/daemon-name.html");
-  const displayed = (name: string) => page.getByText(name, { exact: true });
-  const editor = page.getByRole("button", { name: "Edit daemon name" });
+  const displayed = (name: string) =>
+    page.getByRole("heading", { name, exact: true });
+  const editor = page.getByRole("button", { name: "Edit appearance" });
   await expect(displayed("studio")).toBeVisible();
   await editor.click();
-  const input = page.getByRole("textbox", { name: "Display name" });
+  const input = page.getByRole("textbox", { name: "Daemon name" });
   await expect(input).toBeFocused();
   await expect(input).toHaveAttribute("placeholder", "studio");
   await input.fill("  리을 Studio  ");

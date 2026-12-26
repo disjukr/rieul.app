@@ -11,7 +11,7 @@ test("a saved machine can pair again after its credentials are rejected", async 
   const machine = {
     id: "windows-fixture",
     name: "Windows fixture",
-    color: "teal",
+    iconSlot: 3,
     baseUrl: "https://windows.invalid:9012",
     clientId: "fixture-client",
     clientSecret: "expired-fixture",

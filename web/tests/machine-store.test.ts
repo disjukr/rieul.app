@@ -12,7 +12,7 @@ const readScopes = (pairs: ScopeValuePairs) =>
 import { isPaired, machineStoreBunja } from "../src/state/machine-store.ts";
 import {
   inferMachineNameFromUrl,
-  machineColors,
+  loadMachines,
 } from "../src/state/machines.ts";
 import {
   type MachineStorage,
@@ -80,11 +80,16 @@ test("daemon names update auto labels and preserve explicit aliases", () => {
 });
 const machine = { id: "one", name: "One", baseUrl: "https://one.example:9012" };
 
-test("machine colors fill unused slots first and stay with the same ID after reordering", () => {
+test("only paired built-ins reserve colors, including offline machines after reload", () => {
   const { storage, values } = memoryStorage();
+  const paired = { ...machine, clientId: "client", clientSecret: "secret" };
   values.set(
     "rieul.machines.v1",
-    JSON.stringify([machine, { ...machine, id: "chosen", color: "blue" }]),
+    JSON.stringify([
+      { ...paired, icon: "laptop", color: "blue" },
+      { ...paired, id: "chosen", iconSlot: 0 },
+      { ...machine, id: "unpaired" },
+    ]),
   );
   const bunjas = createBunjaStore({ wrapInstance: (init) => createRoot(init) });
   const owner = bunjas.get(
@@ -93,17 +98,41 @@ test("machine colors fill unused slots first and stay with the same ID after reo
   );
   const stop = owner.mount();
   const state = owner.value;
-  for (let i = 2; i < machineColors.length; i++)
-    state.addMachine({ ...machine, id: String(i) });
+  for (let i = 2; i < 14; i++) state.addMachine({ ...paired, id: String(i) });
   flushSolid();
-  const colors = new Map(state.machines().map((item) => [item.id, item.color]));
-  assert(colors.get("chosen") === "blue");
-  assert(new Set(colors.values()).size === machineColors.length);
+  const slot = (id: string) => state.findMachine(id)?.iconSlot;
+  assert(slot("unpaired") === undefined);
+  assert(slot("chosen") === 0 && slot(machine.id) === 1);
+  assert(
+    new Set(
+      state
+        .machines()
+        .filter(isPaired)
+        .map((m) => m.iconSlot),
+    ).size === 14,
+  );
   state.moveMachine("chosen", machine.id);
+  state.setIconSource("chosen", false);
+  state.addMachine({ ...paired, id: "new" });
+  flushSolid();
+  assert(slot("new") === 0);
+  state.setIconSource("chosen", true);
+  flushSolid();
+  assert(slot("new") === 0 && slot("chosen") === 14);
+  state.setIconSource("2", false);
+  state.setIconSource("2", true);
+  flushSolid();
+  assert(slot("2") === 2);
+  state.deleteMachine("2");
+  state.addMachine({ ...paired, id: "other" });
+  flushSolid();
+  assert(slot("other") === 2);
   flushSolid();
   assert(state.machines()[0].id === "chosen");
-  for (const item of JSON.parse(values.get("rieul.machines.v1")!))
-    assert(item.color === colors.get(item.id));
+  const saved = JSON.parse(values.get("rieul.machines.v1")!);
+  assert(saved.every((m: object) => !("icon" in m) && !("color" in m)));
+  for (const item of loadMachines(storage))
+    assert(item.iconSlot === slot(item.id));
   stop();
   bunjas.dispose();
 });
@@ -390,25 +419,27 @@ test("cluster discovery adds a signed route to the original shortcut and preserv
     id: "existing",
     name: "My Windows PC",
     baseUrl: "https://member.test:443",
-    icon: "pc-case" as const,
+    iconSlot: 21,
     clientId: "direct-client",
     clientSecret: "direct-secret",
   };
   try {
     state.addMachine({
       ...direct,
+      iconSlot: undefined,
       id: "alternate-port",
       baseUrl: "https://member.test:9012",
     });
     state.addMachine({
       ...direct,
+      iconSlot: undefined,
       id: "alternate-path",
       baseUrl: "https://member.test:443/proxy",
     });
     await state.applyCluster(record);
     flushSolid();
     assert(
-      new Set(state.machines().map((item) => item.color)).size ===
+      new Set(state.machines().map((item) => item.iconSlot)).size ===
         state.machines().length,
     );
     assert(
@@ -447,7 +478,7 @@ test("cluster discovery adds a signed route to the original shortcut and preserv
         "alternate-port,alternate-path,existing",
     );
     assert(state.findMachine(direct.id)?.baseUrl === direct.baseUrl);
-    assert(state.findMachine(direct.id)?.icon === direct.icon);
+    assert(state.findMachine(direct.id)?.iconSlot === direct.iconSlot);
     assert(state.findMachine(direct.id)?.clientId === direct.clientId);
     assert(state.findMachine(direct.id)?.cluster?.admissionId === admissionId);
     assert(

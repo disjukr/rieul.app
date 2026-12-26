@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   Radio,
+  Pencil,
   RefreshCw,
   Settings,
   Trash2,
@@ -15,7 +16,8 @@ import {
 } from "../../solid/icons.tsx";
 import { machineBunja, machineStoreBunja } from "../../state/machine-store.ts";
 import { machineModalBunja } from "../../state/machine-modal.ts";
-import { machineColors, type Machine } from "../../state/machines.ts";
+import type { Machine } from "../../state/machines.ts";
+import { daemonImagesBunja } from "../../state/daemon-images.ts";
 import {
   rpcSessionBunja,
   type DaemonInfoState,
@@ -28,11 +30,7 @@ import {
 } from "../../state/types.ts";
 import { workbenchBunja } from "../../state/workbench.ts";
 import { style, theme } from "../../zyzz.config.ts";
-import {
-  MachineIcon,
-  machineIconOptions,
-  ColorSwatch,
-} from "../machine-icon.tsx";
+import { MachineIcon } from "../machine-icon.tsx";
 import {
   clampFloatingMenuPosition,
   FloatingMenu,
@@ -57,6 +55,7 @@ export function MachineRow(props: {
   const workbench = useBunja(workbenchBunja);
   // One live status per machine. Workbench tools reuse this same scoped session.
   const rpc = useBunja(rpcSessionBunja);
+  const images = useBunja(daemonImagesBunja);
   const machine = () => state().machine();
   const name = () => machine()?.name ?? props.id;
   const focused = () => workbench().activeTab()?.machineId === props.id;
@@ -124,10 +123,6 @@ export function MachineRow(props: {
   function launch() {
     close();
     props.onLaunch();
-  }
-  function customize(changes: Pick<Machine, "color" | "icon">) {
-    store().updateMachine(props.id, (old) => ({ ...old, ...changes }));
-    close();
   }
   function unpair() {
     close();
@@ -300,6 +295,17 @@ export function MachineRow(props: {
             <Settings size={15} />
             Configure
           </FloatingMenuItem>
+          {images().canEdit() ? (
+            <FloatingMenuItem
+              onClick={() => {
+                close();
+                images().setEditor("edit");
+              }}
+            >
+              <Pencil size={15} />
+              Edit appearance…
+            </FloatingMenuItem>
+          ) : null}
           {machine()?.clientId && machine()?.clientSecret ? (
             <FloatingMenuItem onClick={unpair}>
               <Unlink size={15} />
@@ -316,37 +322,6 @@ export function MachineRow(props: {
               Pair
             </FloatingMenuItem>
           )}
-          <div {...styles.machineMenuDivider()} aria-hidden="true" />
-          <div {...styles.machineMenuHeader()}>Icon</div>
-          <div {...styles.iconPickerMenu()} role="group" aria-label="Icon">
-            {machineIconOptions.map(({ icon: Icon, label, name: icon }) => (
-              <FloatingMenuItem
-                className={styles.iconPickerItem().class}
-                aria-label={label}
-                title={label}
-                aria-pressed={
-                  (machine()?.icon ?? "monitor") === icon ? "true" : "false"
-                }
-                onClick={() => customize({ icon })}
-              >
-                <Icon size={17} />
-              </FloatingMenuItem>
-            ))}
-          </div>
-          <div {...styles.machineMenuHeader()}>Color</div>
-          <div {...styles.colorPicker()} role="group" aria-label="Color">
-            {machineColors.map((color) => (
-              <FloatingMenuItem
-                className={styles.iconPickerItem().class}
-                aria-label={color}
-                title={color}
-                aria-pressed={machine()?.color === color ? "true" : "false"}
-                onClick={() => customize({ color })}
-              >
-                <ColorSwatch color={color} />
-              </FloatingMenuItem>
-            ))}
-          </div>
           <div {...styles.machineMenuDivider()} aria-hidden="true" />
           <FloatingMenuItem
             tone="danger"
@@ -622,12 +597,6 @@ namespace styles {
       },
     },
   });
-  export const colorPicker = style({
-    display: "grid",
-    gridTemplateColumns: "repeat(6,minmax(0,1fr))",
-    gap: "2px",
-    paddingInline: "4px",
-  });
   export const machineMenu = style({
     borderWidth: "1px",
     borderColor: "rgb(255 255 255 / 0.42)",
@@ -755,23 +724,6 @@ namespace styles {
     textAlign: "right",
     color: theme.textSecondary,
     fontWeight: 720,
-  });
-  export const iconPickerMenu = style({
-    display: "grid",
-    gridTemplateColumns: "repeat(4,minmax(0,1fr))",
-    gap: "5px",
-    paddingLeft: "5px",
-    paddingRight: "5px",
-    paddingBottom: "2px",
-  });
-  export const iconPickerItem = style({
-    selectors: { "&[aria-pressed=true]": { backgroundColor: theme.bgActive } },
-    height: "38px !important",
-    minHeight: "38px !important",
-    justifyContent: "center !important",
-    borderRadius: "var(--rieul-radius-md) !important",
-    paddingLeft: "0 !important",
-    paddingRight: "0 !important",
   });
   export const checkCircle2 = style({
     color: theme.success,

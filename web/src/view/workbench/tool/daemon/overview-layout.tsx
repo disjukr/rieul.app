@@ -37,7 +37,10 @@ export const daemonOverviewCard = style({
 const entry = style({
   minWidth: 0,
   alignSelf: "start",
-  selectors: { "&:empty": { display: "none" } },
+  selectors: {
+    "&:empty": { display: "none" },
+    "&[data-full-width]": { gridColumn: "1 / -1" },
+  },
   "@container workbench-tab-page (min-width:1000px)": {
     gridRowEnd: "span var(--daemon-section-rows, 1)",
   },
@@ -45,7 +48,10 @@ const entry = style({
 
 // On wide panes each section occupies only its own measured height. Dense
 // grid placement fills the first available column rather than sharing row heights.
-export function DaemonOverviewEntry(props: { children: JSX.Element }) {
+export function DaemonOverviewEntry(props: {
+  children: JSX.Element;
+  fullWidth?: boolean;
+}) {
   const observer = new ResizeObserver(([measurement]) => {
     if (!measurement) return;
     const height =
@@ -60,6 +66,7 @@ export function DaemonOverviewEntry(props: { children: JSX.Element }) {
   return (
     <div
       {...entry()}
+      data-full-width={props.fullWidth || undefined}
       ref={(node) => observer.observe(node, { box: "border-box" })}
     >
       {props.children}

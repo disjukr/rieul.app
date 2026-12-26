@@ -14,7 +14,8 @@ import {
   inferMachineNameFromUrl,
   loadMachines,
   Machine,
-  nextMachineColor,
+  assignIconSlots,
+  isPaired,
   saveMachines,
 } from "./machines.ts";
 import { MachineIdScope } from "./machine-scopes.ts";
@@ -23,7 +24,13 @@ const EXPANDED_MACHINES_KEY = "rieul.expanded-machines.v1";
 export const machineStoreBunja = bunja(() => {
   const storage = bunja.use(MachineStorageScope);
   const initialMachines = loadMachines(storage);
-  const [machines, setMachines] = createSignal<Machine[]>(initialMachines);
+  const [machines, writeMachines] = createSignal<Machine[]>(initialMachines);
+  function setMachines(update: (current: Machine[]) => Machine[]) {
+    writeMachines((current) => {
+      const next = update(current);
+      return next === current ? current : assignIconSlots(next, current);
+    });
+  }
   const initialExpanded = loadExpandedMachines(initialMachines, storage);
   const [expandedIds, setExpandedIds] = createSignal(initialExpanded);
   const [revealRequest, setRevealRequest] = createSignal<{
@@ -44,10 +51,7 @@ export const machineStoreBunja = bunja(() => {
     return getMachine(untrack(machines), machineId);
   }
   function addMachine(machine: Machine) {
-    setMachines((current) => [
-      ...current,
-      { ...machine, color: machine.color ?? nextMachineColor(current) },
-    ]);
+    setMachines((current) => [...current, machine]);
     revealMachine(machine.id);
   }
   function moveMachine(sourceId: string, targetId: string) {
@@ -127,6 +131,17 @@ export const machineStoreBunja = bunja(() => {
       ...machine,
       clientCredentialExpiresAtUnix,
     }));
+  }
+  function setIconSource(machineId: string, builtIn: boolean) {
+    setMachines((current) => {
+      const machine = getMachine(current, machineId);
+      if (!machine || Boolean(machine.customIcon) === !builtIn) return current;
+      return current.map((item) =>
+        item === machine
+          ? { ...item, customIcon: builtIn ? undefined : true }
+          : item,
+      );
+    });
   }
   function setReportedDaemonName(machineId: string, name: string | undefined) {
     setMachines((current) => {
@@ -318,7 +333,6 @@ export const machineStoreBunja = bunja(() => {
             name: inferMachineNameFromUrl(baseUrl),
             nameSource: "daemon",
             baseUrl,
-            color: nextMachineColor(next),
             cluster: { id: record.id, admissionId },
           });
         }
@@ -353,6 +367,7 @@ export const machineStoreBunja = bunja(() => {
     markDetached,
     setMachineCredentialExpiry,
     setReportedDaemonName,
+    setIconSource,
     deleteMachine,
   };
 });
@@ -394,10 +409,4 @@ function loadExpandedMachines(
   }
   return machines.length ? [machines[0].id] : [];
 }
-export function isPaired(machine?: Machine): boolean {
-  return Boolean(
-    machine?.cluster ||
-      machine?.detached ||
-      (machine?.clientId && machine?.clientSecret),
-  );
-}
+export { isPaired };

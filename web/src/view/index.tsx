@@ -5,10 +5,11 @@ import { createEffect, createMemo, For } from "solid-js";
 import { useBunja } from "bunja/solid";
 
 import { MachineProvider } from "../state/machine.tsx";
-import { rpcSessionBunja } from "../state/rpc-session.ts";
+import { daemonImagesBunja } from "../state/daemon-images.ts";
 import { machineStoreBunja } from "../state/machine-store.ts";
 import { className } from "./class-name.ts";
 import { MachineModalHost } from "./machine-panel/index.tsx";
+import { AppearanceEditor } from "./workbench/tool/daemon/appearance-editor.tsx";
 import { layoutBunja } from "./state.tsx";
 import { TopBarRegion } from "./top-bar/index.tsx";
 import { ResizeSeparator } from "./ui/resize-separator.tsx";
@@ -47,8 +48,8 @@ function MachineConnections() {
   );
 }
 function MachineConnection() {
-  useBunja(rpcSessionBunja);
-  return null;
+  const images = useBunja(daemonImagesBunja);
+  return <>{images().editor() ? <AppearanceEditor /> : null}</>;
 }
 
 interface LayoutProps {
