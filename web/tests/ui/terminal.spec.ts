@@ -119,7 +119,7 @@ test("terminal initializes after conditional host insertion and disposes on sele
   });
   await fixture(page);
   await expect(
-    page.getByText("No machine selected", { exact: true }),
+    page.getByText("Machine unavailable", { exact: true }),
   ).toBeVisible();
   expect((await metrics(page)).created).toBe(0);
   await page
@@ -291,9 +291,11 @@ test("new terminal shows its Windows prompt after a buffered startup query witho
   });
   await page.goto("/tests/fixtures/terminal.html?startup-query");
   await page.getByRole("button", { name: "Select paired machine" }).click();
-  await expect.poll(async () =>
-    page.evaluate(() => Reflect.get(window, "terminalRpcFixture").creates),
-  ).toBe(1);
+  await expect
+    .poll(async () =>
+      page.evaluate(() => Reflect.get(window, "terminalRpcFixture").creates),
+    )
+    .toBe(1);
   await page.getByRole("button", { name: "Resolve pending creation" }).click();
   await expect(page.locator(".xterm-rows")).toContainText(
     "PS C:\\Users\\user>",
@@ -311,9 +313,14 @@ test("new terminal shows its Windows prompt after a buffered startup query witho
 test("reattach uses the applied sequence and live lag requests a fresh screen", async ({
   page,
 }) => {
+  const warnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("STRICT_READ_UNTRACKED"))
+      warnings.push(message.text());
+  });
   await fixture(page, false, "?resume");
   await expect(
-    page.getByText("No machine selected", { exact: true }),
+    page.getByText("Machine unavailable", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Select paired machine" }).click();
   await expect.poll(async () => (await metrics(page)).opened).toBe(1);
@@ -336,6 +343,7 @@ test("reattach uses the applied sequence and live lag requests a fresh screen", 
   await expect.poll(output).toEqual("SR");
   await page.getByRole("button", { name: "Lag terminal" }).click();
   await expect.poll(cursors).toEqual([undefined, 6, undefined]);
+  expect(warnings).toEqual([]);
 });
 
 interface TerminalControlFixture {

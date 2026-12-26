@@ -233,7 +233,9 @@ test("pair completion cannot update credentials or a replacement modal after can
   await flush();
   entry.value.setPairingCode("1234");
   flushSolid();
-  const complete = entry.value.pairSelected();
+  const complete = entry.value.pairTarget(
+    f.store.get(rpcSessionBunja, f.read).value,
+  );
   entry.value.closeMachineModal();
   entry.value.openAddMachineModal();
   pending.resolve({
@@ -323,9 +325,17 @@ test("pairing late failure cannot overwrite a new machine or a disposed modal", 
     await flush();
     entry.value.setPairingCode("1234");
     flushSolid();
-    const complete = entry.value.pairSelected();
+    const complete = entry.value.pairTarget(
+      f.store.get(rpcSessionBunja, f.read).value,
+    );
     if (dispose) stop();
-    else f.store.get(machineStoreBunja, f.read).value.selectMachine("b");
+    else {
+      f.store
+        .get(machineStoreBunja, f.read)
+        .value.addMachine({ id: "b", name: "B", baseUrl: "https://b" });
+      flushSolid();
+      entry.value.openPairMachineModal("b");
+    }
     flushSolid();
     const currentError = entry.value.machineFormError();
     pending.reject(new Error("late pairing failure"));
@@ -901,8 +911,8 @@ test("a newly discovered cluster route recovers rejected direct pairing on the o
   }
   assert.equal(entry.value.daemonInstanceId(), "joined-windows");
   assert.equal(entry.value.connection().phase, "reachable");
-  assert.equal(machines.selected()?.id, "a");
-  assert.equal(machines.selected()?.clientSecret, "old");
+  assert.equal(machines.findMachine("a")?.id, "a");
+  assert.equal(machines.findMachine("a")?.clientSecret, "old");
   await entry.value.webTransport();
   await entry.value.webTransport();
   assert.equal(directAttempts, 2);

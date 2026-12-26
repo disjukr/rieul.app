@@ -112,6 +112,7 @@ export interface FloatingMenuProps {
   role?: JSX.HTMLAttributes<HTMLDivElement>["role"];
   strategy?: "absolute" | "fixed";
   style?: JSX.CSSProperties;
+  onRestoreFocus?: (previous: HTMLElement) => void;
   onMouseDown?: (event: MouseEvent & { currentTarget: HTMLDivElement }) => void;
 }
 
@@ -132,23 +133,27 @@ export interface FloatingMenuSize {
 
 export function FloatingMenu(props: FloatingMenuProps) {
   let popup!: HTMLDivElement;
+  const itemSelector = () =>
+    props.role === "dialog"
+      ? "button:not(:disabled)"
+      : "[role=menuitem]:not(:disabled)";
   createEffect(
     () => true,
     () => {
       const previous = document.activeElement;
       if (props.menuRef) props.menuRef.current = popup;
-      (
-        popup.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)") ??
-        popup
-      ).focus({ preventScroll: true });
+      (popup.querySelector<HTMLElement>(itemSelector()) ?? popup).focus({
+        preventScroll: true,
+      });
       return () => {
         if (
           previous instanceof HTMLElement &&
-          previous.isConnected &&
           (document.activeElement === document.body ||
             popup.contains(document.activeElement))
-        )
-          previous.focus();
+        ) {
+          if (props.onRestoreFocus) props.onRestoreFocus(previous);
+          else if (previous.isConnected) previous.focus();
+        }
       };
     },
   );
@@ -205,11 +210,15 @@ export function FloatingMenu(props: FloatingMenuProps) {
   );
   function keydown(event: KeyboardEvent) {
     const items = [
-      ...popup.querySelectorAll<HTMLButtonElement>(
-        "[role=menuitem]:not(:disabled)",
-      ),
+      ...popup.querySelectorAll<HTMLButtonElement>(itemSelector()),
     ];
     const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "Tab" && props.role === "dialog") {
+      const destination = index + (event.shiftKey ? -1 : 1);
+      if (destination >= 0 && destination < items.length)
+        event.stopPropagation();
+      return;
+    }
     let next = -1;
     if (event.key === "ArrowDown") next = (index + 1) % items.length;
     if (event.key === "ArrowUp")

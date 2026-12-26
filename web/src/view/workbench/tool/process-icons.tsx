@@ -9,7 +9,7 @@ import {
 
 import { getProcessIcons } from "../../../protocol/generated/client.ts";
 import { ProcId } from "../../../protocol/generated/rpc.ts";
-import { machineStoreBunja } from "../../../state/machine-store.ts";
+import { machineBunja } from "../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../state/rpc-session.ts";
 import { style } from "../../../zyzz.config.ts";
 
@@ -21,16 +21,16 @@ const ICON_LIMIT = 32 * 1024;
 // A process ID is only meaningful on the machine and connection that
 // supplied the corresponding list row.
 export function useProcessIcons() {
-  const machines = useBunja(machineStoreBunja);
+  const machines = useBunja(machineBunja);
   const session = useBunja(rpcSessionBunja);
   const scope = createMemo(
     () => {
-      const machine = machines().selected();
+      const machine = machines().machine();
       const rpc = session();
       const info = rpc.daemonInfo();
       if (
         !machine ||
-        !machines().selectedIsPaired() ||
+        !machines().isPaired() ||
         rpc.connection().phase === "offline" ||
         info.phase !== "ready" ||
         !info.daemonInfo.supportedProcIds.includes(ProcId.GetProcessIcons)

@@ -1,3 +1,4 @@
+import { MachineProvider } from "../../src/state/machine.tsx";
 import "../../src/solid/scopes.ts";
 import "../../src/theme.css";
 import { render } from "@solidjs/web";
@@ -131,7 +132,6 @@ localStorage.setItem(
     },
   ]),
 );
-localStorage.setItem("rieul.selected-machine-id.v1", "health-local");
 render(
   () => (
     <TestBunjaStoreProvider
@@ -148,7 +148,9 @@ render(
         ),
       ]}
     >
-      <ClusterSection />
+      <MachineProvider id="health-local">
+        <ClusterSection />
+      </MachineProvider>
     </TestBunjaStoreProvider>
   ),
   document.getElementById("root")!,

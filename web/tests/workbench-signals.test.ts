@@ -3,8 +3,9 @@ import { test, type TestContext } from "node:test";
 import { createBunjaStore, createReadScopeFn } from "bunja";
 import { createRoot, flush } from "solid-js";
 import { MachineIdScope } from "../src/state/machine-scopes.ts";
-import { layoutReducer } from "../src/state/layout.ts";
 import {
+  terminalSessionsToClose,
+  workbenchStorageKey as storageKey,
   workbenchBunja,
   workbenchPaneBunja,
   workbenchTabBunja,
@@ -13,7 +14,6 @@ import {
 } from "../src/state/workbench.ts";
 import { layoutBunja } from "../src/view/state.tsx";
 
-const storageKey = (machineId: string) => `rieul.workbench.${machineId}.v1`;
 const initialWorkbench = {
   layout: {
     rootId: "n1",
@@ -24,15 +24,14 @@ const initialWorkbench = {
     {
       id: "p1",
       activeTabId: "t1",
-      tabs: [{ id: "t1", title: "Files", tool: "files" }],
+      tabs: [{ id: "t1", machineId: "A", title: "Files", tool: "files" }],
     },
   ],
 };
 
 function fixture(t: TestContext) {
   const values = new Map<string, string>([
-    [storageKey("A"), JSON.stringify(initialWorkbench)],
-    [storageKey("B"), JSON.stringify(initialWorkbench)],
+    [storageKey, JSON.stringify(initialWorkbench)],
   ]);
   const writes: string[] = [];
   const storage: Storage = {
@@ -120,12 +119,20 @@ test("Execute tabs keep ordered package roots when restored and omit them for le
     String.raw`C:\Program Files\WindowsApps\Framework.2`,
   ];
   const exe = searchPaths[0] + "\\app.exe";
-  entry.value.addExecuteTab("p1", "Packaged", {
-    exe,
-    args: [],
-    packageContext: { packageFullName: "App.1", searchPaths },
+  entry.value.openTab("A", {
+    tool: "execute",
+    title: "Packaged",
+    launch: {
+      exe,
+      args: [],
+      packageContext: { packageFullName: "App.1", searchPaths },
+    },
   });
-  entry.value.addExecuteTab("p1", "Legacy", { exe, args: [] });
+  entry.value.openTab("B", {
+    tool: "execute",
+    title: "Legacy",
+    launch: { exe, args: [] },
+  });
   const restore = createBunjaStore({
     wrapInstance: (init) => createRoot(init),
   });
@@ -135,6 +142,8 @@ test("Execute tabs keep ordered package roots when restored and omit them for le
     const [packaged, legacy] = restored.value
       .panes()[0]
       .tabs.filter((tab) => tab.tool === "execute");
+    assert.equal(packaged.machineId, "A");
+    assert.equal(legacy.machineId, "B");
     assert.equal(packaged.executePackageFullName, "App.1");
     assert.equal(legacy.executePackageFullName, undefined);
     assert.deepEqual(packaged.executePackageSearchPaths, searchPaths);
@@ -149,23 +158,29 @@ test("workbench commands compose queued writes and return results before the Sol
   const entry = f.store.get(workbenchBunja, f.read("A"));
   entry.mount();
   const workbench = entry.value;
-  const originalLayout = workbench.layout();
-  const addedId = workbench.addDaemonTab("p1");
+  const addedId = workbench.openTab("B", { tool: "daemon" });
   const duplicatedId = workbench.duplicateTab("p1", addedId);
   assert.ok(
     duplicatedId,
     "duplicate must find the tab queued by the preceding command",
   );
-  workbench.setTabDirty("p1", duplicatedId, true);
-  workbench.setDaemonClientsPageOpen("p1", addedId, true);
-  workbench.setDaemonClientDetailId("p1", addedId, "client-fixture");
+  const added = f.store.get(workbenchTabBunja, f.read("B", "p1", addedId));
+  const duplicate = f.store.get(
+    workbenchTabBunja,
+    f.read("B", "p1", duplicatedId),
+  );
+  added.mount();
+  duplicate.mount();
+  duplicate.value.setDirty(true);
+  added.value.setDaemonClientsPageOpen(true);
+  added.value.setDaemonClientDetailId("client-fixture");
 
   assert.equal(
     workbench.panes()[0].tabs.length,
     1,
     "native accessors retain committed values until flush",
   );
-  const persisted = JSON.parse(f.values.get(storageKey("A"))!) as {
+  const persisted = JSON.parse(f.values.get(storageKey)!) as {
     panes: {
       tabs: {
         id: string;
@@ -191,22 +206,15 @@ test("workbench commands compose queued writes and return results before the Sol
     "client-fixture",
   );
 
-  const newPaneId = workbench.addPane("p1");
-  workbench.setLayout(
-    layoutReducer(originalLayout, {
-      type: "SPLIT",
-      nodeId: "n1",
-      direction: "horizontal",
-      paneId: newPaneId,
-      position: "after",
-    }),
-  );
+  const newPaneId = workbench.splitPane("p1", "horizontal");
   assert.equal(
     workbench.moveTab("p1", duplicatedId, newPaneId, undefined, "end"),
     false,
   );
   flush();
   assert.equal(workbench.panes().length, 2);
+  assert.equal(duplicate.value.paneId(), newPaneId);
+  assert.equal(duplicate.value.tab()?.machineId, "B");
   assert.ok(
     workbench
       .panes()
@@ -234,17 +242,17 @@ test("workbench commands compose queued writes and return results before the Sol
   assert.equal(tab.value.dirty(), true);
 });
 
-test("workbench shares storage observation per machine and releases only the final owner", (t) => {
+test("workbench shares storage observation across all machines and releases only the final owner", (t) => {
   const f = fixture(t);
   const a = f.store.get(workbenchBunja, f.read("A"));
   const secondA = f.store.get(workbenchBunja, f.read("A"));
   const b = f.store.get(workbenchBunja, f.read("B"));
   assert.equal(a.value, secondA.value);
-  assert.notEqual(a.value, b.value);
+  assert.equal(a.value, b.value);
   const stopA = a.mount(),
     stopSecondA = secondA.mount(),
     stopB = b.mount();
-  assert.equal(f.listeners.get("storage")?.size, 2);
+  assert.equal(f.listeners.get("storage")?.size, 1);
   const external = {
     ...initialWorkbench,
     panes: [
@@ -254,31 +262,33 @@ test("workbench shares storage observation per machine and releases only the fin
       },
     ],
   };
-  f.values.set(storageKey("A"), JSON.stringify(external));
+  f.values.set(storageKey, JSON.stringify(external));
   const before = f.writes.length;
-  f.emitStorage(storageKey("A"), { ...f.storage });
+  f.emitStorage(storageKey, { ...f.storage });
   flush();
   assert.equal(
     a.value.panes()[0].tabs[0].title,
     "Files",
     "another storage area must be ignored",
   );
-  f.emitStorage(storageKey("A"));
+  f.emitStorage(storageKey);
   flush();
   assert.equal(a.value.panes()[0].tabs[0].title, "External A");
-  assert.equal(b.value.panes()[0].tabs[0].title, "Files");
+  assert.equal(b.value.panes()[0].tabs[0].title, "External A");
   assert.equal(
     f.writes.length,
     before,
     "external storage changes must not echo writes",
   );
   stopA();
-  assert.equal(f.listeners.get("storage")?.size, 2);
+  assert.equal(f.listeners.get("storage")?.size, 1);
   stopSecondA();
   assert.equal(f.listeners.get("storage")?.size, 1);
+  stopB();
+  assert.equal(f.listeners.get("storage")?.size, 0);
   external.panes[0].tabs[0].title = "Changed while unmounted";
-  f.values.set(storageKey("A"), JSON.stringify(external));
-  f.emitStorage(storageKey("A"));
+  f.values.set(storageKey, JSON.stringify(external));
+  f.emitStorage(storageKey);
   const remounted = f.store.get(workbenchBunja, f.read("A"));
   assert.notEqual(remounted.value, a.value);
   const stopRemounted = remounted.mount();
@@ -287,7 +297,6 @@ test("workbench shares storage observation per machine and releases only the fin
     "Changed while unmounted",
   );
   stopRemounted();
-  stopB();
   assert.equal(f.listeners.get("storage")?.size, 0);
 });
 
@@ -349,6 +358,7 @@ test("legacy agent tabs retain saved metadata without exposing agent commands", 
         tabs: [
           {
             id: "legacy",
+            machineId: "A",
             title: "Saved session",
             tool: "agent",
             agentSessionId: "keep-session",
@@ -358,18 +368,18 @@ test("legacy agent tabs retain saved metadata without exposing agent commands", 
     ],
   };
   const saved = JSON.stringify(legacy);
-  f.values.set(storageKey("A"), saved);
+  f.values.set(storageKey, saved);
   const entry = f.store.get(workbenchBunja, f.read("A"));
   const release = entry.mount();
-  assert.equal(entry.value.activeTool(), undefined);
-  assert.equal(f.values.get(storageKey("A")), saved);
+  assert.equal(entry.value.activeTab()?.tool, "agent");
+  assert.equal(f.values.get(storageKey), saved);
   assert.equal(f.writes.length, 0);
-  entry.value.openDaemonTab();
+  entry.value.openTab("A", { tool: "daemon" });
   flush();
-  const persisted = JSON.parse(f.values.get(storageKey("A"))!);
+  const persisted = JSON.parse(f.values.get(storageKey)!);
   assert.deepEqual(persisted.panes[0].tabs[0], legacy.panes[0].tabs[0]);
-  assert.equal(entry.value.activeTool(), "daemon");
-  entry.value.closeTab("p1", "legacy");
+  assert.equal(entry.value.activeTab()?.tool, "daemon");
+  entry.value.closeTab("legacy");
   flush();
   assert.equal(entry.value.panes()[0].tabs.length, 1);
   assert.equal(entry.value.panes()[0].tabs[0].tool, "daemon");
@@ -378,15 +388,17 @@ test("legacy agent tabs retain saved metadata without exposing agent commands", 
 
 test("new Files tabs start at Home while explicit Root and Trash remain selectable", (t) => {
   const f = fixture(t);
+  f.values.delete(storageKey);
+  f.values.set("rieul.workbench.A.v1", JSON.stringify(initialWorkbench));
   const entry = f.store.get(workbenchBunja, f.read("new-machine"));
   entry.mount();
   const workbench = entry.value;
-  assert.equal(workbench.panes()[0].tabs[0].filesView, "home");
-  workbench.openFilesTab();
+  assert.equal(workbench.panes()[0].tabs.length, 0);
+  workbench.openTab("A", { tool: "files" });
   flush();
   assert.equal(workbench.panes()[0].tabs.at(-1)?.filesView, "home");
-  workbench.openFilesTab({ filesView: "roots" });
-  workbench.openFilesTab({ filesView: "trash" });
+  workbench.openTab("A", { tool: "files", filesView: "roots" });
+  workbench.openTab("A", { tool: "files", filesView: "trash" });
   flush();
   assert.deepEqual(
     workbench
@@ -397,63 +409,29 @@ test("new Files tabs start at Home while explicit Root and Trash remain selectab
   );
 });
 
-test("Screen shortcuts deduplicate in the active pane and preserve independent monitor selections", (t) => {
+test("Screen launches on different hosts keep independent displays and catalog tabs", (t) => {
   const f = fixture(t);
   const entry = f.store.get(workbenchBunja, f.read("A"));
   entry.mount();
   const wb = entry.value;
-  wb.openDesktopDisplay("second");
-  wb.openDesktopDisplay("second");
+  const first = wb.openTab("A", { tool: "desktop", displayId: "second" });
+  const second = wb.openTab("B", { tool: "desktop", displayId: "second" });
+  const split = wb.splitPane("p1", "vertical");
+  const catalog = wb.openTab("A", { tool: "desktop" });
   flush();
-  const firstPane = wb.panes()[0];
-  const selected = firstPane.tabs.find(
-    (tab) => tab.desktopDisplayId === "second",
-  )!;
-  assert.equal(firstPane.tabs.length, 2);
-  assert.equal(firstPane.activeTabId, selected.id);
-
-  wb.selectTool("desktop");
+  assert.notEqual(first, second);
+  assert.equal(wb.locations().get(first)?.tab.machineId, "A");
+  assert.equal(wb.locations().get(second)?.tab.machineId, "B");
+  assert.equal(wb.locations().get(catalog)?.pane.id, split);
+  const copy = wb.panes()[1].tabs[0];
+  assert.equal(copy.machineId, "B");
+  assert.equal(copy.desktopDisplayId, "second");
+  const tab = f.store.get(workbenchTabBunja, f.read("B", split, copy.id));
+  tab.mount();
+  tab.value.setDesktopDisplayId(undefined);
   flush();
-  const catalog = wb
-    .panes()[0]
-    .tabs.find(
-      (tab) => tab.tool === "desktop" && tab.desktopDisplayId === undefined,
-    )!;
-  assert.ok(catalog);
-  assert.notEqual(catalog.id, selected.id);
-  wb.openDesktopDisplay("second");
-  flush();
-  assert.equal(wb.panes()[0].activeTabId, selected.id);
-  assert.equal(wb.panes()[0].tabs.length, 3);
-
-  const otherPane = wb.addPane("p1");
-  flush();
-  const duplicate = wb.panes().find((pane) => pane.id === otherPane)!.tabs[0];
-  assert.equal(duplicate.desktopDisplayId, "second");
-  wb.openDesktopDisplay("first");
-  flush();
-  const other = wb.panes().find((pane) => pane.id === otherPane)!;
-  assert.equal(
-    other.tabs.find((tab) => tab.id === other.activeTabId)!.desktopDisplayId,
-    "first",
-  );
-  assert.equal(
-    wb.panes()[0].tabs.find((tab) => tab.id === selected.id)!.desktopDisplayId,
-    "second",
-  );
-  wb.setDesktopDisplayId(otherPane, other.activeTabId, undefined);
-  flush();
-  assert.equal(
-    wb
-      .panes()
-      .find((pane) => pane.id === otherPane)!
-      .tabs.find((tab) => tab.id === other.activeTabId)!.title,
-    "Screen",
-  );
-  const b = f.store.get(workbenchBunja, f.read("B"));
-  b.mount();
-  assert.equal(b.value.panes()[0].tabs.length, 1);
-  assert.equal(b.value.panes()[0].tabs[0].desktopDisplayId, undefined);
+  assert.equal(tab.value.tab()?.title, "Screen");
+  assert.equal(wb.locations().get(second)?.tab.desktopDisplayId, "second");
 });
 
 test("moving the same Screen tab retains monitor/catalog state across panes and reload", (t) => {
@@ -461,10 +439,10 @@ test("moving the same Screen tab retains monitor/catalog state across panes and 
   const entry = f.store.get(workbenchBunja, f.read("A"));
   entry.mount();
   const wb = entry.value;
-  const secondPaneId = wb.addPane("p1");
+  const secondPaneId = wb.splitPane("p1", "horizontal");
   flush();
   wb.focusPane("p1");
-  wb.openDesktopDisplay("second");
+  wb.openTab("B", { tool: "desktop", displayId: "second" });
   flush();
   const screen = wb.panes()[0].tabs.find((tab) => tab.tool === "desktop")!;
   wb.moveTab("p1", screen.id, secondPaneId, undefined, "end");
@@ -475,6 +453,7 @@ test("moving the same Screen tab retains monitor/catalog state across panes and 
     .tabs.find((tab) => tab.id === screen.id)!;
   assert.equal(moved.desktopDisplayId, "second");
   assert.equal(moved.id, screen.id);
+  assert.equal(moved.machineId, "B");
   assert.equal(
     wb.panes()[0].tabs.some((tab) => tab.id === screen.id),
     false,
@@ -492,15 +471,155 @@ test("moving the same Screen tab retains monitor/catalog state across panes and 
   const catalog = wb.panes()[0].tabs.find((tab) => tab.id === screen.id)!;
   assert.equal(catalog.desktopDisplayId, undefined);
   assert.equal(catalog.title, "Screen");
-  const persisted = JSON.parse(f.values.get(storageKey("A"))!);
+  const persisted = JSON.parse(f.values.get(storageKey)!);
   assert.equal(
     persisted.panes[0].tabs.find((tab: { id: string }) => tab.id === screen.id)
       .desktopDisplayId,
     undefined,
   );
-  const stored = f.values.get(storageKey("A"))!;
-  f.values.set(storageKey("A"), stored);
-  f.emitStorage(storageKey("A"));
+  const stored = f.values.get(storageKey)!;
+  f.values.set(storageKey, stored);
+  f.emitStorage(storageKey);
   flush();
   assert.deepEqual(wb.panes(), persisted.panes);
+});
+
+test("related actions inherit the moved source, ignore focus and drop stale callbacks", (t) => {
+  const f = fixture(t);
+  const entry = f.store.get(workbenchBunja, f.read("A"));
+  entry.mount();
+  const wb = entry.value;
+  const daemon = wb.openTab("B", { tool: "daemon" });
+  const source = f.store.get(workbenchTabBunja, f.read("B", "p1", daemon));
+  source.mount();
+  const other = wb.splitPane("p1", "horizontal");
+  wb.moveTab("p1", daemon, other, undefined, "end");
+  wb.focusPane("p1");
+  const child = source.value.openRelatedTab({
+    tool: "processes",
+    processDetailPid: 34,
+  });
+  flush();
+  assert.ok(child);
+  const location = wb.locations().get(child);
+  assert.equal(location?.pane.id, other);
+  assert.equal(location?.tab.machineId, "B");
+  assert.equal(location?.tab.processDetailPid, 34);
+  assert.equal(location?.tab.daemonManagementPage, "processes");
+  wb.closeTab(daemon);
+  const before = f.writes.length;
+  assert.equal(source.value.openRelatedTab({ tool: "terminal" }), undefined);
+  source.value.setDirty(true);
+  flush();
+  assert.equal(source.value.tab(), undefined);
+  assert.equal(f.writes.length, before);
+});
+
+test("resume and close identify terminal sessions by both machine and session ID", (t) => {
+  const f = fixture(t);
+  const entry = f.store.get(workbenchBunja, f.read("A"));
+  entry.mount();
+  const wb = entry.value;
+  const launch = { command: "/bin/bash", args: ["-l"] };
+  const request = {
+    tool: "terminal",
+    terminalSessionId: "42",
+    cwd: "/src",
+    launch,
+  } as const;
+  const a = wb.openRelatedTab("t1", request)!;
+  const daemon = wb.openTab("B", { tool: "daemon" });
+  const other = wb.splitPane("p1", "horizontal");
+  const b = wb.openRelatedTab(daemon, request)!;
+  assert.notEqual(a, b);
+  wb.moveTab("p1", b, other, undefined, "end");
+  assert.equal(wb.openRelatedTab(daemon, request), b);
+  flush();
+  assert.equal(wb.activePaneId(), other);
+  assert.equal(wb.activeTab()?.machineId, "B");
+  const duplicate = wb.duplicateTab("p1", a)!;
+  const a2 = wb.openTab("A", request);
+  flush();
+  const copied = wb.locations().get(duplicate)!.tab;
+  assert.equal(copied.machineId, "A");
+  assert.deepEqual(copied.terminalLaunch, launch);
+  assert.equal(copied.terminalLastKnownCwd, "/src");
+  assert.equal(copied.terminalSessionId, undefined);
+  const closing = (...ids: string[]) =>
+    terminalSessionsToClose(
+      wb.panes(),
+      ids.map((id) => wb.locations().get(id)!.tab),
+    );
+  assert.deepEqual(closing(a), []);
+  assert.deepEqual(closing(a, b), [{ tabId: b, terminalSessionId: "42" }]);
+  assert.equal(closing(a, a2).length, 1);
+  assert.equal(closing(a, a2, b, duplicate).length, 2);
+});
+
+test("removing a machine prunes its panes atomically and preserves the remaining layout after reload", (t) => {
+  const f = fixture(t);
+  const entry = f.store.get(workbenchBunja, f.read("A"));
+  entry.mount();
+  const wb = entry.value;
+  const b = wb.openTab("B", { tool: "daemon" });
+  const split = wb.splitPane("p1", "horizontal");
+  const terminal = wb.openTab("C", { tool: "terminal" });
+  wb.moveTabToNewPane(split, terminal, "p1", "bottom");
+  wb.removeMachineTabs("B");
+  flush();
+  assert.equal(wb.locations().has(b), false);
+  assert.equal(wb.panes().length, 2);
+  assert.equal(wb.activeTab()?.id, terminal);
+  assert.equal(wb.locations().get("t1")?.tab.machineId, "A");
+  const saved = JSON.parse(f.values.get(storageKey)!);
+  f.emitStorage(storageKey);
+  flush();
+  assert.deepEqual(wb.layout(), saved.layout);
+  assert.deepEqual(wb.panes(), saved.panes);
+  wb.removeMachineTabs("C");
+  wb.removeMachineTabs("A");
+  flush();
+  assert.equal(wb.panes().length, 1);
+  assert.equal(wb.activeTab(), undefined);
+  assert.equal(Object.keys(wb.layout().nodes).length, 1);
+});
+
+test("restore never guesses the owner of an unscoped tab, ambiguous ID or cyclic layout", (t) => {
+  const f = fixture(t);
+  const entry = f.store.get(workbenchBunja, f.read("A"));
+  entry.mount();
+  for (const edit of ["missing-machine", "duplicate-id", "cycle"]) {
+    const invalid = JSON.parse(JSON.stringify(initialWorkbench));
+    const [tab] = invalid.panes[0].tabs;
+    if (edit === "missing-machine") delete tab.machineId;
+    if (edit === "duplicate-id")
+      invalid.panes[0].tabs.push({ ...tab, machineId: "B" });
+    if (edit === "cycle")
+      invalid.layout.nodes.n1 = {
+        id: "n1",
+        type: "branch",
+        children: ["n1"],
+        ratios: [1],
+      };
+    f.values.set(storageKey, JSON.stringify(invalid));
+    f.emitStorage(storageKey);
+    flush();
+    assert.equal(entry.value.panes()[0].tabs.length, 0);
+  }
+});
+
+test("a live tab cannot change machine during a storage event or late write", (t) => {
+  const f = fixture(t);
+  const entry = f.store.get(workbenchBunja, f.read("A"));
+  entry.mount();
+  const external = structuredClone(initialWorkbench);
+  external.panes[0].tabs[0].machineId = "B";
+  f.values.set(storageKey, JSON.stringify(external));
+  f.emitStorage(storageKey);
+  flush();
+  assert.equal(entry.value.activeTab()?.machineId, "A");
+  entry.value.updateTab("t1", (tab) => ({ ...tab, machineId: "B" }));
+  flush();
+  assert.equal(entry.value.activeTab()?.machineId, "A");
+  assert.equal(f.writes.length, 0);
 });

@@ -6,6 +6,7 @@ export interface Machine {
   nameSource?: "daemon" | "client";
   baseUrl: string;
   icon?: MachineIconName;
+  color?: MachineColor;
   cluster?: { id: string; admissionId: string };
   detached?: { id: string; admissionId: string; grantId: string };
   clientId?: string;
@@ -26,6 +27,27 @@ export const machineIconNames = [
 
 export type MachineIconName = (typeof machineIconNames)[number];
 
+export const machineColors = [
+  "blue",
+  "violet",
+  "teal",
+  "orange",
+  "rose",
+  "indigo",
+] as const;
+export type MachineColor = (typeof machineColors)[number];
+
+export function nextMachineColor(machines: readonly Machine[]): MachineColor {
+  const counts = new Map<MachineColor, number>();
+  for (const { color } of machines) {
+    if (!color) continue;
+    counts.set(color, (counts.get(color) ?? 0) + 1);
+  }
+  return machineColors.reduce((best, color) =>
+    (counts.get(color) ?? 0) < (counts.get(best) ?? 0) ? color : best,
+  );
+}
+
 const STORAGE_KEY = "rieul.machines.v1";
 const DEFAULT_MACHINE_PORT = "9012";
 
@@ -37,9 +59,14 @@ export function loadMachines(
   try {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
+    const machines = parsed
       .map((item) => normalizeMachine(item))
       .filter((item): item is Machine => item !== undefined);
+    // Reserve explicit choices before assigning the remaining palette. Keep
+    // each color on its machine so sorting never changes the tab markers.
+    for (const machine of machines)
+      machine.color ??= nextMachineColor(machines);
+    return machines;
   } catch {
     return [];
   }
@@ -128,6 +155,9 @@ function normalizeMachine(item: unknown): Machine | undefined {
           ? record.nameSource
           : undefined,
       icon: normalizeMachineIcon(record.icon),
+      color: machineColors.includes(record.color as MachineColor)
+        ? (record.color as MachineColor)
+        : undefined,
       cluster,
       detached,
       clientId:

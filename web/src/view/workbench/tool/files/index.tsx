@@ -31,13 +31,9 @@ import {
   writeExplorerFileNavigationState,
 } from "../../../../state/explorer.ts";
 import { machineModalBunja } from "../../../../state/machine-modal.ts";
-import { machineStoreBunja } from "../../../../state/machine-store.ts";
+import { machineBunja } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
-import {
-  workbenchBunja,
-  workbenchPaneBunja,
-  workbenchTabBunja,
-} from "../../../../state/workbench.ts";
+import { workbenchTabBunja } from "../../../../state/workbench.ts";
 import {
   type FilesActions,
   FilesActionsContext,
@@ -86,21 +82,20 @@ interface CreateFileState {
   isCreating: boolean;
 }
 interface DeleteEntryModalProps {
+  machineName?: string;
   state: DeleteEntryState;
   onClose: () => void;
   onDelete: () => void;
 }
 export function FilesTool() {
   const machineModal = useBunja(machineModalBunja);
-  const machineStore = useBunja(machineStoreBunja);
+  const machineState = useBunja(machineBunja);
   const rpcSession = useBunja(rpcSessionBunja);
   const filesTool = useBunja(filesToolBunja);
-  const machine = () => machineStore().selected();
-  const isPaired = () => machineStore().selectedIsPaired();
+  const machine = () => machineState().machine();
+  const isPaired = () => machineState().isPaired();
   const connectionPhase = createMemo(() => rpcSession().connection().phase);
   const daemonInstanceId = () => rpcSession().daemonInstanceId();
-  const workbench = useBunja(workbenchBunja);
-  const paneState = useBunja(workbenchPaneBunja);
   const tabState = useBunja(workbenchTabBunja);
   const tab = () => tabState().tab();
   const initialLocation = createMemo(
@@ -295,7 +290,11 @@ export function FilesTool() {
     setEntryMenu(undefined);
     const originPath = currentPath();
     const machineId = machine()?.id;
-    const tabId = paneState().addFilesTab({ filesView: "roots" });
+    const tabId = tabState().openRelatedTab({
+      tool: "files",
+      filesView: "roots",
+    });
+    if (!tabId) return;
     writeExplorerFileNavigationState(machineId, tabId, originPath, entry);
   }
   function openEntryMenu(entry: FsEntry, event: MouseEvent | KeyboardEvent) {
@@ -358,12 +357,12 @@ export function FilesTool() {
   function openTerminalHere() {
     const currentCurrentPath = currentPath();
     const currentDefaultShell = defaultShell();
-    const currentWorkbench = workbench();
     setFolderMenu(undefined);
     if (!currentCurrentPath) return;
     const shell = currentDefaultShell;
     if (!shell) return;
-    currentWorkbench.openTerminalTab({
+    tabState().openRelatedTab({
+      tool: "terminal",
       cwd: currentCurrentPath,
       launch: {
         command: shell.command,
@@ -573,7 +572,7 @@ export function FilesTool() {
       {!machine() ? (
         <section {...styles.emptyWorkspace()}>
           <HardDrive size={28} />
-          <h2>No machine selected</h2>
+          <h2>Machine unavailable</h2>
         </section>
       ) : !isPaired() ? (
         <section {...styles.emptyWorkspace()}>
@@ -685,6 +684,7 @@ export function FilesTool() {
 
           {deleteEntry() ? (
             <DeleteEntryModal
+              machineName={machine()?.name}
               state={deleteEntry()!}
               onClose={() => {
                 if (!deleteEntry()!.isDeleting) setDeleteEntry(undefined);
@@ -734,7 +734,7 @@ function DeleteEntryModal(props: DeleteEntryModalProps) {
       >
         <header {...styles.modalHead()}>
           <div>
-            <span>File</span>
+            <span>{props.machineName} · File</span>
             <h2 id="delete-entry-title">Delete</h2>
           </div>
           <Button

@@ -4,24 +4,21 @@ import type {
   TabDropPosition,
   WorkbenchTab,
 } from "../../../state/workbench.ts";
-import { createMemo } from "solid-js";
+import { createMemo, Show } from "solid-js";
 
 import { useBunja } from "bunja/solid";
-import {
-  Activity,
-  AppWindow,
-  Folder,
-  Info,
-  Terminal,
-  Trash2,
-  X,
-} from "../../../solid/icons.tsx";
+import { WifiOff, X } from "../../../solid/icons.tsx";
+import { MachineIcon } from "../../machine-icon.tsx";
+import { rpcSessionBunja } from "../../../state/rpc-session.ts";
+import { machineBunja } from "../../../state/machine-store.ts";
+import { MachineProvider } from "../../../state/machine.tsx";
+import { WorkbenchTabIdContext } from "../../../state/workbench-context.ts";
 import {
   displayName,
   explorerNavigationBunja,
   pathCrumbs,
 } from "../../../state/explorer.ts";
-import { workbenchTabBunja } from "../../../state/workbench.ts";
+import { workbenchBunja, workbenchTabBunja } from "../../../state/workbench.ts";
 import { className } from "../../class-name.ts";
 interface WorkbenchTabItemProps {
   dragging: boolean;
@@ -38,8 +35,12 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
   const active = () => tabState().active();
   const dirty = () => tabState().dirty();
   const label = useWorkbenchTabLabel(tab);
-  const navigation = useBunja(explorerNavigationBunja);
-  const specialLocation = () => navigation().specialLocation();
+  const machine = useBunja(machineBunja);
+  const session = useBunja(rpcSessionBunja);
+  const offline = createMemo(
+    () => !machine().machine() || session().connection().phase === "offline",
+  );
+  const machineName = () => machine().machine()?.name ?? tab()?.machineId;
   const tabClassName = createMemo(() =>
     className(
       styles.workbenchTab({ className: "workbench-tab group" }).class,
@@ -67,7 +68,8 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
         return (
           <div
             class={tabClassName()}
-            data-pane-id={tabState().paneId}
+            data-pane-id={tabState().paneId()}
+            data-tab-machine={tab()?.machineId}
             data-tab-id={currentTabId()}
             onContextMenu={handleContextMenu}
           >
@@ -78,14 +80,18 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
               {...styles.workbenchTabButton()}
               aria-selected={active() ? "true" : "false"}
               onClick={() => tabState().selectTab()}
-              title={label()}
+              title={machineName() + " · " + label()}
+              aria-description={
+                offline() ? machineName() + " · Offline" : machineName()
+              }
             >
-              <WorkbenchTabIcon
-                tab={tab()!}
-                trashActive={specialLocation() === "trash"}
-                className={styles.workbenchTabIcon().class}
-              />
+              <MachineIcon machine={machine().machine()} size={14} />
               <span {...styles.workbenchTabTitle()}>{label()}</span>
+              {offline() ? (
+                <span {...styles.offline()} aria-hidden="true" title="Offline">
+                  <WifiOff size={11} />
+                </span>
+              ) : null}
             </button>
             <button
               type="button"
@@ -93,7 +99,14 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
               draggable={false}
               onMouseDown={(event) => event.stopPropagation()}
               onClick={() => props.onClose()}
-              title={dirty() ? "Unsaved changes" : "Close tab"}
+              title={
+                dirty()
+                  ? "Unsaved changes"
+                  : tab()?.tool === "terminal"
+                    ? "Close terminal on " + machineName()
+                    : "Close tab"
+              }
+              aria-description={machineName()}
               aria-label={
                 dirty()
                   ? `Close ${label()} with unsaved changes`
@@ -112,42 +125,40 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
     </>
   );
 }
-interface WorkbenchTabIconProps {
-  className: string;
-  tab: WorkbenchTab;
-  trashActive: boolean;
+// The move menu identifies the destination by its active tab, including a
+// Files tab's current directory or document.
+export function PaneTargetLabel(props: { paneId: string }) {
+  const workbench = useBunja(workbenchBunja);
+  const tabId = createMemo(
+    () =>
+      workbench()
+        .panes()
+        .find((pane) => pane.id === props.paneId)?.activeTabId,
+  );
+  return (
+    <Show when={tabId()} keyed>
+      {(id) => (
+        <WorkbenchTabIdContext value={id}>
+          <MachineProvider id={workbench().locations().get(id)?.tab.machineId}>
+            <TabDescription />
+          </MachineProvider>
+        </WorkbenchTabIdContext>
+      )}
+    </Show>
+  );
 }
-function WorkbenchTabIcon(props: WorkbenchTabIconProps) {
+
+function TabDescription() {
+  const machine = useBunja(machineBunja);
+  const tab = useBunja(workbenchTabBunja);
+  const label = useWorkbenchTabLabel(() => tab().tab());
   return (
     <>
-      {(() => {
-        if (props.tab.tool === "daemon") {
-          return <Info size={12} className={props.className} />;
-        }
-        if (props.tab.tool === "agent") {
-          return <Info size={12} className={props.className} />;
-        }
-        if (props.tab.tool === "terminal") {
-          return <Terminal size={12} className={props.className} />;
-        }
-        if (props.tab.tool === "processes") {
-          return <Activity size={12} className={props.className} />;
-        }
-        if (
-          props.tab.tool === "windows" ||
-          props.tab.tool === "apps" ||
-          props.tab.tool === "execute"
-        ) {
-          return <AppWindow size={12} className={props.className} />;
-        }
-        if (props.tab.tool === "files" && props.trashActive) {
-          return <Trash2 size={12} className={props.className} />;
-        }
-        return <Folder size={12} className={props.className} />;
-      })()}
+      {machine().machine()?.name ?? "Machine unavailable"} · {label()}
     </>
   );
 }
+
 function useWorkbenchTabLabel(
   tab: Accessor<WorkbenchTab | undefined>,
 ): Accessor<string> {
@@ -229,9 +240,6 @@ namespace styles {
       "&:not(.active)": {
         color: theme.textTertiary,
       },
-      "&.active>button svg": {
-        color: theme.accent,
-      },
       "&.active>button": {
         color: theme.textPrimary,
       },
@@ -253,8 +261,8 @@ namespace styles {
     backgroundColor: "transparent",
     lineHeight: 1,
     "@media (max-width: 680px)": {
-      maxWidth: "104px",
-      minWidth: "72px",
+      maxWidth: "min(100%,148px)",
+      minWidth: "min(100%,72px)",
     },
   });
   export const workbenchTabButton = style({
@@ -293,6 +301,11 @@ namespace styles {
     color: theme.textSecondary,
     fontWeight: 640,
     lineHeight: 1,
+    "@media (max-width: 680px)": {
+      gap: "5px",
+      paddingLeft: "8px",
+      paddingRight: "4px",
+    },
   });
   export const workbenchTabClose = style({
     marginLeft: "auto",
@@ -326,9 +339,10 @@ namespace styles {
     color: theme.textSecondary,
     opacity: 0.48,
   });
-  export const workbenchTabIcon = style({
+  export const offline = style({
+    display: "inline-flex",
     flex: "0 0 auto",
-    color: theme.textTertiary,
+    color: theme.danger,
   });
   export const workbenchTabTitle = style({
     minWidth: "0",

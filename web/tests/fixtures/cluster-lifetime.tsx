@@ -71,7 +71,6 @@ function Fixture() {
           clientId: "fixture",
           clientSecret: "fixture",
         });
-        store().selectMachine("A");
       },
       poll: () =>
         store().applyCluster(
@@ -87,7 +86,7 @@ function Fixture() {
       },
       rename: () =>
         store().updateMachine("A", (m) => ({ ...m, name: "Renamed" })),
-      removeSelectedShortcut: () => store().deleteSelectedMachine(),
+      removeSelectedShortcut: () => store().deleteMachine("A"),
     },
   });
   return <View />;

@@ -350,6 +350,7 @@ const overrides = [
   override(workbenchTabBunja, () => {
     const [tab, setTab] = createSignal<WorkbenchTab | undefined>({
       id: "tab",
+      machineId: "fixture",
       tool: "terminal",
       title: "Terminal",
       terminalLaunch: { command: "/bin/sh", args: [] },
@@ -358,7 +359,8 @@ const overrides = [
         : {}),
     });
     return {
-      paneId: "pane",
+      paneId: () => "pane",
+      openRelatedTab: unused,
       tabId: "tab",
       tab,
       active: createSignal(true)[0],
@@ -392,7 +394,10 @@ const overrides = [
 ];
 function Fixture() {
   const machines = useBunja(machineStoreBunja);
-  const selected = () => machines().selected();
+  const selected = () =>
+    machines()
+      .machines()
+      .find((m) => m.id === "fixture");
   const [shown, setShown] = createSignal(true);
   function selectMachine() {
     if (!machines().findMachine("fixture"))
@@ -403,12 +408,11 @@ function Fixture() {
         clientId: "fixture",
         clientSecret: "fixture",
       });
-    else machines().selectMachine("fixture");
   }
   return (
     <>
       <button onClick={selectMachine}>Select paired machine</button>
-      <button onClick={() => machines().selectMachine(undefined)}>
+      <button onClick={() => machines().deleteMachine("fixture")}>
         Clear selection
       </button>
       <button onClick={() => setShown(false)}>Remove terminal</button>

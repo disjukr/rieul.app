@@ -11,4 +11,3 @@ export type StreamState =
   | { phase: "error"; message: string };
 
 export type MachineModalMode = "add" | "pair" | "config" | "delete";
-export type MachineMenuState = { machineId: string; x: number; y: number };

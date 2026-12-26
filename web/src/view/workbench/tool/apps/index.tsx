@@ -27,12 +27,9 @@ import {
   Trash2,
   X,
 } from "../../../../solid/icons.tsx";
-import { machineStoreBunja } from "../../../../state/machine-store.ts";
+import { machineBunja } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
-import {
-  workbenchBunja,
-  workbenchTabBunja,
-} from "../../../../state/workbench.ts";
+import { workbenchTabBunja } from "../../../../state/workbench.ts";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { Button } from "../../../ui/button.tsx";
 import { TextField } from "../../../ui/field.tsx";
@@ -43,10 +40,9 @@ import { requestAppsCatalog } from "./catalog-request.ts";
 
 export function AppsTool() {
   const session = useBunja(rpcSessionBunja);
-  const workbench = useBunja(workbenchBunja);
   const tab = useBunja(workbenchTabBunja);
-  const machines = useBunja(machineStoreBunja);
-  const selected = () => machines().selected();
+  const machines = useBunja(machineBunja);
+  const selected = () => machines().machine();
   const info = () => session().daemonInfo();
   const context = createMemo(
     () => {
@@ -85,7 +81,7 @@ export function AppsTool() {
 
   function status() {
     const daemon = info();
-    if (!selected()) return "Select a machine to view its apps.";
+    if (!selected()) return "This machine is unavailable.";
     if (daemon.phase === "error") return daemon.message;
     if (daemon.phase !== "ready") return "Waiting for the daemon to connect.";
     return "This daemon does not support Apps. Update it to view its app catalog.";
@@ -114,7 +110,7 @@ export function AppsTool() {
             remove={current.remove}
             launch={current.launch}
             openExecute={(title, launch) =>
-              workbench().addExecuteTab(tab().paneId, title, launch)
+              tab().openRelatedTab({ tool: "execute", title, launch })
             }
             transport={() => current.rpc.webTransport()}
             isCurrent={() => context() === current}

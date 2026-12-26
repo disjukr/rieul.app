@@ -93,9 +93,9 @@ const entries: FsEntry[] = [
     modifiedAtMs: 1_700_000_000_000,
   })),
 ];
-if (!localStorage.getItem("rieul.workbench.fixture.v1"))
+if (!localStorage.getItem("rieul.workbench.v2"))
   localStorage.setItem(
-    "rieul.workbench.fixture.v1",
+    "rieul.workbench.v2",
     JSON.stringify({
       activePaneId: "pane",
       panes: [
@@ -103,7 +103,13 @@ if (!localStorage.getItem("rieul.workbench.fixture.v1"))
           id: "pane",
           activeTabId: "tab",
           tabs: [
-            { id: "tab", tool: "files", title: "Home", filesView: "home" },
+            {
+              id: "tab",
+              machineId: "fixture",
+              tool: "files",
+              title: "Home",
+              filesView: "home",
+            },
           ],
         },
       ],
@@ -555,6 +561,8 @@ const overrides = [
               id: "fixture",
               name: "Fixture",
               baseUrl: "https://fixture.invalid",
+              clientId: "fixture",
+              clientSecret: "fixture",
             })[0],
             state: createSignal({
               phase: "ready" as const,
@@ -597,10 +605,10 @@ const overrides = [
             id: "fixture",
             name: "Fixture",
             baseUrl: "https://fixture.invalid",
+            clientId: "fixture",
+            clientSecret: "fixture",
           },
         ],
-        selected: () => ({ id: "fixture" }),
-        selectedIsPaired: () => true,
       }) as never,
   ),
   override(machineModalBunja, () => ({}) as never),

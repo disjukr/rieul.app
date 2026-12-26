@@ -149,7 +149,7 @@ export default function MarkdownFileViewer() {
     <>
       {!machine() ? (
         <div class={`${styles.fileViewerStatus().class} error`}>
-          <span>No machine selected</span>
+          <span>Machine unavailable</span>
         </div>
       ) : viewerState().phase !== "ready" ? null : !confirmed() ? (
         <BigFileWarning

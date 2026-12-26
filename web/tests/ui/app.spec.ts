@@ -32,11 +32,12 @@ test("empty app adds a synthetic machine and restores it on reload", async ({
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Fixture machine", exact: true }),
-  ).toHaveAttribute("aria-current", "true");
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("tab")).toHaveCount(0);
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Fixture machine", exact: true }),
-  ).toHaveAttribute("aria-current", "true");
+  ).toHaveAttribute("aria-expanded", "true");
   expect(
     await page.evaluate(
       () => JSON.parse(localStorage.getItem("rieul.machines.v1")!)[0].baseUrl,
@@ -44,7 +45,33 @@ test("empty app adds a synthetic machine and restores it on reload", async ({
   ).toBe("https://fixture.invalid:9012");
   expect(errors).toEqual([]);
 });
-test("scoped machine selection survives switching and navigation reload", async ({
+test("on mobile the first machine opens setup and returns to the expanded list with no tabs", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const add = page.getByRole("button", { name: "Add machine", exact: true });
+  await expect(add).toBeInViewport();
+  await add.click();
+  const name = page.getByRole("textbox", { name: "Machine name" });
+  await expect(name).toBeInViewport();
+  await name.fill("Studio");
+  await page
+    .getByRole("textbox", { name: "Machine URL" })
+    .fill("studio.invalid");
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Skip", exact: true }).click();
+  const studio = page.getByRole("button", { name: "Studio", exact: true });
+  await expect(studio).toHaveAttribute("aria-expanded", "true");
+  await expect(studio).toBeInViewport();
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await page.getByRole("button", { name: "Daemon", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Daemon" })).toBeInViewport();
+  await expect(page.locator(".workbench-mobile-header")).toContainText(
+    "Studio",
+  );
+});
+test("machine disclosures stay open together across reloads", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -60,17 +87,16 @@ test("scoped machine selection survives switching and navigation reload", async 
         })),
       ),
     );
-    localStorage.setItem("rieul.selected-machine-id.v1", "A");
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Fixture B", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Fixture B", exact: true }),
-  ).toHaveAttribute("aria-current", "true");
+  ).toHaveAttribute("aria-expanded", "true");
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Fixture B", exact: true }),
-  ).toHaveAttribute("aria-current", "true");
+  ).toHaveAttribute("aria-expanded", "true");
 });
 test("Solid consumers share writers, retain them on partial unmount, reload and replace storage scope", async ({
   page,
@@ -104,9 +130,9 @@ test("Solid consumers share writers, retain them on partial unmount, reload and 
   await page.evaluate(() =>
     (
       window as unknown as {
-        fixture: { lastStore: { selectMachine(id?: string): void } };
+        fixture: { lastStore: { toggleMachine(id: string): void } };
       }
-    ).fixture.lastStore.selectMachine(undefined),
+    ).fixture.lastStore.toggleMachine("removed"),
   );
   expect(await writes()).toEqual([4, 0]);
   await page.getByRole("button", { name: "Remount", exact: true }).click();
@@ -178,9 +204,9 @@ test("pane split and close preserve the controlled workbench layout", async ({
         { id: "A", name: "Fixture A", baseUrl: "https://a.invalid:9012" },
       ]),
     );
-    localStorage.setItem("rieul.selected-machine-id.v1", "A");
   });
   await page.goto("/");
+  await page.getByRole("button", { name: "Files", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Pane actions", exact: true }),
   ).toHaveCount(1);
@@ -269,7 +295,6 @@ test("Screen workbench opens the catalog without manual connection controls", as
         },
       ]),
     );
-    localStorage.setItem("rieul.selected-machine-id.v1", "desktop-fixture");
   });
   await page.goto("/");
   await page
@@ -292,6 +317,6 @@ test("Screen workbench opens the catalog without manual connection controls", as
     screen.getByLabel("Connection status", { exact: true }),
   ).toHaveCount(0);
   await expect(screen.getByRole("status")).toContainText(
-    "Select a paired daemon to connect",
+    "Waiting for this machine to connect",
   );
 });

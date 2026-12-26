@@ -42,17 +42,14 @@ import {
 } from "../../../../protocol/generated/rpc.ts";
 import { processesBunja } from "../../../../state/processes.ts";
 import { machineModalBunja } from "../../../../state/machine-modal.ts";
-import { machineStoreBunja } from "../../../../state/machine-store.ts";
+import { machineBunja } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import {
   parentPath,
   writeExplorerDirectoryNavigationState,
   writeExplorerFileNavigationState,
 } from "../../../../state/explorer.ts";
-import {
-  workbenchPaneBunja,
-  workbenchTabBunja,
-} from "../../../../state/workbench.ts";
+import { workbenchTabBunja } from "../../../../state/workbench.ts";
 import { Button } from "../../../ui/button.tsx";
 import { Breadcrumb } from "../../../ui/breadcrumb.tsx";
 import { ProcessIcon, useProcessIcons } from "../process-icons.tsx";
@@ -91,12 +88,11 @@ interface ProcessTreeNode {
 
 export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
   const machineModal = useBunja(machineModalBunja);
-  const machineStore = useBunja(machineStoreBunja);
+  const machineState = useBunja(machineBunja);
   const rpcSession = useBunja(rpcSessionBunja);
-  const paneState = useBunja(workbenchPaneBunja);
   const tabState = useBunja(workbenchTabBunja);
-  const machine = () => machineStore().selected();
-  const isPaired = () => machineStore().selectedIsPaired();
+  const machine = () => machineState().machine();
+  const isPaired = () => machineState().isPaired();
   const daemonInfo = () => rpcSession().daemonInfo();
   const readyDaemonInfo = createMemo(() => {
     const value = daemonInfo();
@@ -110,7 +106,8 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
   function openProcess(process: ProcessInfo) {
     if (props.onOpenDaemon) tabState().setProcessDetailPid(process.pid);
     else
-      paneState().addProcessesTab({
+      tabState().openRelatedTab({
+        tool: "processes",
         processDetailPid: process.pid,
         title: process.name || `PID ${process.pid}`,
       });
@@ -118,7 +115,8 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
   function openPage(processPage: WorkbenchProcessPage) {
     if (props.onOpenDaemon) tabState().setProcessPage(processPage);
     else
-      paneState().addProcessesTab({
+      tabState().openRelatedTab({
+        tool: "processes",
         processDetailPid: selectedPid(),
         processPage,
         title: tab()?.title ?? `PID ${selectedPid()}`,
@@ -175,7 +173,7 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
               {props.onOpenDaemon ? breadcrumb() : null}
               <section {...styles.emptyWorkspace()}>
                 <HardDrive size={28} />
-                <h2>No machine selected</h2>
+                <h2>Machine unavailable</h2>
               </section>
             </section>
           );
@@ -209,7 +207,11 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
                 daemonInfoPhase={daemonInfo().phase}
                 machineId={machine()!.id}
                 onOpenPathResource={(resource) => {
-                  const tabId = paneState().addFilesTab();
+                  const tabId = tabState().openRelatedTab({
+                    tool: "files",
+                    filesView: "roots",
+                  });
+                  if (!tabId) return;
                   writeProcessResourceFilesNavigationState(
                     machine()!.id,
                     tabId,
@@ -233,7 +235,11 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
                 daemonInfoPhase={daemonInfo().phase}
                 machineId={machine()!.id}
                 onOpenModulePath={(module) => {
-                  const tabId = paneState().addFilesTab();
+                  const tabId = tabState().openRelatedTab({
+                    tool: "files",
+                    filesView: "roots",
+                  });
+                  if (!tabId) return;
                   writeProcessModuleFilesNavigationState(
                     machine()!.id,
                     tabId,
@@ -747,6 +753,7 @@ interface ProcessDetailSummaryProps {
   socketsSupported: boolean;
 }
 function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
+  const owner = useBunja(machineBunja);
   const now = useBunja(nowBunja);
   const nowMs = () => now().nowEverySecond();
   const _value = createMemo(() => props.detail);
@@ -866,7 +873,8 @@ function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
               props.killPhase === "killing" ? (
                 <div {...styles.processKillConfirm()}>
                   <span {...styles.processKillMessage()}>
-                    Forcefully terminate PID {_value().info.pid}?
+                    Forcefully terminate PID {_value().info.pid} on{" "}
+                    {owner().machine()?.name}?
                   </span>
                   <Button
                     disabled={props.killPhase === "killing"}

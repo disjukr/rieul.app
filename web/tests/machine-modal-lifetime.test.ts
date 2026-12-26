@@ -16,7 +16,7 @@ async function flush() {
   }
 }
 
-test("pending pairing waits for matching machine scope, shares consumption and stops on final release", async () => {
+test("pairing has a shared explicit target and rejects responses after retargeting or disposal", async () => {
   const calls: Array<{
     id: string | undefined;
     pending: ReturnType<
@@ -72,67 +72,47 @@ test("pending pairing waits for matching machine scope, shares consumption and s
       name: "B",
       baseUrl: "https://b.invalid",
     });
-    machines.value.selectMachine("A");
-    const a = store.get(machineModalBunja, readA),
-      secondA = store.get(machineModalBunja, readA);
-    assert.equal(a.value, secondA.value);
+    await flush();
+    const a = store.get(machineModalBunja, readA);
+    const b = store.get(machineModalBunja, readB);
+    assert.equal(a.value, b.value);
     const stopA = a.mount(),
-      stopSecondA = secondA.mount();
-    machines.value.requestPairingForMachine("missing");
+      stopB = b.mount();
+    const rpcA = store.get(rpcSessionBunja, readA),
+      rpcB = store.get(rpcSessionBunja, readB);
+    rpcA.mount();
+    rpcB.mount();
+    a.value.openPairMachineModal("missing");
     await flush();
-    assert.equal((flushSolid(), machines.value.selectedId()), "A");
-    assert.equal(
-      (flushSolid(), machines.value.pendingPairMachineId()),
-      undefined,
-    );
-    machines.value.requestPairingForMachine("B");
+    assert.equal(a.value.target(), undefined);
+    a.value.openPairMachineModal("B");
     await flush();
-    assert.equal((flushSolid(), machines.value.selectedId()), "B");
-    assert.equal((flushSolid(), machines.value.pendingPairMachineId()), "B");
-    assert.equal(calls.length, 0);
-    const b = store.get(machineModalBunja, readB),
-      secondB = store.get(machineModalBunja, readB);
-    const stopB = b.mount(),
-      stopSecondB = secondB.mount();
+    assert.equal(b.value.target()?.id, "B");
+    b.value.requestPairingCode(rpcB.value);
     await flush();
-    assert.deepEqual(
-      calls.map((call) => call.id),
-      ["B"],
-    );
-    assert.equal(
-      (flushSolid(), machines.value.pendingPairMachineId()),
-      undefined,
-    );
-    assert.equal((flushSolid(), b.value.machineModalMode()), "pair");
-    stopA();
-    machines.value.requestPairingForMachine("A");
+    stopB();
+    a.value.openPairMachineModal("A");
+    await flush();
+    a.value.requestPairingCode(rpcA.value);
     await flush();
     assert.deepEqual(
       calls.map((call) => call.id),
       ["B", "A"],
     );
-    stopSecondA();
+    calls[0].pending.resolve({ pairingCodeExpiresAtUnix: 456 });
+    await flush();
+    assert.equal(a.value.pairingCodeExpiresAtUnix(), undefined);
+    assert.equal(a.value.isRequestingPairingCode(), true);
     calls[1].pending.resolve({ pairingCodeExpiresAtUnix: 123 });
-    await Promise.resolve();
-    assert.equal((flushSolid(), a.value.pairingCodeExpiresAtUnix()), undefined);
-    machines.value.requestPairingForMachine("A");
     await flush();
-    assert.equal(calls.length, 2);
-    assert.equal((flushSolid(), machines.value.pendingPairMachineId()), "A");
-    const remountedA = store.get(machineModalBunja, readA);
-    const stopRemountedA = remountedA.mount();
+    assert.equal(a.value.pairingCodeExpiresAtUnix(), 123);
+    assert.deepEqual(machines.value.expandedIds(), ["A", "B"]);
+    a.value.requestPairingCode(rpcA.value);
     await flush();
-    assert.deepEqual(
-      calls.map((call) => call.id),
-      ["B", "A", "A"],
-    );
-    assert.equal(
-      (flushSolid(), machines.value.pendingPairMachineId()),
-      undefined,
-    );
-    stopRemountedA();
-    stopB();
-    stopSecondB();
+    stopA();
+    calls[2].pending.resolve({ pairingCodeExpiresAtUnix: 789 });
+    await flush();
+    assert.equal(a.value.pairingCodeExpiresAtUnix(), undefined);
     releaseMachines();
   } finally {
     store.dispose();

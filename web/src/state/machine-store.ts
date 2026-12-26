@@ -14,33 +14,41 @@ import {
   inferMachineNameFromUrl,
   loadMachines,
   Machine,
+  nextMachineColor,
   saveMachines,
 } from "./machines.ts";
 import { MachineIdScope } from "./machine-scopes.ts";
 import { type MachineStorage, MachineStorageScope } from "./machine-storage.ts";
-const SELECTED_MACHINE_STORAGE_KEY = "rieul.selected-machine-id.v1";
+const EXPANDED_MACHINES_KEY = "rieul.expanded-machines.v1";
 export const machineStoreBunja = bunja(() => {
   const storage = bunja.use(MachineStorageScope);
   const initialMachines = loadMachines(storage);
-  const initialSelectedId = loadSelectedMachineId(initialMachines, storage);
   const [machines, setMachines] = createSignal<Machine[]>(initialMachines);
-  const [selectedId, setSelectedId] = createSignal<string | undefined>(
-    initialSelectedId,
-  );
-  const [pendingPairMachineId, setPendingPairMachineId] = createSignal<
-    string | undefined
-  >(undefined);
-  const selected = createMemo(() => getMachine(machines(), selectedId()));
-  const selectedIsPaired = createMemo(() => isPaired(selected()));
-  function selectMachine(machineId?: string) {
-    setSelectedId(machineId);
+  const initialExpanded = loadExpandedMachines(initialMachines, storage);
+  const [expandedIds, setExpandedIds] = createSignal(initialExpanded);
+  const [revealRequest, setRevealRequest] = createSignal<{
+    machineId: string;
+  }>();
+  function toggleMachine(id: string) {
+    setExpandedIds((ids) =>
+      ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id],
+    );
+  }
+  function revealMachine(machineId: string) {
+    setExpandedIds((ids) =>
+      ids.includes(machineId) ? ids : [...ids, machineId],
+    );
+    setRevealRequest({ machineId });
   }
   function findMachine(machineId?: string): Machine | undefined {
     return getMachine(untrack(machines), machineId);
   }
   function addMachine(machine: Machine) {
-    setMachines((current) => [...current, machine]);
-    setSelectedId(machine.id);
+    setMachines((current) => [
+      ...current,
+      { ...machine, color: machine.color ?? nextMachineColor(current) },
+    ]);
+    revealMachine(machine.id);
   }
   function moveMachine(sourceId: string, targetId: string) {
     if (sourceId === targetId) return;
@@ -138,22 +146,11 @@ export const machineStoreBunja = bunja(() => {
       );
     });
   }
-  function requestPairingForMachine(machineId: string) {
-    setPendingPairMachineId(machineId);
-  }
-  function clearPendingPairMachine(machineId: string) {
-    setPendingPairMachineId((current) =>
-      current === machineId ? undefined : current,
-    );
-  }
-  function deleteSelectedMachine(): Machine | undefined {
-    const current = untrack(selected);
+  function deleteMachine(machineId: string) {
+    const current = findMachine(machineId);
     if (!current) return;
-    setMachines((items) => {
-      const remaining = items.filter((machine) => machine.id !== current.id);
-      setSelectedId((id) => (id === current.id ? remaining[0]?.id : id));
-      return remaining;
-    });
+    setMachines((items) => items.filter((machine) => machine.id !== machineId));
+    setExpandedIds((ids) => ids.filter((id) => id !== machineId));
     return current;
   }
   const owner = getOwner();
@@ -161,16 +158,16 @@ export const machineStoreBunja = bunja(() => {
     runWithOwner(owner, () =>
       createRoot((dispose) => {
         let persistedMachines = initialMachines;
-        let persistedSelectedId = initialSelectedId;
+        let persistedExpanded = initialExpanded;
         createEffect(machines, (value) => {
           if (value === persistedMachines) return;
           saveMachines(value, storage);
           persistedMachines = value;
         });
-        createEffect(selectedId, (value) => {
-          if (value === persistedSelectedId) return;
-          saveSelectedMachineId(value, storage);
-          persistedSelectedId = value;
+        createEffect(expandedIds, (value) => {
+          if (value === persistedExpanded) return;
+          storage.setItem(EXPANDED_MACHINES_KEY, JSON.stringify(value));
+          persistedExpanded = value;
         });
         return dispose;
       }),
@@ -321,15 +318,18 @@ export const machineStoreBunja = bunja(() => {
             name: inferMachineNameFromUrl(baseUrl),
             nameSource: "daemon",
             baseUrl,
+            color: nextMachineColor(next),
             cluster: { id: record.id, admissionId },
           });
         }
       }
-      setSelectedId((id) =>
-        id && !next.some((m) => m.id === id)
-          ? (replacements.get(id) ?? next[0]?.id)
-          : id,
-      );
+      if (replacements.size) {
+        setExpandedIds((ids) =>
+          ids.some((id) => replacements.has(id))
+            ? [...new Set(ids.map((id) => replacements.get(id) ?? id))]
+            : ids,
+        );
+      }
       return next.length === current.length &&
         next.every((m, i) => m === current[i])
         ? current
@@ -339,11 +339,10 @@ export const machineStoreBunja = bunja(() => {
   return {
     applyCluster,
     machines,
-    selectedId,
-    selected,
-    selectedIsPaired,
-    pendingPairMachineId,
-    selectMachine,
+    expandedIds,
+    revealRequest,
+    toggleMachine,
+    revealMachine,
     findMachine,
     addMachine,
     moveMachine,
@@ -354,9 +353,7 @@ export const machineStoreBunja = bunja(() => {
     markDetached,
     setMachineCredentialExpiry,
     setReportedDaemonName,
-    requestPairingForMachine,
-    clearPendingPairMachine,
-    deleteSelectedMachine,
+    deleteMachine,
   };
 });
 export const machineBunja = bunja(() => {
@@ -376,23 +373,26 @@ function getMachine(
 ): Machine | undefined {
   return machines.find((machine) => machine.id === machineId);
 }
-function loadSelectedMachineId(
+function loadExpandedMachines(
   machines: Machine[],
   storage: MachineStorage,
-): string | undefined {
-  const stored = storage.getItem(SELECTED_MACHINE_STORAGE_KEY);
-  if (stored && getMachine(machines, stored)) return stored;
-  return machines[0]?.id;
-}
-function saveSelectedMachineId(
-  machineId: string | undefined,
-  storage: MachineStorage,
-) {
-  if (machineId) {
-    storage.setItem(SELECTED_MACHINE_STORAGE_KEY, machineId);
-  } else {
-    storage.removeItem(SELECTED_MACHINE_STORAGE_KEY);
+): string[] {
+  const raw = storage.getItem(EXPANDED_MACHINES_KEY);
+  if (raw) {
+    try {
+      const ids: unknown = JSON.parse(raw);
+      if (Array.isArray(ids)) {
+        const existing = ids.filter(
+          (id): id is string =>
+            typeof id === "string" && !!getMachine(machines, id),
+        );
+        if (!ids.length || existing.length) return existing;
+      }
+    } catch {
+      // Use the default disclosure state for corrupt preferences.
+    }
   }
+  return machines.length ? [machines[0].id] : [];
 }
 export function isPaired(machine?: Machine): boolean {
   return Boolean(

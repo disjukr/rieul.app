@@ -458,7 +458,7 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
         data-workbench-clear-scene=""
         aria-label="Displays"
         style={
-          narrow()
+          narrow() && arrangement().tiles.length > 0
             ? {
                 flex: "0 0 auto",
                 height: "auto",
@@ -472,7 +472,7 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
           })}
           ref={setCatalog}
           style={
-            narrow()
+            narrow() && arrangement().tiles.length > 0
               ? {
                   height: "auto",
                   "aspect-ratio": `${arrangement().width} / ${arrangement().height}`,

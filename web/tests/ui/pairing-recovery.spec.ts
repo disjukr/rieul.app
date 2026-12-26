@@ -11,6 +11,7 @@ test("a saved machine can pair again after its credentials are rejected", async 
   const machine = {
     id: "windows-fixture",
     name: "Windows fixture",
+    color: "teal",
     baseUrl: "https://windows.invalid:9012",
     clientId: "fixture-client",
     clientSecret: "expired-fixture",
@@ -25,7 +26,6 @@ test("a saved machine can pair again after its credentials are rejected", async 
   await page.addInitScript(
     ({ machine, authError }) => {
       localStorage.setItem("rieul.machines.v1", JSON.stringify([machine]));
-      localStorage.setItem("rieul.selected-machine-id.v1", machine.id);
       Object.defineProperty(window, "WebTransport", {
         value: class {
           ready = Promise.resolve();
@@ -53,13 +53,20 @@ test("a saved machine can pair again after its credentials are rejected", async 
     { machine, authError: Array.from(authError) },
   );
   await page.goto("/");
-  await page.getByRole("button", { name: "Daemon", exact: true }).first().click();
+  await page
+    .getByRole("button", { name: "Daemon", exact: true })
+    .first()
+    .click();
   await expect(page.getByText("Pairing expired or was revoked.")).toBeVisible();
   await page.getByRole("button", { name: "Pair again", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Pair machine" })).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Pair machine" }),
+  ).toBeVisible();
   await expect
     .poll(() =>
-      page.evaluate(() => JSON.parse(localStorage.getItem("rieul.machines.v1")!)),
+      page.evaluate(() =>
+        JSON.parse(localStorage.getItem("rieul.machines.v1")!),
+      ),
     )
     .toEqual([{ ...machine, clientSecret: undefined }]);
 });

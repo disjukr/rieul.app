@@ -1,6 +1,6 @@
 import type {} from "../fixtures/cluster-lifetime.tsx";
 import { expect, test, type Page } from "@playwright/test";
-const key = "rieul.workbench.A.v1";
+const key = "rieul.workbench.v2";
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, "WebTransport", {
@@ -12,16 +12,15 @@ test.beforeEach(async ({ page }) => {
       },
     });
     // Reload checks must retain the state written by the app.
-    if (localStorage.getItem("rieul.workbench.A.v1")) return;
+    if (localStorage.getItem("rieul.workbench.v2")) return;
     localStorage.setItem(
       "rieul.machines.v1",
       JSON.stringify([
         { id: "A", name: "Fixture A", baseUrl: "https://a.invalid:9012" },
       ]),
     );
-    localStorage.setItem("rieul.selected-machine-id.v1", "A");
     localStorage.setItem(
-      "rieul.workbench.A.v1",
+      "rieul.workbench.v2",
       JSON.stringify({
         activePaneId: "p1",
         panes: [
@@ -29,14 +28,14 @@ test.beforeEach(async ({ page }) => {
             id: "p1",
             activeTabId: "t1",
             tabs: [
-              { id: "t1", tool: "files", title: "Root" },
-              { id: "t2", tool: "daemon", title: "Daemon" },
+              { id: "t1", machineId: "A", tool: "files", title: "Root" },
+              { id: "t2", machineId: "A", tool: "daemon", title: "Daemon" },
             ],
           },
           {
             id: "p2",
             activeTabId: "t3",
-            tabs: [{ id: "t3", tool: "files", title: "Root" }],
+            tabs: [{ id: "t3", machineId: "A", tool: "files", title: "Root" }],
           },
         ],
         layout: {
@@ -197,6 +196,8 @@ test("pointer tab reorder and cross-pane drop use final pointer coordinates and 
     )
     .toEqual(["t2", "t1"]);
   await expect(first).toHaveAttribute("data-identity", "retained");
+  const pageNode = page.locator('[data-page-id="t1"]');
+  await pageNode.evaluate((el) => el.setAttribute("data-identity", "retained"));
   const target = page.locator('[data-tab-id="t3"] [role="tab"]');
   const c = (await first.boundingBox())!,
     d = (await target.boundingBox())!;
@@ -209,6 +210,9 @@ test("pointer tab reorder and cross-pane drop use final pointer coordinates and 
       (await state(page)).panes[1].tabs.map((t: { id: string }) => t.id),
     )
     .toEqual(["t1", "t3"]);
+  await expect(
+    page.locator('.workbench-pane[data-pane-id="p2"] [data-page-id="t1"]'),
+  ).toHaveAttribute("data-identity", "retained");
   expect(errors).toEqual([]);
 });
 test("touch long press moves tabs and pointer plus keyboard resizing preserve layout ratios", async ({
@@ -358,10 +362,11 @@ test("saved agent tabs remain readable and closable without agent entry points",
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await page.evaluate(() => {
-    const key = "rieul.workbench.A.v1";
+    const key = "rieul.workbench.v2";
     const saved = JSON.parse(localStorage.getItem(key)!);
     saved.panes[0].tabs[0] = {
       id: "t1",
+      machineId: "A",
       tool: "agent",
       title: "Saved session",
       agentSessionId: "keep-session",
@@ -413,6 +418,7 @@ test("cluster refresh and machine metadata preserve selected workbench DOM and f
   await tab.evaluate(
     (el) => ((el as HTMLElement).dataset.identity = "retained"),
   );
+  await page.bringToFront();
   await tab.focus();
   for (let i = 0; i < 3; i++) {
     await page.evaluate(async () => {
@@ -422,9 +428,9 @@ test("cluster refresh and machine metadata preserve selected workbench DOM and f
     await expect(tab).toHaveAttribute("data-identity", "retained");
     await expect(tab).toBeFocused();
   }
-  const hidden = page.locator("main > div[hidden] span");
-  await expect(hidden).toHaveCount(2);
-  await hidden
+  const connections = page.locator("[data-machine-group] [data-phase]");
+  await expect(connections).toHaveCount(2);
+  await connections
     .first()
     .evaluate((el) => ((el as HTMLElement).dataset.identity = "connection"));
   // An unsubmitted path is component-local state, not restored from storage.
@@ -436,14 +442,30 @@ test("cluster refresh and machine metadata preserve selected workbench DOM and f
   await expect(tab).toHaveAttribute("data-identity", "retained");
   await expect(draft).toBeFocused();
   await expect(draft).toHaveValue("/unsubmitted-fixture-path");
-  await expect(hidden.first()).toHaveAttribute("data-identity", "connection");
+  await expect(connections.first()).toHaveAttribute(
+    "data-identity",
+    "connection",
+  );
   await page.evaluate(async () => {
     await window.clusterFixture.removeMember();
     await window.clusterFixture.poll();
   });
-  await expect(hidden).toHaveCount(1);
+  // The departed member keeps its own shortcut while local access is verified.
+  await expect(connections).toHaveCount(2);
+  const membership = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("rieul.machines.v1")!),
+  );
+  expect(
+    membership.filter((m: { cluster?: unknown }) => m.cluster),
+  ).toHaveLength(1);
+  expect(
+    membership.filter((m: { detached?: unknown }) => m.detached),
+  ).toHaveLength(1);
   await expect(draft).toHaveValue("/unsubmitted-fixture-path");
-  await expect(hidden.first()).toHaveAttribute("data-identity", "connection");
+  await expect(connections.first()).toHaveAttribute(
+    "data-identity",
+    "connection",
+  );
   await expect(tab).toHaveAttribute("data-identity", "retained");
 });
 
@@ -477,7 +499,7 @@ test("mobile device list keeps the direct pairing instead of its cluster duplica
   await expect(discovered).toHaveCount(0);
   await expect(fullName).toHaveCount(0);
   await direct.click();
-  await expect(direct).toHaveAttribute("aria-current", "true");
+  await expect(direct).toHaveAttribute("aria-expanded", "false");
 });
 
 for (const mode of ["valid", "bad-key"] as const) {
@@ -511,8 +533,10 @@ for (const mode of ["valid", "bad-key"] as const) {
       ),
     ).toBe(mode === "valid" ? 1 : 0);
     expect(
-      await page.evaluate(() =>
-        localStorage.getItem("rieul.selected-machine-id.v1"),
+      await page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem("rieul.workbench.v2")!).panes[0]
+            .tabs[0].machineId,
       ),
     ).toBe("A");
     if (mode === "bad-key") {
@@ -537,6 +561,13 @@ for (const mode of ["valid", "bad-key", "different-port"] as const) {
   test(`Add machine reuses a saved cluster route only at the signed origin: ${mode}`, async ({
     page,
   }) => {
+    // A rejected server identity puts the new shortcut offline. Hold the
+    // reconnect timer until we have observed the very first attempt.
+    if (mode === "bad-key") {
+      const now = Date.now();
+      await page.clock.install({ time: now });
+      await page.clock.pauseAt(now + 1000);
+    }
     await page.goto(`/tests/fixtures/cluster-lifetime.html?recovery=${mode}`);
     await page.waitForFunction(() => !!window.clusterFixture);
     await page.evaluate(() => window.clusterFixture.removeSelectedShortcut());
@@ -567,7 +598,9 @@ for (const mode of ["valid", "bad-key", "different-port"] as const) {
     }
 
     const result = await page.evaluate(() => {
-      const id = localStorage.getItem("rieul.selected-machine-id.v1");
+      const id = JSON.parse(
+        localStorage.getItem("rieul.expanded-machines.v1")!,
+      ).at(-1);
       return {
         machine: JSON.parse(localStorage.getItem("rieul.machines.v1")!).find(
           (m: { id: string }) => m.id === id,
@@ -584,6 +617,18 @@ for (const mode of ["valid", "bad-key", "different-port"] as const) {
       proofRequests: mode === "valid" ? 1 : 0,
       localPairings: 0,
     });
+    if (mode === "bad-key") {
+      await expect(
+        page.getByRole("button", { name: /Connection: Daemon unavailable/ }),
+      ).toBeVisible();
+      await page.clock.fastForward(500);
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.clusterFixture.recoveryMetrics()),
+        )
+        .toMatchObject({ challenges: 2, proofRequests: 0, localPairings: 0 });
+      await expect(pairing).toHaveCount(0);
+    }
   });
 }
 
@@ -664,7 +709,7 @@ test("the rail gap matches its left padding and the separator is centered", asyn
     await expect(pane).toHaveCSS("border-left-width", "0px");
     for (const card of [
       rail.getByRole("navigation", { name: "Machines" }),
-      rail.locator(".rail-tool-switcher"),
+      rail.locator("[data-machine-group]").first(),
     ]) {
       const cardBox = (await card.boundingBox())!;
       expect(cardBox.x - railBox.x).toBe(leftPadding);
@@ -674,7 +719,8 @@ test("the rail gap matches its left padding and the separator is centered", asyn
   };
 
   await separator.hover();
-  await expect(logo).toHaveCSS("width", "23px");
+  await expect(logo).toHaveCSS("width", "32px");
+  const expandedLogo = (await logo.boundingBox())!;
   const { railBox, paneBox } = await spacing();
   const gapLeft = railBox.x + railBox.width;
   const decorations = await separator.evaluate((element) => {
@@ -704,15 +750,44 @@ test("the rail gap matches its left padding and the separator is centered", asyn
   await expect(page.locator(".app-shell")).not.toHaveClass(
     /machine-panel-transitioning/,
   );
-  await spacing();
+  const { railBox: compactRail, paneBox: compactPane } = await spacing();
   const expand = rail.getByRole("button", { name: "Expand sidebar" });
+  const add = rail.getByRole("button", { name: "Add machine" });
   await expect(logo).toBeInViewport({ ratio: 1 });
   await expect(expand).toBeInViewport({ ratio: 1 });
+  await expect(add).toBeInViewport({ ratio: 1 });
   const logoBox = (await logo.boundingBox())!;
   const expandBox = (await expand.boundingBox())!;
+  const addBox = (await add.boundingBox())!;
   expect(logoBox.width).toBe(32);
   expect(logoBox.height).toBe(32);
-  expect(logoBox.y + logoBox.height).toBeLessThanOrEqual(expandBox.y);
+  const center = (compactRail.x + compactPane.x) / 2;
+  const logoY = logoBox.y + logoBox.height / 2;
+  expect(logoBox.x + logoBox.width / 2).toBeCloseTo(center, 1);
+  expect(logoBox).toEqual(expandedLogo);
+  expect(addBox.x + addBox.width / 2).toBeCloseTo(center, 1);
+  expect(addBox.y).toBeGreaterThan(logoBox.y + logoBox.height);
+  expect(expandBox.y + expandBox.height / 2).toBeCloseTo(logoY, 1);
+  // The rightmost stroke of the mark ends at x=85 in its 100-unit viewBox.
+  const markRight = logoBox.x + logoBox.width * 0.85;
+  expect(expandBox.x).toBeGreaterThanOrEqual(markRight);
+  expect(expandBox.x + expandBox.width / 2).toBeCloseTo(
+    (markRight + compactPane.x) / 2,
+    1,
+  );
+  expect(expandBox.x + expandBox.width).toBeLessThanOrEqual(compactPane.x);
+  await expand.focus();
+  await page.keyboard.press("Tab");
+  await expect(add).toBeFocused();
+  await add.click();
+  await expect(page.getByRole("dialog", { name: "Add machine" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expand.click();
+  await expect(rail.getByText("Machines", { exact: true })).toBeVisible();
+  const collapse = rail.getByRole("button", { name: "Collapse sidebar" });
+  await collapse.focus();
+  await page.keyboard.press("Tab");
+  await expect(add).toBeFocused();
 });
 
 test("the rail shows the collapsed layout throughout the closing transition", async ({
@@ -721,7 +796,7 @@ test("the rail shows the collapsed layout throughout the closing transition", as
   await page.goto("/");
   const shell = page.locator(".app-shell");
   const rail = page.locator(".app-rail");
-  const labels = rail.locator(".app-rail-label");
+  const labels = rail.getByRole("navigation", { name: "Workbench tools" });
   const menu = rail.getByRole("button", { name: "Files menu", exact: true });
   await expect(labels.first()).toBeVisible();
   await expect(menu).toBeVisible();
@@ -740,23 +815,31 @@ test("the rail shows the collapsed layout throughout the closing transition", as
     transition.pause();
     transition.currentTime = 1000;
     const rail = element.querySelector(".app-rail")!;
+    const logo = rail
+      .querySelector('[aria-label="Rieul"] img')!
+      .getBoundingClientRect();
+    const list = rail
+      .querySelector('[aria-label="Machines"]')!
+      .getBoundingClientRect();
     return {
       width: rail.getBoundingClientRect().width,
-      labelDisplay: getComputedStyle(rail.querySelector(".app-rail-label")!)
-        .display,
-      menuDisplay: getComputedStyle(
-        rail.querySelector('[aria-label="Files menu"]')!,
-      ).display,
-      machineListWidth: rail
-        .querySelector('[aria-label="Machines"]')!
-        .getBoundingClientRect().width,
+      compact: rail
+        .querySelector("[data-machine-group]")!
+        .hasAttribute("data-compact"),
+      hasTools: Boolean(rail.querySelector('[aria-label="Workbench tools"]')),
+      hasMenu: Boolean(rail.querySelector('[aria-label="Files menu"]')),
+      machineListWidth: list.width,
+      logoCenter: logo.x + logo.width / 2,
+      machineCenter: list.x + list.width / 2,
     };
   });
   expect(closing.width).toBeGreaterThan(64);
   expect(closing.width).toBeLessThan(204);
-  expect(closing.labelDisplay).toBe("none");
-  expect(closing.menuDisplay).toBe("none");
+  expect(closing.compact).toBe(true);
+  expect(closing.hasTools).toBe(false);
+  expect(closing.hasMenu).toBe(false);
   expect(closing.machineListWidth).toBe(52);
+  expect(closing.logoCenter).toBe(closing.machineCenter);
 });
 
 test("the app rail separator stays centered in the gap as the rail expands", async ({

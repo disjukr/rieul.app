@@ -15,7 +15,7 @@ import {
   WorkbenchTabIdContext,
 } from "../../src/state/workbench-context.ts";
 import { WorkbenchToolContent } from "../../src/view/workbench/tool/index.tsx";
-import { AppTopbar } from "../../src/view/top-bar/app-topbar.tsx";
+import { ToolLaunchers } from "../../src/view/top-bar/tool-launchers.tsx";
 import { managedDesktopBunja } from "../../src/state/desktop.ts";
 import { DesktopDisplayIdScope } from "../../src/state/desktop-scopes.ts";
 import { DesktopTool } from "../../src/view/workbench/tool/desktop/index.tsx";
@@ -178,7 +178,7 @@ function Fixture() {
           : params.has("unavailable")
             ? "This daemon version does not offer Screen. Update the daemon to continue."
             : params.has("unpaired")
-              ? "Select a paired daemon to connect."
+              ? "Waiting for this machine to connect."
               : undefined,
       ),
       outputHeight,
@@ -478,11 +478,6 @@ function ShortcutWorkbench() {
   }));
   const [displays, setDisplays] = createSignal(monitors);
   const [machineId, setMachineId] = createSignal("A");
-  const machines = ["A", "B"].map((id) => ({
-    id,
-    name: `Fixture ${id}`,
-    baseUrl: `https://${id.toLowerCase()}.invalid:9012`,
-  }));
   return (
     <div
       class="app-shell"
@@ -492,32 +487,13 @@ function ShortcutWorkbench() {
         height: "100dvh",
       }}
     >
-      <AppTopbar
-        activeTool={wb().activeTool()}
-        daemonInfo={{ phase: "idle" }}
-        machine={machines.find((m) => m.id === machineId())}
-        machinePanelCollapsed={false}
-        machines={machines}
-        selectedMachineId={machineId()}
+      <ToolLaunchers
+        machineId={machineId()}
+        activeTool={wb().activeTab()?.tool}
         terminalShells={[]}
         desktopDisplays={displays()}
-        onOpenDesktopDisplay={(id) =>
-          wb().openDesktopDisplay(id, { newTab: true })
-        }
         onRefreshDesktopDisplays={async () => {}}
-        onAddMachine={() => {}}
-        onOpenAppsTab={() => wb().openNewToolTab("apps")}
-        onOpenDaemonTab={() => {}}
-        onOpenDesktopTab={() => wb().openNewToolTab("desktop")}
-        onOpenFilesTab={() => {}}
-        onOpenTerminalTab={() => {}}
-        onConfigureMachine={() => {}}
-        onDeleteMachine={() => {}}
-        onReconnectMachine={() => {}}
-        onSelectMachine={setMachineId}
-        onToggleMachinePanel={() => {}}
-        onUnpairMachine={() => {}}
-        onUpdateMachineIcon={() => {}}
+        onLaunch={(request) => wb().openTab(machineId(), request)}
       />
       <main style={{ "min-width": "0", overflow: "auto" }}>
         <button onClick={() => setDisplays(monitors.slice(0, 1))}>
@@ -588,7 +564,7 @@ function ShortcutPane() {
 }
 if (new URLSearchParams(location.search).has("shortcuts")) {
   localStorage.setItem(
-    "rieul.workbench.none.v1",
+    "rieul.workbench.v2",
     JSON.stringify({
       activePaneId: "p1",
       layout: {
@@ -609,7 +585,12 @@ if (new URLSearchParams(location.search).has("shortcuts")) {
         id,
         activeTabId: `${id}-placeholder`,
         tabs: [
-          { id: `${id}-placeholder`, title: "Placeholder", tool: "agent" },
+          {
+            id: `${id}-placeholder`,
+            machineId: "A",
+            title: "Placeholder",
+            tool: "agent",
+          },
         ],
       })),
     }),

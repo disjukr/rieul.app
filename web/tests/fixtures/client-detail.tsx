@@ -1,3 +1,4 @@
+import { MachineProvider } from "../../src/state/machine.tsx";
 import "../../src/solid/scopes.ts";
 import "../../src/theme.css";
 import { render } from "@solidjs/web";
@@ -30,7 +31,6 @@ import {
   type DaemonInfoState,
 } from "../../src/state/rpc-session.ts";
 import {
-  workbenchBunja,
   workbenchTabBunja,
   type WorkbenchTab,
 } from "../../src/state/workbench.ts";
@@ -67,6 +67,7 @@ function clusterStatus(): ClusterStatus {
 const [status, setStatus] = createSignal(clusterStatus());
 const [tab, setTab] = createSignal<WorkbenchTab>({
   tool: "daemon",
+  machineId: "detail-local",
   title: "Daemon",
   id: "daemon",
 });
@@ -238,7 +239,6 @@ localStorage.setItem(
     },
   ]),
 );
-localStorage.setItem("rieul.selected-machine-id.v1", "detail-local");
 
 render(
   () => (
@@ -270,23 +270,19 @@ render(
           () =>
             ({
               tab,
+              openRelatedTab: (session: { terminalSessionId: string }) =>
+                opened.push(session.terminalSessionId),
               setDaemonClientDetailId: (daemonClientDetailId?: string) =>
                 setTab((previous) => ({ ...previous, daemonClientDetailId })),
               setDaemonClientsPageOpen: (daemonClientsPageOpen: boolean) =>
                 setTab((previous) => ({ ...previous, daemonClientsPageOpen })),
             }) as unknown as Model<typeof workbenchTabBunja>,
         ),
-        override(
-          workbenchBunja,
-          () =>
-            ({
-              openTerminalTab: (session: { terminalSessionId: string }) =>
-                opened.push(session.terminalSessionId),
-            }) as unknown as Model<typeof workbenchBunja>,
-        ),
       ]}
     >
-      <DaemonTool />
+      <MachineProvider id="detail-local">
+        <DaemonTool />
+      </MachineProvider>
     </TestBunjaStoreProvider>
   ),
   document.getElementById("root")!,

@@ -13,7 +13,7 @@ import {
   type WindowInfo,
 } from "../../../../protocol/generated/rpc.ts";
 import { Activity, AppWindow, ChevronRight } from "../../../../solid/icons.tsx";
-import { machineStoreBunja } from "../../../../state/machine-store.ts";
+import { machineBunja } from "../../../../state/machine-store.ts";
 import { processesBunja } from "../../../../state/processes.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { workbenchTabBunja } from "../../../../state/workbench.ts";
@@ -34,7 +34,7 @@ interface ManagementLinkProps {
 
 export function DaemonManagementLinks() {
   const session = useBunja(rpcSessionBunja);
-  const machines = useBunja(machineStoreBunja);
+  const machines = useBunja(machineBunja);
   const tab = useBunja(workbenchTabBunja);
   const icons = useProcessIcons();
   const supports = (proc: ProcId) => {
@@ -46,7 +46,7 @@ export function DaemonManagementLinks() {
   return (
     <>
       {(() => {
-        if (!tab().active() || !machines().selectedIsPaired()) return null;
+        if (!tab().active() || !machines().isPaired()) return null;
         if (
           !supports(ProcId.SubscribeWindows) &&
           !supports(ProcId.SubscribeProcesses)
@@ -78,15 +78,15 @@ export function DaemonManagementLinks() {
 
 function WindowsSummary(props: ManagementLinkProps) {
   const session = useBunja(rpcSessionBunja);
-  const machine = useBunja(machineStoreBunja);
+  const machine = useBunja(machineBunja);
   const [windows, setWindows] = createSignal<WindowInfo[]>();
   const [failed, setFailed] = createSignal(false);
   createEffect(
     createMemo(
       () =>
         [
-          machine().selectedId(),
-          machine().selectedIsPaired(),
+          machine().machine()?.id,
+          machine().isPaired(),
           session().daemonInstanceId(),
           session(),
         ] as const,

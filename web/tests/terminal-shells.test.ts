@@ -143,8 +143,6 @@ function fixture() {
   const releaseMachines = machineStore.mount();
   for (const machine of machines) machineStore.value.addMachine(machine);
   flushSolid();
-  machineStore.value.selectMachine("a");
-  flushSolid();
   const get = (id = "a") => store.get(terminalShellsBunja, scopes(id));
   return {
     store,
@@ -172,8 +170,8 @@ test("shell consumers share per machine, ignore selection and release only the f
   assert.equal(f.streams.length, 2);
   f.streams[0].send({ type: "snapshot", rows: [row("sh")] });
   await flush();
-  f.machineStore.selectMachine("b");
-  f.machineStore.selectMachine(undefined);
+  f.machineStore.toggleMachine("b");
+  f.machineStore.toggleMachine("a");
   await flush();
   assert.equal(
     f.streams.length,

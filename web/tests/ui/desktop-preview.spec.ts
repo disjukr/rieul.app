@@ -348,6 +348,7 @@ test("arrangement padding uses live rem units with square borderless tiles and k
     inner!.y + inner!.height + 0.1,
   );
   expect(list!.y).toBeCloseTo(outer!.y + outer!.height, 1);
+  await page.bringToFront();
   await tile.focus();
   await expect(tile).toHaveCSS("outline-style", "solid");
   await expect(tile).toHaveCSS("outline-width", "2px");
@@ -383,7 +384,7 @@ test("catalog hides transient connection bars and stale errors but retains actio
       "unavailable",
       "This daemon version does not offer Screen. Update the daemon to continue.",
     ],
-    ["unpaired", "Select a paired daemon to connect."],
+    ["unpaired", "Waiting for this machine to connect."],
     ["no-displays", "No displays are available."],
     ["failure", "Screen connection failed."],
   ]) {

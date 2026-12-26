@@ -21,12 +21,9 @@ import {
   type WindowInfo,
 } from "../../../../protocol/generated/rpc.ts";
 import { machineModalBunja } from "../../../../state/machine-modal.ts";
-import { machineStoreBunja } from "../../../../state/machine-store.ts";
+import { machineBunja } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
-import {
-  workbenchPaneBunja,
-  workbenchTabBunja,
-} from "../../../../state/workbench.ts";
+import { workbenchTabBunja } from "../../../../state/workbench.ts";
 import { Button } from "../../../ui/button.tsx";
 import { Breadcrumb, type BreadcrumbItem } from "../../../ui/breadcrumb.tsx";
 import { ProcessIcon, useProcessIcons } from "../process-icons.tsx";
@@ -51,12 +48,11 @@ interface WindowDetailState {
 
 export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
   const machineModal = useBunja(machineModalBunja);
-  const machineStore = useBunja(machineStoreBunja);
+  const machineState = useBunja(machineBunja);
   const rpcSession = useBunja(rpcSessionBunja);
-  const paneState = useBunja(workbenchPaneBunja);
   const tabState = useBunja(workbenchTabBunja);
-  const machine = () => machineStore().selected();
-  const isPaired = () => machineStore().selectedIsPaired();
+  const machine = () => machineState().machine();
+  const isPaired = () => machineState().isPaired();
   const daemonInfo = () => rpcSession().daemonInfo();
   const readyDaemonInfo = createMemo(() => {
     const value = daemonInfo();
@@ -92,7 +88,7 @@ export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
               {props.onOpenDaemon ? breadcrumb() : null}
               <section {...styles.emptyWorkspace()}>
                 <HardDrive size={28} />
-                <h2>No machine selected</h2>
+                <h2>Machine unavailable</h2>
               </section>
             </section>
           );
@@ -129,7 +125,8 @@ export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
                   if (props.onOpenDaemon)
                     tabState().setWindowDetailId(window.windowId);
                   else
-                    paneState().addWindowsTab({
+                    tabState().openRelatedTab({
+                      tool: "windows",
                       title: windowTitle(window),
                       windowDetailId: window.windowId,
                     });
@@ -143,7 +140,8 @@ export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
                   if (props.onOpenDaemon)
                     tabState().setDaemonManagementPage("processes", pid);
                   else
-                    paneState().addProcessesTab({
+                    tabState().openRelatedTab({
+                      tool: "processes",
                       processDetailPid: pid,
                       title: `PID ${pid}`,
                     });

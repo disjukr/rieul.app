@@ -130,8 +130,15 @@ const overrides = [
     machineStoreBunja,
     () =>
       ({
-        selected: () => ({ id: "fixture" }),
-        selectedIsPaired: () => true,
+        machines: () => [
+          {
+            id: "fixture",
+            name: "Fixture",
+            baseUrl: "https://fixture.invalid",
+            clientId: "fixture",
+            clientSecret: "fixture",
+          },
+        ],
       }) as never,
   ),
   override(machineModalBunja, () => ({}) as never),

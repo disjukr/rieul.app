@@ -1,30 +1,26 @@
 import { browserClientLabel } from "./client-label.ts";
 import { findSavedClusterBinding } from "../cluster/connection.ts";
-import {
-  createSignal,
-  createMemo,
-  createEffect,
-  createRoot,
-  getOwner,
-  runWithOwner,
-  onFlush,
-  untrack,
-} from "solid-js";
+import { createSignal, createMemo, untrack } from "solid-js";
 import { bunja } from "bunja";
-import { machineMenuBunja } from "./machine-menu.ts";
-import { machineBunja, machineStoreBunja } from "./machine-store.ts";
+import { machineStoreBunja } from "./machine-store.ts";
 import {
   Machine,
   inferMachineNameFromUrl,
   normalizeMachineUrl,
 } from "./machines.ts";
-import { rpcSessionBunja } from "./rpc-session.ts";
-import { MachineModalMode } from "./types.ts";
+import type { rpcSessionBunja } from "./rpc-session.ts";
+import type { MachineModalMode } from "./types.ts";
+
+type PairingRpc = Pick<
+  ReturnType<typeof rpcSessionBunja.init>,
+  "startPairingSession" | "completePairingSession"
+>;
 export const machineModalBunja = bunja(() => {
   const machines = bunja.use(machineStoreBunja);
-  const machineState = bunja.use(machineBunja);
-  const menu = bunja.use(machineMenuBunja);
-  const rpcSession = bunja.use(rpcSessionBunja);
+  const [targetId, setTargetId] = createSignal<string>();
+  const target = createMemo(() =>
+    machines.machines().find((m) => m.id === targetId()),
+  );
   const [machineName, setMachineName] = createSignal("");
   const [machineNameEdited, setMachineNameEdited] = createSignal(false);
   const [baseUrl, setBaseUrl] = createSignal("");
@@ -51,39 +47,10 @@ export const machineModalBunja = bunja(() => {
   let addInFlight = false;
   let active = false;
   let pairingInFlight = false;
-  const owner = getOwner();
   bunja.effect(() => {
     active = true;
-    function consumePendingPair() {
-      if (!active) return;
-      const machineId = untrack(machines.pendingPairMachineId);
-      if (!machineId) return;
-      if (!machines.findMachine(machineId)) {
-        machines.clearPendingPairMachine(machineId);
-        return;
-      }
-      // Selection changes the UI's scope. An old instance must not start a
-      // request on its previous RPC session; the new instance consumes on mount.
-      if (untrack(machines.selectedId) !== machineId) {
-        machines.selectMachine(machineId);
-      }
-      if (machineState.machineId !== machineId) return;
-      machines.clearPendingPairMachine(machineId);
-      openPairMachineModal(machineId);
-    }
-    const dispose = runWithOwner(owner, () =>
-      createRoot((dispose) => {
-        createEffect(machines.pendingPairMachineId, () => {
-          // Consume a queued command after this reaction, never write its
-          // observed source from the effect callback itself.
-          onFlush(consumePendingPair);
-        });
-        return dispose;
-      }),
-    );
     return () => {
       active = false;
-      dispose();
       pairingRequestSerial++;
       addRequestSerial++;
     };
@@ -101,7 +68,6 @@ export const machineModalBunja = bunja(() => {
     const draftName = untrack(machineName);
     const draftUrl = untrack(baseUrl);
     const draftMode = untrack(machineModalMode);
-    const initialSelection = untrack(machines.selectedId);
     const machine: Machine = {
       id: crypto.randomUUID(),
       name: draftName.trim() || inferMachineNameFromUrl(normalizedBaseUrl),
@@ -114,7 +80,6 @@ export const machineModalBunja = bunja(() => {
       active &&
       serial === addRequestSerial &&
       untrack(machineModalMode) === draftMode &&
-      untrack(machines.selectedId) === initialSelection &&
       untrack(machineName) === draftName &&
       untrack(baseUrl) === draftUrl;
     addInFlight = true;
@@ -134,24 +99,27 @@ export const machineModalBunja = bunja(() => {
     }
     if (!isCurrentAdd()) return;
     const binding = machine.cluster;
-    const existing =
-      binding &&
-      untrack(machines.machines).find(
-        (item) =>
+    const existing = untrack(machines.machines).find(
+      (item) =>
+        item.baseUrl === machine.baseUrl ||
+        (binding &&
           item.cluster?.id === binding.id &&
           item.cluster.admissionId === binding.admissionId &&
           !item.clientSecret &&
           new URL(item.baseUrl).pathname === "/" &&
-          new URL(item.baseUrl).origin === new URL(machine.baseUrl).origin,
-      );
-    if (existing) machines.selectMachine(existing.id);
+          new URL(item.baseUrl).origin === new URL(machine.baseUrl).origin),
+    );
+    if (existing) machines.revealMachine(existing.id);
     else machines.addMachine(machine);
     setMachineName("");
     setMachineNameEdited(false);
     setBaseUrl("");
     resetPairingCode();
-    if (binding) setMachineModalMode(undefined);
-    else machines.requestPairingForMachine(machine.id);
+    if (binding || existing) setMachineModalMode(undefined);
+    else {
+      setTargetId(machine.id);
+      setMachineModalMode("pair");
+    }
   }
   function closeMachineModal() {
     if (
@@ -162,13 +130,14 @@ export const machineModalBunja = bunja(() => {
     setMachineName("");
     setMachineNameEdited(false);
     setBaseUrl("");
+    setTargetId(undefined);
     setMachineModalMode(undefined);
     setMachineFormError("");
     cancelPairingRequest();
     resetPairingCode();
   }
   function openAddMachineModal() {
-    menu.closeMachineMenu();
+    setTargetId(undefined);
     setMachineName("");
     setMachineNameEdited(false);
     setBaseUrl("");
@@ -176,13 +145,14 @@ export const machineModalBunja = bunja(() => {
     cancelPairingRequest();
     resetPairingCode();
     if (untrack(machines.machines).length === 0) {
+      setTargetId(undefined);
       setMachineModalMode(undefined);
       return;
     }
     setMachineModalMode("add");
   }
   function openAddMachineModalFromUrl(daemonUrl: string) {
-    menu.closeMachineMenu();
+    setTargetId(undefined);
     setMachineName(inferMachineNameFromUrl(daemonUrl));
     setMachineNameEdited(false);
     setBaseUrl(daemonUrl);
@@ -194,38 +164,34 @@ export const machineModalBunja = bunja(() => {
   function openConfigMachineModal(machineId: string) {
     const machine = machines.findMachine(machineId);
     if (!machine) return;
-    machines.selectMachine(machine.id);
+    setTargetId(machine.id);
     setConfigNameDraft(machine.name);
     setConfigUrlDraft(machine.baseUrl);
     setMachineFormError("");
     cancelPairingRequest();
     resetPairingCode();
-    menu.closeMachineMenu();
     setMachineModalMode("config");
   }
   function openPairMachineModal(machineId: string) {
     const machine = machines.findMachine(machineId);
     if (!machine) return;
-    machines.selectMachine(machine.id);
+    setTargetId(machine.id);
     cancelPairingRequest();
     resetPairingCode();
     setMachineFormError("");
-    menu.closeMachineMenu();
     setMachineModalMode("pair");
-    requestPairingCode(machine);
   }
   function openDeleteMachineModal(machineId: string) {
     const machine = machines.findMachine(machineId);
     if (!machine) return;
-    machines.selectMachine(machine.id);
+    setTargetId(machine.id);
     setMachineFormError("");
     cancelPairingRequest();
     resetPairingCode();
-    menu.closeMachineMenu();
     setMachineModalMode("delete");
   }
   function saveMachineConfig() {
-    const selected = untrack(machines.selected);
+    const selected = untrack(target);
     if (!selected) return;
     const name = untrack(configNameDraft).trim();
     if (!name) {
@@ -246,19 +212,25 @@ export const machineModalBunja = bunja(() => {
       baseUrl: normalizedBaseUrl,
     }));
     setMachineFormError("");
+    setTargetId(undefined);
     setMachineModalMode(undefined);
   }
-  function deleteSelectedMachine() {
-    const deleted = machines.deleteSelectedMachine();
+  function deleteTargetMachine() {
+    const id = untrack(targetId);
+    if (!id || untrack(machineModalMode) !== "delete") return;
+    const deleted = machines.deleteMachine(id);
     if (!deleted) return;
     setMachineFormError("");
     cancelPairingRequest();
     resetPairingCode();
+    setTargetId(undefined);
     setMachineModalMode(undefined);
+    return deleted;
   }
-  async function pairSelected() {
-    const selected = untrack(machines.selected);
-    if (!selected || pairingInFlight) return;
+  async function pairTarget(rpcSession: PairingRpc) {
+    const selected = untrack(target);
+    if (!selected || pairingInFlight || untrack(machineModalMode) !== "pair")
+      return;
     const code = untrack(pairingCode).trim();
     if (!code) return;
     const serial = pairingRequestSerial;
@@ -270,6 +242,7 @@ export const machineModalBunja = bunja(() => {
       if (!isCurrentPairingRequest(selected, serial)) return;
       machines.setMachineCredentials(selected.id, credentials);
       resetPairingCode();
+      setTargetId(undefined);
       setMachineModalMode(undefined);
     } catch (err) {
       if (isCurrentPairingRequest(selected, serial)) {
@@ -282,7 +255,9 @@ export const machineModalBunja = bunja(() => {
       }
     }
   }
-  function requestPairingCode(machine: Machine) {
+  function requestPairingCode(rpcSession: PairingRpc) {
+    const machine = untrack(target);
+    if (!machine || untrack(machineModalMode) !== "pair") return;
     const serial = ++pairingRequestSerial;
     const confirmationCode = createPairingConfirmationCode();
     const clientLabel = browserClientLabel();
@@ -306,11 +281,6 @@ export const machineModalBunja = bunja(() => {
       }
     })();
   }
-  function requestSelectedPairingCode() {
-    const selected = untrack(machines.selected);
-    if (!selected) return;
-    requestPairingCode(selected);
-  }
   function cancelPairingRequest() {
     addRequestSerial++;
     addInFlight = false;
@@ -330,8 +300,8 @@ export const machineModalBunja = bunja(() => {
       active &&
       serial === pairingRequestSerial &&
       untrack(machineModalMode) === "pair" &&
-      untrack(machines.selected)?.id === machine.id &&
-      !!machines.findMachine(machine.id)
+      untrack(target)?.id === machine.id &&
+      machines.findMachine(machine.id)?.baseUrl === machine.baseUrl
     );
   }
   function updateMachineNameDraft(value: string) {
@@ -371,9 +341,10 @@ export const machineModalBunja = bunja(() => {
     openPairMachineModal,
     openDeleteMachineModal,
     saveMachineConfig,
-    deleteSelectedMachine,
-    pairSelected,
-    requestSelectedPairingCode,
+    target,
+    deleteTargetMachine,
+    pairTarget,
+    requestPairingCode,
     updateMachineNameDraft,
     updateBaseUrlDraft,
   };

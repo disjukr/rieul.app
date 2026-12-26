@@ -5,7 +5,6 @@ import type { TerminalLaunchSpec } from "../protocol/generated/rpc.ts";
 import type { RpcCategoryId } from "../protocol/rpc-support.ts";
 import { copyExplorerNavigationState } from "./explorer.ts";
 import { copyFileViewerState } from "./file-viewer.ts";
-import { MachineIdScope } from "./machine-scopes.ts";
 import {
   WorkbenchPaneIdScope,
   WorkbenchTabIdScope,
@@ -37,6 +36,7 @@ export type DaemonManagementPage =
   | `rpcSupport:${RpcCategoryId}`;
 
 export interface WorkbenchTab {
+  readonly machineId: string;
   // Retain saved metadata for unavailable legacy tabs; never start a session.
   agentSessionId?: string;
   daemonClientDetailId?: string;
@@ -50,7 +50,7 @@ export interface WorkbenchTab {
   executePackageFullName?: string;
   executePackageSearchPaths?: string[];
   filesView?: WorkbenchFilesView;
-  id: string;
+  readonly id: string;
   previousActiveTabId?: string;
   processDetailPid?: number;
   processPage?: WorkbenchProcessPage;
@@ -86,6 +86,27 @@ export interface WorkbenchWindowsTabConfig {
   windowDetailId?: string;
 }
 
+export type NewTab =
+  | { tool: "apps" | "daemon" }
+  | { tool: "desktop"; displayId?: string }
+  | ({ tool: "files" } & WorkbenchFilesTabConfig)
+  | ({ tool: "terminal" } & WorkbenchTerminalTabConfig)
+  | ({ tool: "processes" } & WorkbenchProcessesTabConfig)
+  | ({ tool: "windows" } & WorkbenchWindowsTabConfig)
+  | {
+      tool: "execute";
+      title: string;
+      launch: {
+        exe: string;
+        args: readonly string[];
+        cwd?: string;
+        packageContext?: {
+          packageFullName?: string;
+          searchPaths: readonly string[];
+        };
+      };
+    };
+
 export interface WorkbenchTerminalSessionSnapshot {
   lastKnownCwd?: string;
   lastKnownTitle?: string;
@@ -98,11 +119,6 @@ export interface WorkbenchPane {
   activeTabId: string;
 }
 
-export interface MoveTabToNewPaneResult {
-  newPaneId: string;
-  sourcePaneRemoved: boolean;
-}
-
 interface WorkbenchState {
   layout: LayoutState;
   activePaneId?: string;
@@ -111,43 +127,136 @@ interface WorkbenchState {
 
 export type TabDropPosition = "before" | "after" | "end";
 
-export const workbenchBunja = bunja(() => {
-  const machineId = bunja.use(MachineIdScope);
-  const initialPaneId = `pane-${crypto.randomUUID()}`;
-  const initialTab = createFilesTab();
-  const initialLayout = createLayout((builder) => builder.leaf(initialPaneId));
-  const initialState: WorkbenchState = {
-    layout: initialLayout,
-    activePaneId: initialPaneId,
-    panes: [
-      {
-        id: initialPaneId,
-        tabs: [initialTab],
-        activeTabId: initialTab.id,
-      },
-    ],
+export const workbenchStorageKey = "rieul.workbench.v2";
+
+function emptyWorkbench(): WorkbenchState {
+  const id = `pane-${crypto.randomUUID()}`;
+  return {
+    layout: createLayout((builder) => builder.leaf(id)),
+    activePaneId: id,
+    panes: [{ id, tabs: [], activeTabId: "" }],
   };
-  const storageKey = workbenchStorageKey(machineId);
-  function readStoredState(): WorkbenchState {
-    try {
-      const stored = globalThis.localStorage?.getItem(storageKey);
-      return stored === null || stored === undefined
-        ? initialState
-        : JSON.parse(stored);
-    } catch {
-      return initialState;
+}
+
+function readStoredState(): WorkbenchState {
+  try {
+    const stored = globalThis.localStorage?.getItem(workbenchStorageKey);
+    if (stored) {
+      const state: WorkbenchState = JSON.parse(stored);
+      if (validWorkbench(state)) return state;
+    }
+  } catch {
+    // Storage may be unavailable or contain an interrupted write.
+  }
+  return emptyWorkbench();
+}
+
+// Tab IDs are unique across the workspace. Never guess an owner for a
+// restored tab, especially a terminal session or executable.
+function validWorkbench(state: WorkbenchState): boolean {
+  const { layout, panes } = state;
+  if (
+    !Array.isArray(panes) ||
+    !panes.length ||
+    !layout?.rootId ||
+    !layout.nodes
+  )
+    return false;
+  const ids = new Set<string>();
+  const tabs = new Set<string>();
+  for (const pane of panes) {
+    if (
+      typeof pane.id !== "string" ||
+      !pane.id ||
+      ids.has(pane.id) ||
+      !Array.isArray(pane.tabs)
+    )
+      return false;
+    ids.add(pane.id);
+    for (const tab of pane.tabs) {
+      if (
+        typeof tab.id !== "string" ||
+        !tab.id ||
+        tabs.has(tab.id) ||
+        typeof tab.machineId !== "string" ||
+        !tab.machineId
+      )
+        return false;
+      tabs.add(tab.id);
+    }
+    if (
+      pane.tabs.length &&
+      !pane.tabs.some((tab) => tab.id === pane.activeTabId)
+    )
+      return false;
+  }
+  if (!state.activePaneId || !ids.has(state.activePaneId)) return false;
+  const visited = new Set<string>();
+  function visit(id: string): boolean {
+    if (visited.has(id)) return false;
+    visited.add(id);
+    const node = layout.nodes[id];
+    if (!node || node.id !== id) return false;
+    if (node.type === "leaf") return ids.delete(node.paneId);
+    return (
+      node.type === "branch" &&
+      (node.direction === "horizontal" || node.direction === "vertical") &&
+      Array.isArray(node.children) &&
+      node.children.length > 0 &&
+      Array.isArray(node.ratios) &&
+      node.ratios.every((ratio) => Number.isFinite(ratio) && ratio > 0) &&
+      node.children.length === node.ratios.length &&
+      node.children.every(visit)
+    );
+  }
+  return (
+    visit(layout.rootId) &&
+    !ids.size &&
+    visited.size === Object.keys(layout.nodes).length
+  );
+}
+
+// Closing a pane may end sessions on multiple machines. A session ID is
+// unique only within its machine, and duplicate views share the same session.
+export function terminalSessionsToClose(
+  panes: readonly WorkbenchPane[],
+  closing: readonly WorkbenchTab[],
+) {
+  const closingIds = new Set(closing.map((tab) => tab.id));
+  const sessions = new Map<
+    string,
+    { tabId: string; terminalSessionId: string }
+  >();
+  for (const tab of closing) {
+    if (tab.tool !== "terminal" || !tab.terminalSessionId) continue;
+    sessions.set(JSON.stringify([tab.machineId, tab.terminalSessionId]), {
+      tabId: tab.id,
+      terminalSessionId: tab.terminalSessionId,
+    });
+  }
+  for (const pane of panes) {
+    for (const tab of pane.tabs) {
+      if (
+        tab.tool === "terminal" &&
+        tab.terminalSessionId &&
+        !closingIds.has(tab.id)
+      )
+        sessions.delete(JSON.stringify([tab.machineId, tab.terminalSessionId]));
     }
   }
+  return [...sessions.values()];
+}
+
+export const workbenchBunja = bunja(() => {
   const [state, setState] = createSignal<WorkbenchState>(readStoredState());
   const layout = createMemo(() => {
     const current = state();
     return pruneStaleLayoutLeaves(current.layout, current.panes);
   });
   const activePaneId = createMemo(() => activePaneFromState(state())?.id);
-  const activeTool = createMemo(() => {
-    const tool = activeTabFromPane(activePaneFromState(state()))?.tool;
-    return tool === "agent" ? undefined : tool;
-  });
+  const activeTab = createMemo(() =>
+    activeTabFromPane(activePaneFromState(state())),
+  );
   const panes = createMemo(() => state().panes);
 
   bunja.effect(() => {
@@ -155,10 +264,26 @@ export const workbenchBunja = bunja(() => {
     function onStorage(event: StorageEvent) {
       if (
         event.storageArea !== globalThis.localStorage ||
-        event.key !== storageKey
+        event.key !== workbenchStorageKey
       )
         return;
-      setState(readStoredState());
+      const restored = readStoredState();
+      // A running page and all its workers belong to the original machine.
+      // Another browser window may move or close it, never rebind its ID.
+      setState((current) => {
+        const owners = new Map(
+          current.panes.flatMap((p) =>
+            p.tabs.map((t) => [t.id, t.machineId] as const),
+          ),
+        );
+        return restored.panes.some((pane) =>
+          pane.tabs.some(
+            (tab) => owners.has(tab.id) && owners.get(tab.id) !== tab.machineId,
+          ),
+        )
+          ? current
+          : restored;
+      });
     }
     globalThis.addEventListener("storage", onStorage);
     return () => globalThis.removeEventListener("storage", onStorage);
@@ -166,8 +291,17 @@ export const workbenchBunja = bunja(() => {
 
   function updateState(update: (current: WorkbenchState) => WorkbenchState) {
     // The native updater receives queued writes even before the UI commits.
-    const next = setState(update);
-    globalThis.localStorage?.setItem(storageKey, JSON.stringify(next));
+    let changed = false;
+    const next = setState((current) => {
+      const result = update(current);
+      changed = current !== result;
+      return result;
+    });
+    if (changed)
+      globalThis.localStorage?.setItem(
+        workbenchStorageKey,
+        JSON.stringify(next),
+      );
   }
 
   function setLayout(layout: LayoutState) {
@@ -177,69 +311,70 @@ export const workbenchBunja = bunja(() => {
     }));
   }
 
-  function selectTool(tool: WorkbenchTool) {
-    updateState((current) => openToolTabInActivePane(current, tool));
-  }
-
-  function openNewToolTab(tool: WorkbenchTool) {
-    const tab = createWorkbenchTab(tool);
-    updateState((current) => openTabInActivePane(current, tab));
-  }
-
-  function openDesktopDisplay(
-    displayId: string,
-    options: { newTab?: boolean } = {},
-  ) {
-    const tab = {
-      ...createWorkbenchTab("desktop"),
-      desktopDisplayId: displayId,
-      title: `Display ${displayId}`,
-    };
+  function openTab(machineId: string, request: NewTab, paneId?: string) {
+    const tab = createTab(machineId, request);
     updateState((current) => {
-      const pane = activePaneFromState(current);
-      if (!pane) return current;
-      const existing =
-        !options.newTab &&
-        pane.tabs.find(
-          (tab) => tab.tool === "desktop" && tab.desktopDisplayId === displayId,
-        );
-      if (existing)
-        return {
-          ...current,
-          panes: current.panes.map((item) =>
-            item.id === pane.id ? activatePaneTab(item, existing.id) : item,
-          ),
-        };
-      return openTabInPane(current, pane.id, tab);
+      const target = paneId ?? activePaneFromState(current)?.id;
+      return target ? openTabInPane(current, target, tab) : current;
     });
+    return tab.id;
   }
 
-  function setDesktopDisplayId(
-    paneId: string,
+  // Resolve both the machine and destination from the source tab at commit
+  // time. A delayed launch must not follow focus or resurrect a closed tab.
+  function openRelatedTab(sourceId: string, request: NewTab) {
+    let result: string | undefined;
+    updateState((current) => {
+      const source = findTab(current.panes, sourceId);
+      if (!source) return current;
+      const machineId = source.tab.machineId;
+      if (request.tool === "terminal" && request.terminalSessionId) {
+        for (const pane of current.panes) {
+          const existing = pane.tabs.find(
+            (tab) =>
+              tab.machineId === machineId &&
+              tab.tool === "terminal" &&
+              tab.terminalSessionId === request.terminalSessionId,
+          );
+          if (existing) {
+            result = existing.id;
+            return withActiveTab(current, pane.id, existing.id);
+          }
+        }
+      }
+      const tab = createTab(machineId, request);
+      result = tab.id;
+      return openTabInPane(current, source.pane.id, tab);
+    });
+    return result;
+  }
+
+  function updateTab(
     tabId: string,
-    displayId: string | undefined,
+    update: (tab: WorkbenchTab) => WorkbenchTab,
   ) {
-    updatePanes((panes) =>
-      panes.map((pane) =>
-        pane.id !== paneId
-          ? pane
-          : {
-              ...pane,
-              tabs: pane.tabs.map((tab) =>
-                tab.id !== tabId || tab.tool !== "desktop"
-                  ? tab
-                  : {
-                      ...tab,
-                      desktopDisplayId: displayId,
-                      title:
-                        displayId === undefined
-                          ? "Screen"
-                          : `Display ${displayId}`,
-                    },
-              ),
-            },
-      ),
-    );
+    updateState((current) => {
+      const found = findTab(current.panes, tabId);
+      if (!found) return current;
+      const next = update(found.tab);
+      if (
+        next === found.tab ||
+        next.id !== found.tab.id ||
+        next.machineId !== found.tab.machineId
+      )
+        return current;
+      return {
+        ...current,
+        panes: current.panes.map((pane) =>
+          pane === found.pane
+            ? {
+                ...pane,
+                tabs: pane.tabs.map((tab) => (tab === found.tab ? next : tab)),
+              }
+            : pane,
+        ),
+      };
+    });
   }
 
   function focusPane(paneId: string) {
@@ -250,21 +385,30 @@ export const workbenchBunja = bunja(() => {
     });
   }
 
-  function addPane(sourcePaneId?: string): string {
+  function splitPane(
+    sourcePaneId: string,
+    direction: "horizontal" | "vertical",
+  ) {
     const paneId = `pane-${crypto.randomUUID()}`;
     let copied: { source: WorkbenchTab; target: WorkbenchTab } | undefined;
     updateState((current) => {
-      const sourcePane = current.panes.find((pane) => pane.id === sourcePaneId);
-      const sourceTab =
-        sourcePane?.tabs.find((tab) => tab.id === sourcePane.activeTabId) ??
-        sourcePane?.tabs[0];
-      const tab =
-        sourceTab === undefined
-          ? createFilesTab()
-          : cloneWorkbenchTab(sourceTab);
-      if (sourceTab) copied = { source: sourceTab, target: tab };
+      const source = activeTabFromPane(
+        current.panes.find((pane) => pane.id === sourcePaneId),
+      );
+      const node = Object.values(current.layout.nodes).find(
+        (node) => node.type === "leaf" && node.paneId === sourcePaneId,
+      );
+      if (!node || !source) return current;
+      const tab = cloneWorkbenchTab(source);
+      copied = { source, target: tab };
       return {
-        ...current,
+        layout: layoutReducer(current.layout, {
+          type: "SPLIT",
+          nodeId: node.id,
+          direction,
+          paneId,
+          position: "after",
+        }),
         activePaneId: paneId,
         panes: [
           ...current.panes,
@@ -272,7 +416,7 @@ export const workbenchBunja = bunja(() => {
         ],
       };
     });
-    if (copied) copyTabState(machineId, copied.source, copied.target);
+    if (copied) copyTabState(copied.source, copied.target);
     return paneId;
   }
 
@@ -290,342 +434,10 @@ export const workbenchBunja = bunja(() => {
     });
   }
 
-  function updatePanes(update: (panes: WorkbenchPane[]) => WorkbenchPane[]) {
-    updateState((current) => {
-      const panes = update(current.panes);
-      return {
-        ...current,
-        layout: pruneStaleLayoutLeaves(current.layout, panes),
-        panes,
-      };
-    });
-  }
-
-  function addFilesTab(
-    paneId: string,
-    config: WorkbenchFilesTabConfig = {},
-  ): string {
-    const tab = createFilesTab(config);
-    updateState((current) => openTabInPane(current, paneId, tab));
-    return tab.id;
-  }
-
-  function addDaemonTab(paneId: string): string {
-    return addToolTab(paneId, "daemon");
-  }
-
-  function addProcessesTab(
-    paneId: string,
-    config: WorkbenchProcessesTabConfig = {},
-  ): string {
-    const tab = createProcessesTab(config);
-    updateState((current) => openTabInPane(current, paneId, tab));
-    return tab.id;
-  }
-
-  function addWindowsTab(
-    paneId: string,
-    config: WorkbenchWindowsTabConfig = {},
-  ): string {
-    const tab = createWindowsTab(config);
-    updateState((current) => openTabInPane(current, paneId, tab));
-    return tab.id;
-  }
-
-  function addTerminalTab(
-    paneId: string,
-    config: WorkbenchTerminalTabConfig = {},
-  ) {
-    const tab = createTerminalTab(config);
-    updateState((current) => openTabInPane(current, paneId, tab));
-  }
-
-  function openTerminalTab(config: WorkbenchTerminalTabConfig = {}) {
-    const tab = createTerminalTab(config);
-    updateState((current) => openTabInActivePane(current, tab));
-  }
-
-  function addExecuteTab(
-    paneId: string,
-    title: string,
-    launch: {
-      exe: string;
-      args: string[];
-      cwd?: string;
-      packageContext?: {
-        packageFullName?: string;
-        searchPaths: readonly string[];
-      };
-    },
-  ) {
-    const tab = {
-      ...createWorkbenchTab("execute"),
-      title,
-      executePath: launch.exe,
-      executeArgs: [...launch.args],
-      executeCwd: launch.cwd,
-      executePackageFullName: launch.packageContext?.packageFullName,
-      executePackageSearchPaths: launch.packageContext
-        ? [...launch.packageContext.searchPaths]
-        : undefined,
-    };
-    updateState((current) => openTabInPane(current, paneId, tab));
-  }
-
-  function openFilesTab(config: WorkbenchFilesTabConfig = {}) {
-    const tab = createFilesTab(config);
-    updateState((current) => openTabInActivePane(current, tab));
-  }
-
-  function openDaemonTab() {
-    updateState((current) => openToolTabInActivePane(current, "daemon"));
-  }
-
-  function openProcessesTab(config: WorkbenchProcessesTabConfig = {}) {
-    const tab = createProcessesTab(config);
-    updateState((current) => openTabInActivePane(current, tab));
-  }
-
-  function openWindowsTab(config: WorkbenchWindowsTabConfig = {}) {
-    const tab = createWindowsTab(config);
-    updateState((current) => openTabInActivePane(current, tab));
-  }
-
-  function setTerminalSessionId(
-    paneId: string,
-    tabId: string,
-    terminalSessionId: string | undefined,
-  ) {
-    updateState((current) => ({
-      ...current,
-      panes: current.panes.map((pane) =>
-        pane.id === paneId
-          ? {
-              ...pane,
-              tabs: pane.tabs.map((tab) =>
-                tab.id === tabId && tab.tool === "terminal"
-                  ? { ...tab, terminalSessionId }
-                  : tab,
-              ),
-            }
-          : pane,
-      ),
-    }));
-  }
-
-  function setTerminalSessionSnapshot(
-    paneId: string,
-    tabId: string,
-    snapshot: WorkbenchTerminalSessionSnapshot,
-  ) {
-    updateState((current) => {
-      let changed = false;
-      const panes = current.panes.map((pane) => {
-        if (pane.id !== paneId) return pane;
-        let paneChanged = false;
-        const tabs = pane.tabs.map((tab) => {
-          if (tab.id !== tabId || tab.tool !== "terminal") return tab;
-          if (
-            terminalLaunchEquals(tab.terminalLaunch, snapshot.launch) &&
-            tab.terminalLastKnownCwd === snapshot.lastKnownCwd &&
-            tab.terminalLastKnownTitle === snapshot.lastKnownTitle
-          ) {
-            return tab;
-          }
-          changed = true;
-          paneChanged = true;
-          return {
-            ...tab,
-            terminalLastKnownCwd: snapshot.lastKnownCwd,
-            terminalLastKnownTitle: snapshot.lastKnownTitle,
-            terminalLaunch: snapshot.launch,
-          };
-        });
-        return paneChanged ? { ...pane, tabs } : pane;
-      });
-      return changed ? { ...current, panes } : current;
-    });
-  }
-
-  function setTabDirty(paneId: string, tabId: string, dirty: boolean) {
-    updateState((current) => {
-      let changed = false;
-      const panes = current.panes.map((pane) => {
-        if (pane.id !== paneId) return pane;
-        let paneChanged = false;
-        const tabs = pane.tabs.map((tab) => {
-          if (tab.id !== tabId) return tab;
-          if (Boolean(tab.dirty) === dirty) return tab;
-          changed = true;
-          paneChanged = true;
-          return { ...tab, dirty: dirty ? true : undefined };
-        });
-        return paneChanged ? { ...pane, tabs } : pane;
-      });
-      return changed ? { ...current, panes } : current;
-    });
-  }
-
-  function setDaemonClientDetailId(
-    paneId: string,
-    tabId: string,
-    daemonClientDetailId: string | undefined,
-  ) {
-    updateState((current) => ({
-      ...current,
-      panes: current.panes.map((pane) =>
-        pane.id === paneId
-          ? {
-              ...pane,
-              tabs: pane.tabs.map((tab) =>
-                tab.id === tabId && tab.tool === "daemon"
-                  ? { ...tab, daemonClientDetailId }
-                  : tab,
-              ),
-            }
-          : pane,
-      ),
-    }));
-  }
-
-  function setDaemonClientsPageOpen(
-    paneId: string,
-    tabId: string,
-    daemonClientsPageOpen: boolean,
-  ) {
-    updateState((current) => ({
-      ...current,
-      panes: current.panes.map((pane) =>
-        pane.id === paneId
-          ? {
-              ...pane,
-              tabs: pane.tabs.map((tab) =>
-                tab.id === tabId && tab.tool === "daemon"
-                  ? { ...tab, daemonClientsPageOpen }
-                  : tab,
-              ),
-            }
-          : pane,
-      ),
-    }));
-  }
-
-  function setDaemonManagementPage(
-    paneId: string,
-    tabId: string,
-    page: DaemonManagementPage | undefined,
-    pid?: number,
-  ) {
-    updateState((current) => ({
-      ...current,
-      panes: current.panes.map((pane) =>
-        pane.id === paneId
-          ? {
-              ...pane,
-              tabs: pane.tabs.map((tab) =>
-                tab.id === tabId && tab.tool === "daemon"
-                  ? {
-                      ...tab,
-                      daemonManagementPage: page,
-                      daemonClientDetailId: undefined,
-                      daemonClientsPageOpen: false,
-                      processDetailPid: page === "processes" ? pid : undefined,
-                      processPage:
-                        page === "processes" && pid !== undefined
-                          ? "detail"
-                          : undefined,
-                      windowDetailId: undefined,
-                    }
-                  : tab,
-              ),
-            }
-          : pane,
-      ),
-    }));
-  }
-
-  function setProcessDetailPid(
-    paneId: string,
-    tabId: string,
-    processDetailPid: number | undefined,
-  ) {
-    updateState((current) => ({
-      ...current,
-      panes: current.panes.map((pane) =>
-        pane.id === paneId
-          ? {
-              ...pane,
-              tabs: pane.tabs.map((tab) =>
-                tab.id === tabId &&
-                (tab.tool === "processes" ||
-                  tab.daemonManagementPage === "processes")
-                  ? {
-                      ...tab,
-                      processDetailPid,
-                      processPage:
-                        processDetailPid === undefined ? undefined : "detail",
-                    }
-                  : tab,
-              ),
-            }
-          : pane,
-      ),
-    }));
-  }
-
-  function setProcessPage(
-    paneId: string,
-    tabId: string,
-    processPage: WorkbenchProcessPage,
-  ) {
-    updateState((current) => ({
-      ...current,
-      panes: current.panes.map((pane) =>
-        pane.id === paneId
-          ? {
-              ...pane,
-              tabs: pane.tabs.map((tab) =>
-                tab.id === tabId &&
-                (tab.tool === "processes" ||
-                  tab.daemonManagementPage === "processes") &&
-                tab.processDetailPid !== undefined
-                  ? { ...tab, processPage }
-                  : tab,
-              ),
-            }
-          : pane,
-      ),
-    }));
-  }
-
-  function setWindowDetailId(
-    paneId: string,
-    tabId: string,
-    windowDetailId: string | undefined,
-  ) {
-    updateState((current) => ({
-      ...current,
-      panes: current.panes.map((pane) =>
-        pane.id === paneId
-          ? {
-              ...pane,
-              tabs: pane.tabs.map((tab) =>
-                tab.id === tabId &&
-                (tab.tool === "windows" ||
-                  tab.daemonManagementPage === "windows")
-                  ? { ...tab, windowDetailId }
-                  : tab,
-              ),
-            }
-          : pane,
-      ),
-    }));
-  }
-
-  function addToolTab(paneId: string, tool: WorkbenchTool): string {
-    const tab = createWorkbenchTab(tool);
-    updateState((current) => openTabInPane(current, paneId, tab));
-    return tab.id;
+  function removeMachineTabs(machineId: string) {
+    updateState((current) =>
+      withoutTabs(current, (tab) => tab.machineId === machineId),
+    );
   }
 
   function duplicateTab(paneId: string, tabId: string): string | undefined {
@@ -650,34 +462,19 @@ export const workbenchBunja = bunja(() => {
       };
     });
     if (!copied) return undefined;
-    copyTabState(machineId, copied.source, copied.target);
+    copyTabState(copied.source, copied.target);
     return copied.target.id;
   }
 
-  function selectTab(paneId: string, tabId: string) {
-    updateState((current) => ({
-      ...current,
-      activePaneId: paneId,
-      panes: current.panes.map((pane) =>
-        pane.id === paneId ? activatePaneTab(pane, tabId) : pane,
-      ),
-    }));
+  function selectTab(tabId: string) {
+    updateState((current) => {
+      const source = findTab(current.panes, tabId);
+      return source ? withActiveTab(current, source.pane.id, tabId) : current;
+    });
   }
 
-  function closeTab(paneId: string, tabId: string) {
-    updatePanes((current) =>
-      current.map((pane) => {
-        if (pane.id !== paneId) return pane;
-        const closingTab = pane.tabs.find((tab) => tab.id === tabId);
-        if (!closingTab) return pane;
-        const tabs = pane.tabs.filter((tab) => tab.id !== tabId);
-        const activeTabId =
-          pane.activeTabId === tabId
-            ? fallbackActiveTabId(closingTab, tabs)
-            : pane.activeTabId;
-        return normalizePaneTabHistory({ ...pane, tabs, activeTabId });
-      }),
-    );
+  function closeTab(tabId: string) {
+    updateState((current) => withoutTabs(current, (tab) => tab.id === tabId));
   }
 
   function moveTab(
@@ -735,89 +532,73 @@ export const workbenchBunja = bunja(() => {
     sourcePaneId: string,
     tabId: string,
     targetPaneId: string,
-  ): MoveTabToNewPaneResult | undefined {
-    const newPaneId = `pane-${crypto.randomUUID()}`;
-    let result: MoveTabToNewPaneResult | undefined;
+    side: "left" | "right" | "top" | "bottom",
+  ) {
     updateState((current) => {
-      const sourcePane = current.panes.find((pane) => pane.id === sourcePaneId);
-      const movingTab = sourcePane?.tabs.find((tab) => tab.id === tabId);
-      if (!sourcePane || !movingTab) return current;
-      if (sourcePaneId === targetPaneId && sourcePane.tabs.length <= 1)
+      const source = findTab(current.panes, tabId);
+      if (
+        !source ||
+        source.pane.id !== sourcePaneId ||
+        (sourcePaneId === targetPaneId && source.pane.tabs.length === 1)
+      )
         return current;
-      result = { newPaneId, sourcePaneRemoved: sourcePane.tabs.length <= 1 };
-
-      const newPane: WorkbenchPane = {
-        id: newPaneId,
-        tabs: [{ ...movingTab, previousActiveTabId: undefined }],
-        activeTabId: movingTab.id,
-      };
-      const panes = current.panes.flatMap((pane) => {
-        if (pane.id !== sourcePaneId) return [pane];
-
-        const tabs = pane.tabs.filter((tab) => tab.id !== tabId);
-        if (tabs.length === 0) return [];
-
-        const closingTab = pane.tabs.find((tab) => tab.id === tabId);
-        const activeTabId =
-          pane.activeTabId === tabId
-            ? fallbackActiveTabId(closingTab, tabs)
-            : pane.activeTabId;
-        return [normalizePaneTabHistory({ ...pane, tabs, activeTabId })];
-      });
-
+      const next = withoutTabs(current, (tab) => tab.id === tabId);
+      const target = Object.values(next.layout.nodes).find(
+        (node) => node.type === "leaf" && node.paneId === targetPaneId,
+      );
+      if (!target) return current;
+      const paneId = `pane-${crypto.randomUUID()}`;
       return {
-        ...current,
-        activePaneId: newPaneId,
-        layout: pruneStaleLayoutLeaves(current.layout, panes),
-        panes: [...panes, newPane],
+        activePaneId: paneId,
+        panes: [
+          ...next.panes,
+          {
+            id: paneId,
+            tabs: [{ ...source.tab, previousActiveTabId: undefined }],
+            activeTabId: tabId,
+          },
+        ],
+        layout: layoutReducer(next.layout, {
+          type: "SPLIT",
+          nodeId: target.id,
+          paneId,
+          direction:
+            side === "left" || side === "right" ? "horizontal" : "vertical",
+          position: side === "left" || side === "top" ? "before" : "after",
+        }),
       };
     });
-
-    return result;
   }
+
+  const locations = createMemo(() => {
+    const result = new Map<
+      string,
+      { pane: WorkbenchPane; tab: WorkbenchTab }
+    >();
+    for (const pane of panes())
+      for (const tab of pane.tabs) result.set(tab.id, { pane, tab });
+    return result;
+  });
 
   return {
     layout,
-    activeTool,
-
+    activeTab,
     activePaneId,
     panes,
+    locations,
     setLayout,
-    selectTool,
-    openNewToolTab,
-    openDesktopDisplay,
     focusPane,
-    addPane,
+    openTab,
+    openRelatedTab,
+    updateTab,
+    splitPane,
     removePane,
-    addDaemonTab,
-
-    addExecuteTab,
-    addFilesTab,
-    addProcessesTab,
-    addWindowsTab,
-    addTerminalTab,
-    openDaemonTab,
-
-    openFilesTab,
-    openProcessesTab,
-    openTerminalTab,
-    openWindowsTab,
+    removeMachineTabs,
     duplicateTab,
     selectTab,
     closeTab,
     moveTab,
     moveTabToNewPane,
-
-    setDaemonClientDetailId,
-    setDaemonClientsPageOpen,
-    setDaemonManagementPage,
-    setProcessDetailPid,
-    setProcessPage,
-    setWindowDetailId,
-    setTabDirty,
-    setDesktopDisplayId,
-    setTerminalSessionSnapshot,
-    setTerminalSessionId,
   };
 });
 
@@ -834,241 +615,148 @@ export const workbenchPaneBunja = bunja(() => {
   const paneCount = createMemo(() => workbench.panes().length);
   const active = createMemo(() => workbench.activePaneId() === paneId);
 
-  function addPane(): string {
-    return workbench.addPane(paneId);
-  }
-
-  function addFilesTab(config: WorkbenchFilesTabConfig = {}): string {
-    return workbench.addFilesTab(paneId, config);
-  }
-
-  function addDaemonTab(): string {
-    return workbench.addDaemonTab(paneId);
-  }
-
-  function addProcessesTab(config: WorkbenchProcessesTabConfig = {}): string {
-    return workbench.addProcessesTab(paneId, config);
-  }
-
-  function addWindowsTab(config: WorkbenchWindowsTabConfig = {}): string {
-    return workbench.addWindowsTab(paneId, config);
-  }
-
-  function addTerminalTab(config: WorkbenchTerminalTabConfig = {}) {
-    workbench.addTerminalTab(paneId, config);
-  }
-
-  function removePane() {
-    workbench.removePane(paneId);
-  }
-
-  function focusPane() {
-    workbench.focusPane(paneId);
-  }
-
-  function selectTab(tabId: string) {
-    workbench.selectTab(paneId, tabId);
-  }
-
-  function closeTab(tabId: string) {
-    workbench.closeTab(paneId, tabId);
-  }
-
-  function duplicateTab(tabId: string): string | undefined {
-    return workbench.duplicateTab(paneId, tabId);
-  }
-
-  function moveTab(
-    sourcePaneId: string,
-    tabId: string,
-    targetTabId: string | undefined,
-    position: TabDropPosition,
-  ): boolean {
-    return workbench.moveTab(
-      sourcePaneId,
-      tabId,
-      paneId,
-      targetTabId,
-      position,
-    );
-  }
-
-  function moveTabToNewPane(
-    sourcePaneId: string,
-    tabId: string,
-  ): MoveTabToNewPaneResult | undefined {
-    return workbench.moveTabToNewPane(sourcePaneId, tabId, paneId);
-  }
-
-  function setTerminalSessionId(
-    tabId: string,
-    terminalSessionId: string | undefined,
-  ) {
-    workbench.setTerminalSessionId(paneId, tabId, terminalSessionId);
-  }
-
-  function setTerminalSessionSnapshot(
-    tabId: string,
-    snapshot: WorkbenchTerminalSessionSnapshot,
-  ) {
-    workbench.setTerminalSessionSnapshot(paneId, tabId, snapshot);
-  }
-
-  function setDaemonClientDetailId(
-    tabId: string,
-    daemonClientDetailId: string | undefined,
-  ) {
-    workbench.setDaemonClientDetailId(paneId, tabId, daemonClientDetailId);
-  }
-
-  function setDaemonClientsPageOpen(
-    tabId: string,
-    daemonClientsPageOpen: boolean,
-  ) {
-    workbench.setDaemonClientsPageOpen(paneId, tabId, daemonClientsPageOpen);
-  }
-
-  function setDaemonManagementPage(
-    tabId: string,
-    page: DaemonManagementPage | undefined,
-    pid?: number,
-  ) {
-    workbench.setDaemonManagementPage(paneId, tabId, page, pid);
-  }
-
-  function setProcessDetailPid(
-    tabId: string,
-    processDetailPid: number | undefined,
-  ) {
-    workbench.setProcessDetailPid(paneId, tabId, processDetailPid);
-  }
-
-  function setProcessPage(tabId: string, processPage: WorkbenchProcessPage) {
-    workbench.setProcessPage(paneId, tabId, processPage);
-  }
-
-  function setWindowDetailId(
-    tabId: string,
-    windowDetailId: string | undefined,
-  ) {
-    workbench.setWindowDetailId(paneId, tabId, windowDetailId);
-  }
-
-  function setDesktopDisplayId(tabId: string, displayId: string | undefined) {
-    workbench.setDesktopDisplayId(paneId, tabId, displayId);
-  }
-
-  function setTabDirty(tabId: string, dirty: boolean) {
-    workbench.setTabDirty(paneId, tabId, dirty);
-  }
-
   return {
     paneId,
     pane,
     paneCount,
     active,
-    addPane,
-    addDaemonTab,
-
-    addFilesTab,
-    addProcessesTab,
-    addWindowsTab,
-    addTerminalTab,
-    removePane,
-    focusPane,
-    selectTab,
-    closeTab,
-    duplicateTab,
-    moveTab,
-    moveTabToNewPane,
-
-    setDaemonClientDetailId,
-    setDaemonClientsPageOpen,
-    setDaemonManagementPage,
-    setProcessDetailPid,
-    setProcessPage,
-    setWindowDetailId,
-    setTabDirty,
-    setDesktopDisplayId,
-    setTerminalSessionSnapshot,
-    setTerminalSessionId,
+    splitPane: (direction: "horizontal" | "vertical") =>
+      workbench.splitPane(paneId, direction),
+    removePane: () => workbench.removePane(paneId),
+    focusPane: () => workbench.focusPane(paneId),
+    closeTab: workbench.closeTab,
+    duplicateTab: (id: string) => workbench.duplicateTab(paneId, id),
   };
 });
 
+// Pane membership is mutable, tab identity is not. Keeping this model alive
+// during a move preserves in-flight callbacks and per-tab resources.
 export const workbenchTabBunja = bunja(() => {
   const tabId = requireScopeValue(
     bunja.use(WorkbenchTabIdScope),
     "Workbench tab id",
   );
-  const pane = bunja.use(workbenchPaneBunja);
-
-  const tab = createMemo(() =>
-    pane.pane()?.tabs.find((tab) => tab.id === tabId),
-  );
-  const active = createMemo(() => pane.pane()?.activeTabId === tabId);
+  const workbench = bunja.use(workbenchBunja);
+  const location = () => workbench.locations().get(tabId);
+  const tab = createMemo(() => location()?.tab);
+  const active = createMemo(() => location()?.pane.activeTabId === tabId);
   const focused = createMemo(
-    () => pane.active() && pane.pane()?.activeTabId === tabId,
+    () => active() && workbench.activePaneId() === location()?.pane.id,
   );
   const dirty = createMemo(() => Boolean(tab()?.dirty));
 
-  function selectTab() {
-    pane.selectTab(tabId);
+  function update(fn: (tab: WorkbenchTab) => WorkbenchTab) {
+    workbench.updateTab(tabId, fn);
   }
-
   function setTerminalSessionId(terminalSessionId: string | undefined) {
-    pane.setTerminalSessionId(tabId, terminalSessionId);
+    update((tab) =>
+      tab.tool === "terminal" && tab.terminalSessionId !== terminalSessionId
+        ? { ...tab, terminalSessionId }
+        : tab,
+    );
   }
-
   function setTerminalSessionSnapshot(
     snapshot: WorkbenchTerminalSessionSnapshot,
   ) {
-    pane.setTerminalSessionSnapshot(tabId, snapshot);
+    update((tab) => {
+      if (
+        tab.tool !== "terminal" ||
+        (terminalLaunchEquals(tab.terminalLaunch, snapshot.launch) &&
+          tab.terminalLastKnownCwd === snapshot.lastKnownCwd &&
+          tab.terminalLastKnownTitle === snapshot.lastKnownTitle)
+      )
+        return tab;
+      return {
+        ...tab,
+        terminalLastKnownCwd: snapshot.lastKnownCwd,
+        terminalLastKnownTitle: snapshot.lastKnownTitle,
+        terminalLaunch: snapshot.launch,
+      };
+    });
   }
-
   function setDaemonClientDetailId(daemonClientDetailId: string | undefined) {
-    pane.setDaemonClientDetailId(tabId, daemonClientDetailId);
+    update((tab) =>
+      tab.tool === "daemon" ? { ...tab, daemonClientDetailId } : tab,
+    );
   }
-
   function setDaemonClientsPageOpen(daemonClientsPageOpen: boolean) {
-    pane.setDaemonClientsPageOpen(tabId, daemonClientsPageOpen);
+    update((tab) =>
+      tab.tool === "daemon" ? { ...tab, daemonClientsPageOpen } : tab,
+    );
   }
-
   function setDaemonManagementPage(
     page: DaemonManagementPage | undefined,
     pid?: number,
   ) {
-    pane.setDaemonManagementPage(tabId, page, pid);
+    update((tab) =>
+      tab.tool === "daemon"
+        ? {
+            ...tab,
+            daemonManagementPage: page,
+            daemonClientDetailId: undefined,
+            daemonClientsPageOpen: false,
+            processDetailPid: page === "processes" ? pid : undefined,
+            processPage:
+              page === "processes" && pid !== undefined ? "detail" : undefined,
+            windowDetailId: undefined,
+          }
+        : tab,
+    );
   }
-
   function setProcessDetailPid(processDetailPid: number | undefined) {
-    pane.setProcessDetailPid(tabId, processDetailPid);
+    update((tab) =>
+      tab.tool === "processes" || tab.daemonManagementPage === "processes"
+        ? {
+            ...tab,
+            processDetailPid,
+            processPage: processDetailPid === undefined ? undefined : "detail",
+          }
+        : tab,
+    );
   }
-
   function setProcessPage(processPage: WorkbenchProcessPage) {
-    pane.setProcessPage(tabId, processPage);
+    update((tab) =>
+      (tab.tool === "processes" || tab.daemonManagementPage === "processes") &&
+      tab.processDetailPid !== undefined
+        ? { ...tab, processPage }
+        : tab,
+    );
   }
-
   function setWindowDetailId(windowDetailId: string | undefined) {
-    pane.setWindowDetailId(tabId, windowDetailId);
+    update((tab) =>
+      tab.tool === "windows" || tab.daemonManagementPage === "windows"
+        ? { ...tab, windowDetailId }
+        : tab,
+    );
   }
-
   function setDesktopDisplayId(displayId: string | undefined) {
-    pane.setDesktopDisplayId(tabId, displayId);
+    update((tab) =>
+      tab.tool === "desktop"
+        ? {
+            ...tab,
+            desktopDisplayId: displayId,
+            title: displayTitle(displayId),
+          }
+        : tab,
+    );
   }
-
   function setDirty(dirty: boolean) {
-    pane.setTabDirty(tabId, dirty);
+    update((tab) =>
+      Boolean(tab.dirty) === dirty
+        ? tab
+        : { ...tab, dirty: dirty || undefined },
+    );
   }
-
   return {
-    paneId: pane.paneId,
     tabId,
     tab,
     active,
-    dirty,
     focused,
-    selectTab,
-
+    dirty,
+    paneId: () => location()?.pane.id,
+    selectTab: () => workbench.selectTab(tabId),
+    openRelatedTab: (request: NewTab) =>
+      workbench.openRelatedTab(tabId, request),
     setDaemonClientDetailId,
     setDaemonClientsPageOpen,
     setDaemonManagementPage,
@@ -1082,8 +770,54 @@ export const workbenchTabBunja = bunja(() => {
   };
 });
 
-function workbenchStorageKey(machineId: string | undefined): string {
-  return `rieul.workbench.${machineId ?? "none"}.v1`;
+function findTab(panes: WorkbenchPane[], id: string) {
+  for (const pane of panes) {
+    const tab = pane.tabs.find((tab) => tab.id === id);
+    if (tab) return { pane, tab };
+  }
+}
+
+function withActiveTab(
+  state: WorkbenchState,
+  paneId: string,
+  tabId: string,
+): WorkbenchState {
+  return {
+    ...state,
+    activePaneId: paneId,
+    panes: state.panes.map((pane) =>
+      pane.id === paneId ? activatePaneTab(pane, tabId) : pane,
+    ),
+  };
+}
+
+function withoutTabs(
+  state: WorkbenchState,
+  remove: (tab: WorkbenchTab) => boolean,
+): WorkbenchState {
+  let changed = false;
+  const panes = state.panes.flatMap((pane) => {
+    const tabs = pane.tabs.filter((tab) => !remove(tab));
+    if (tabs.length === pane.tabs.length) return [pane];
+    changed = true;
+    if (!tabs.length) return [];
+    const activeTabId = tabs.some((t) => t.id === pane.activeTabId)
+      ? pane.activeTabId
+      : fallbackActiveTabId(activeTabFromPane(pane), tabs);
+    return [normalizePaneTabHistory({ ...pane, tabs, activeTabId })];
+  });
+  if (!changed) return state;
+  if (!panes.length) {
+    const id = activePaneFromState(state)!.id;
+    panes.push({ id, tabs: [], activeTabId: "" });
+  }
+  return {
+    layout: pruneStaleLayoutLeaves(state.layout, panes),
+    activePaneId: panes.some((pane) => pane.id === state.activePaneId)
+      ? state.activePaneId
+      : panes[0].id,
+    panes,
+  };
 }
 
 function requireScopeValue(value: string | undefined, name: string): string {
@@ -1204,13 +938,79 @@ function insertTab(
   return [...tabs.slice(0, insertIndex), tab, ...tabs.slice(insertIndex)];
 }
 
-function createFilesTab(config: WorkbenchFilesTabConfig = {}): WorkbenchTab {
-  const filesView = config.filesView ?? "home";
-  return {
-    ...createWorkbenchTab("files"),
-    filesView,
-    title: titleForFilesView(filesView),
-  };
+function displayTitle(id?: string) {
+  return id === undefined ? "Screen" : `Display ${id}`;
+}
+
+function createTab(machineId: string, request: NewTab): WorkbenchTab {
+  const base = { machineId, id: `${request.tool}-${crypto.randomUUID()}` };
+  switch (request.tool) {
+    case "files": {
+      const filesView = request.filesView ?? "home";
+      return {
+        ...base,
+        tool: "files",
+        filesView,
+        title: titleForFilesView(filesView),
+      };
+    }
+    case "apps":
+      return { ...base, tool: "apps", title: "Apps" };
+    case "daemon":
+      return { ...base, tool: "daemon", title: "Daemon" };
+    case "desktop":
+      return {
+        ...base,
+        tool: "desktop",
+        desktopDisplayId: request.displayId,
+        title: displayTitle(request.displayId),
+      };
+    case "processes":
+      return {
+        ...base,
+        tool: "daemon",
+        title: request.title ?? "Processes",
+        daemonManagementPage: "processes",
+        processDetailPid: request.processDetailPid,
+        processPage:
+          request.processDetailPid === undefined
+            ? undefined
+            : (request.processPage ?? "detail"),
+      };
+    case "windows":
+      return {
+        ...base,
+        tool: "daemon",
+        title: request.title ?? "Windows",
+        daemonManagementPage: "windows",
+        windowDetailId: request.windowDetailId,
+      };
+    case "terminal":
+      return {
+        ...base,
+        tool: "terminal",
+        title: request.title ?? "Terminal",
+        terminalLastKnownCwd: request.cwd,
+        terminalLastKnownTitle: request.terminalTitle ?? request.title,
+        terminalLaunch: cloneTerminalLaunch(request.launch),
+        terminalSessionId: request.terminalSessionId,
+      };
+    case "execute": {
+      const { launch, title } = request;
+      return {
+        ...base,
+        tool: "execute",
+        title,
+        executePath: launch.exe,
+        executeArgs: [...launch.args],
+        executeCwd: launch.cwd,
+        executePackageFullName: launch.packageContext?.packageFullName,
+        executePackageSearchPaths: launch.packageContext
+          ? [...launch.packageContext.searchPaths]
+          : undefined,
+      };
+    }
+  }
 }
 
 function titleForFilesView(filesView: WorkbenchFilesView): string {
@@ -1224,124 +1024,12 @@ function titleForFilesView(filesView: WorkbenchFilesView): string {
   }
 }
 
-function createProcessesTab(
-  config: WorkbenchProcessesTabConfig = {},
-): WorkbenchTab {
-  return {
-    id: `processes-${crypto.randomUUID()}`,
-    processDetailPid: config.processDetailPid,
-    processPage:
-      config.processDetailPid === undefined
-        ? undefined
-        : (config.processPage ?? "detail"),
-    title: config.title ?? "Processes",
-    tool: "daemon",
-    daemonManagementPage: "processes",
-  };
-}
-
-function createWindowsTab(
-  config: WorkbenchWindowsTabConfig = {},
-): WorkbenchTab {
-  return {
-    id: `windows-${crypto.randomUUID()}`,
-    title: config.title ?? "Windows",
-    tool: "daemon",
-    daemonManagementPage: "windows",
-    windowDetailId: config.windowDetailId,
-  };
-}
-
-function createTerminalTab(config: WorkbenchTerminalTabConfig): WorkbenchTab {
-  return {
-    id: `terminal-${crypto.randomUUID()}`,
-    title: config.title ?? "Terminal",
-    tool: "terminal",
-    terminalLastKnownCwd: config.cwd,
-    terminalLastKnownTitle: config.terminalTitle ?? config.title,
-    terminalLaunch: config.launch,
-    terminalSessionId: config.terminalSessionId,
-  };
-}
-
-function createWorkbenchTab(tool: WorkbenchTool): WorkbenchTab {
-  return {
-    id: `${tool}-${crypto.randomUUID()}`,
-    title: titleForTool(tool),
-    tool,
-    ...(tool === "files" ? { filesView: "home" as const } : {}),
-  };
-}
-
-function titleForTool(tool: WorkbenchTool): string {
-  switch (tool) {
-    case "apps":
-      return "Apps";
-    case "desktop":
-      return "Screen";
-    case "daemon":
-      return "Daemon";
-    case "execute":
-      return "Execute";
-    case "files":
-      return "Files";
-    case "processes":
-      return "Processes";
-    case "terminal":
-      return "Terminal";
-    case "windows":
-      return "Windows";
-  }
-}
-
-function openToolTabInActivePane(
-  state: WorkbenchState,
-  tool: WorkbenchTool,
-): WorkbenchState {
-  const activePaneId = activePaneFromState(state)?.id;
-  if (!activePaneId) return state;
-
-  let opened = false;
-  const panes = state.panes.map((pane) => {
-    if (pane.id !== activePaneId) return pane;
-
-    const existingTab = pane.tabs.find(
-      (tab) =>
-        tab.tool === tool &&
-        (tool !== "desktop" || tab.desktopDisplayId === undefined),
-    );
-    if (existingTab) {
-      opened = true;
-      return activatePaneTab(pane, existingTab.id);
-    }
-
-    const tab = createWorkbenchTab(tool);
-    opened = true;
-    return activatePaneTab({ ...pane, tabs: [...pane.tabs, tab] }, tab.id);
-  });
-
-  if (!opened) return state;
-  return {
-    ...state,
-    activePaneId,
-    panes,
-  };
-}
-
-function openTabInActivePane(
-  state: WorkbenchState,
-  tab: WorkbenchTab,
-): WorkbenchState {
-  const activePaneId = activePaneFromState(state)?.id;
-  if (!activePaneId) return state;
-  return openTabInPane(state, activePaneId, tab);
-}
-
 function openTabInPane(
   state: WorkbenchState,
   paneId: string,
   tab: WorkbenchTab,
 ): WorkbenchState {
+  if (!state.panes.some((pane) => pane.id === paneId)) return state;
   return {
     ...state,
     activePaneId: paneId,
@@ -1368,9 +1056,10 @@ function activeTabFromPane(
 
 function cloneWorkbenchTab(tab: WorkbenchTab): WorkbenchTab {
   if (tab.tool === "terminal") {
-    return createTerminalTab({
+    return createTab(tab.machineId, {
+      tool: "terminal",
       cwd: tab.terminalLastKnownCwd,
-      launch: cloneTerminalLaunch(tab.terminalLaunch),
+      launch: tab.terminalLaunch,
       terminalTitle: tab.terminalLastKnownTitle,
       title: tab.title,
     });
@@ -1383,14 +1072,14 @@ function cloneWorkbenchTab(tab: WorkbenchTab): WorkbenchTab {
   };
 }
 
-function copyTabState(
-  machineId: string | undefined,
-  sourceTab: WorkbenchTab,
-  targetTab: WorkbenchTab,
-) {
+function copyTabState(sourceTab: WorkbenchTab, targetTab: WorkbenchTab) {
   if (sourceTab.tool === "files" && targetTab.tool === "files") {
-    copyExplorerNavigationState(machineId, sourceTab.id, targetTab.id);
-    copyFileViewerState(machineId, sourceTab.id, targetTab.id);
+    copyExplorerNavigationState(
+      sourceTab.machineId,
+      sourceTab.id,
+      targetTab.id,
+    );
+    copyFileViewerState(sourceTab.machineId, sourceTab.id, targetTab.id);
   }
 }
 

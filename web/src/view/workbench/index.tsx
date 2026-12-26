@@ -1,6 +1,6 @@
 import { style, theme } from "../../zyzz.config.ts";
 import type { ParentProps } from "solid-js";
-import { bunja } from "bunja";
+import { MachineIcon } from "../machine-icon.tsx";
 import { createMemo } from "solid-js";
 
 import { useBunja } from "bunja/solid";
@@ -11,118 +11,110 @@ import { MachineAddFormContainer } from "../machine-panel/index.tsx";
 import { WorkbenchPaneLayout } from "./pane-layout/index.tsx";
 import { className } from "../class-name.ts";
 
-const workbenchRegionBunja = bunja(() => {
-  const { machines, selected } = bunja.use(machineStoreBunja);
-  const hasMachines = createMemo(() => machines().length > 0);
-  return {
-    hasMachines,
-    selected,
-  };
-});
 export function WorkbenchRegion() {
-  const _model = useBunja(workbenchRegionBunja);
+  const store = useBunja(machineStoreBunja);
   const workbench = useBunja(workbenchBunja);
-  const hasMachines = () => _model().hasMachines();
-  const selected = () => _model().selected();
+  const hasMachines = createMemo(() => store().machines().length > 0);
   const emptyWorkspace = createMemo(
     () =>
-      Boolean(selected()) &&
+      hasMachines() &&
       workbench()
         .panes()
         .every((pane) => pane.tabs.length === 0),
   );
   return (
-    <>
-      {(() => {
-        return (
-          <section
-            class={className(
-              styles.workbench({ className: "workbench" }).class,
-              !hasMachines() && styles.section().class,
-            )}
-            data-empty-workspace={emptyWorkspace() ? "" : undefined}
-          >
-            <MobileWorkbenchHeader
-              machineName={selected()?.name ?? "No machine"}
-            />
-            {hasMachines() ? (
-              <>
-                {emptyWorkspace() ? (
-                  <div class="workbench-opening" aria-hidden="true" />
-                ) : null}
-                <WorkbenchPaneLayout />
-              </>
-            ) : (
-              <InlineMachineSetup>
-                <MachineAddFormContainer showCancel={false} />
-              </InlineMachineSetup>
-            )}
-          </section>
-        );
-      })()}
-    </>
+    <section
+      class={className(
+        styles.workbench({ className: "workbench" }).class,
+        !hasMachines() && styles.section().class,
+      )}
+      data-empty-workspace={emptyWorkspace() ? "" : undefined}
+    >
+      <MobileWorkbenchHeader />
+      {hasMachines() ? (
+        <>
+          {emptyWorkspace() ? (
+            <div class="workbench-opening" aria-hidden="true" />
+          ) : null}
+          <WorkbenchPaneLayout />
+        </>
+      ) : (
+        <InlineMachineSetup>
+          <MachineAddFormContainer showCancel={false} />
+        </InlineMachineSetup>
+      )}
+    </section>
   );
 }
-function MobileWorkbenchHeader(props: { machineName: string }) {
+
+function MobileWorkbenchHeader() {
+  const store = useBunja(machineStoreBunja);
+  const workbench = useBunja(workbenchBunja);
+  const machineId = () => workbench().activeTab()?.machineId;
+  const machine = () =>
+    store()
+      .machines()
+      .find((m) => m.id === machineId());
   let swipeStart: { pointerId: number; x: number; y: number } | undefined;
 
   return (
-    <>
-      {(() => {
-        return (
-          <header
-            {...styles.mobileWorkbenchHeader({
-              className: "workbench-mobile-header",
-            })}
-            onPointerDown={(event) => {
-              if (event.pointerType !== "touch" || !event.isPrimary) return;
-              swipeStart = {
-                pointerId: event.pointerId,
-                x: event.clientX,
-                y: event.clientY,
-              };
-            }}
-            onPointerUp={(event) => {
-              if (swipeStart?.pointerId !== event.pointerId) return;
-              const horizontal = event.clientX - swipeStart.x;
-              const vertical = Math.abs(event.clientY - swipeStart.y);
-              swipeStart = undefined;
-              if (horizontal >= 64 && horizontal > vertical) {
-                showMobileRail(event.currentTarget);
-              }
-            }}
-            onPointerCancel={(event) => {
-              if (swipeStart?.pointerId === event.pointerId) {
-                swipeStart = undefined;
-              }
-            }}
-          >
-            <button
-              type="button"
-              {...styles.mobileBackButton()}
-              data-mobile-workbench-back=""
-              onClick={(event) => showMobileRail(event.currentTarget)}
-              aria-label="Back to app rail"
-              title="Back"
-            >
-              <ChevronLeft size={20} strokeWidth={2.2} />
-            </button>
-            <div {...styles.mobileMachineTitle()}>{props.machineName}</div>
-          </header>
-        );
-      })()}
-    </>
+    <header
+      {...styles.mobileWorkbenchHeader({
+        className: "workbench-mobile-header",
+      })}
+      onPointerDown={(event) => {
+        if (event.pointerType !== "touch" || !event.isPrimary) return;
+        swipeStart = {
+          pointerId: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+        };
+      }}
+      onPointerUp={(event) => {
+        if (swipeStart?.pointerId !== event.pointerId) return;
+        const horizontal = event.clientX - swipeStart.x;
+        const vertical = Math.abs(event.clientY - swipeStart.y);
+        swipeStart = undefined;
+        if (horizontal >= 64 && horizontal > vertical) {
+          showMobileRail(event.currentTarget, machineId());
+        }
+      }}
+      onPointerCancel={(event) => {
+        if (swipeStart?.pointerId === event.pointerId) {
+          swipeStart = undefined;
+        }
+      }}
+    >
+      <button
+        type="button"
+        {...styles.mobileBackButton()}
+        data-mobile-workbench-back=""
+        onClick={(event) => showMobileRail(event.currentTarget, machineId())}
+        aria-label="Back to app rail"
+        title="Back"
+      >
+        <ChevronLeft size={20} strokeWidth={2.2} />
+      </button>
+      {machine() ? <MachineIcon machine={machine()} size={16} /> : null}
+      <div {...styles.mobileMachineTitle()}>
+        {machine()?.name ?? (machineId() ? "Machine unavailable" : "Rieul")}
+      </div>
+    </header>
   );
 }
-function showMobileRail(origin: HTMLElement) {
+function showMobileRail(origin: HTMLElement, machineId?: string) {
   const shell = origin.closest<HTMLElement>(".app-shell");
   if (!shell) return;
   const rail = shell.querySelector(".app-rail");
   const focusTarget =
-    rail?.querySelector<HTMLElement>(
-      '[data-machine-id][aria-current="true"]',
-    ) ?? rail?.querySelector<HTMLElement>('button[aria-label="Add machine"]');
+    (machineId
+      ? rail?.querySelector<HTMLElement>(
+          '[data-machine-id="' + CSS.escape(machineId) + '"]',
+        )
+      : undefined) ??
+    rail?.querySelector<HTMLElement>('button[aria-label="Add machine"]');
   focusTarget?.focus({ preventScroll: true });
+  focusTarget?.scrollIntoView({ block: "nearest", inline: "nearest" });
   shell.scrollTo({
     left: 0,
     behavior: "smooth",

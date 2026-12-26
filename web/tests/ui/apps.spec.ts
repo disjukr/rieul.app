@@ -293,9 +293,7 @@ test("restores Apps launch package paths returned by ResolveAppLaunch", async ({
   const output = page.getByLabel("Program output");
   const packagePaths = () =>
     page.evaluate(() => {
-      const stored = JSON.parse(
-        localStorage.getItem("rieul.workbench.fixture.v1")!,
-      );
+      const stored = JSON.parse(localStorage.getItem("rieul.workbench.v2")!);
       return stored.panes.flatMap(
         (pane: { tabs: { executePackageSearchPaths?: string[] }[] }) =>
           pane.tabs.flatMap(
@@ -319,7 +317,7 @@ test("restores Apps launch package paths returned by ResolveAppLaunch", async ({
   // Another window saves a new title and the same launch arguments.
   const updateTab = (change: { title?: string; executeArgs?: string[] }) =>
     page.evaluate((update) => {
-      const key = "rieul.workbench.fixture.v1";
+      const key = "rieul.workbench.v2";
       const state = JSON.parse(localStorage.getItem(key)!);
       const tabs = state.panes.flatMap(
         (pane: { tabs: unknown[] }) => pane.tabs,

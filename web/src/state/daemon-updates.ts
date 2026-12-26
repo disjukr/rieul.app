@@ -149,24 +149,27 @@ export const daemonUpdatesBunja = bunja(() => {
     active = true;
     const dispose = runWithOwner(owner, () =>
       createRoot((dispose) => {
-        createEffect(rpc.daemonInfo, () => {
-          generation++;
-          subscription?.abort();
-          clearTimeout(retry);
-          retiredEpochs.clear();
-          requestPending = false;
-          setSessionEpoch(generation);
-          setStatus(undefined);
-          setChecking(false);
-          setBusy(false);
-          setCommandMessage(undefined);
-          setSubscriptionMessage(undefined);
-          if (supported()) void subscribe(generation);
-          else if (rpc.daemonInfo().phase === "ready")
-            setCommandMessage(
-              "Update management requires a newer daemon. Upgrade the daemon to use this client.",
-            );
-        });
+        createEffect(
+          () => ({ info: rpc.daemonInfo(), canSubscribe: supported() }),
+          ({ info, canSubscribe }) => {
+            generation++;
+            subscription?.abort();
+            clearTimeout(retry);
+            retiredEpochs.clear();
+            requestPending = false;
+            setSessionEpoch(generation);
+            setStatus(undefined);
+            setChecking(false);
+            setBusy(false);
+            setCommandMessage(undefined);
+            setSubscriptionMessage(undefined);
+            if (canSubscribe) void subscribe(generation);
+            else if (info.phase === "ready")
+              setCommandMessage(
+                "Update management requires a newer daemon. Upgrade the daemon to use this client.",
+              );
+          },
+        );
         return dispose;
       }),
     );

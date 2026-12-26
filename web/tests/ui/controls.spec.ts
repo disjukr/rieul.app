@@ -85,6 +85,7 @@ test("tooltip describes its actual focused trigger and restores existing ARIA de
     name: "Tooltip trigger",
     exact: true,
   });
+  await page.bringToFront();
   await trigger.focus();
   const tooltip = page.getByRole("tooltip");
   await expect(tooltip).toHaveText("Fixture tooltip");

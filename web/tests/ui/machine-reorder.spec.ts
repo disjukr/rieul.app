@@ -46,14 +46,23 @@ async function center(locator: Locator) {
   return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
 }
 
-test("mouse hold reorders without selecting; keyboard and context menu remain usable", async ({
+test("mouse hold reorders without toggling a machine; keyboard and context menu remain usable", async ({
   page,
 }) => {
   await page.goto("/");
-  const mac = machines(page).getByRole("button", { name: names[0] });
-  const win = machines(page).getByRole("button", { name: names[1] });
-  const linux = machines(page).getByRole("button", { name: names[2] });
-  await expect(mac).toHaveAttribute("aria-current", "true");
+  const mac = machines(page).getByRole("button", {
+    name: names[0],
+    exact: true,
+  });
+  const win = machines(page).getByRole("button", {
+    name: names[1],
+    exact: true,
+  });
+  const linux = machines(page).getByRole("button", {
+    name: names[2],
+    exact: true,
+  });
+  await expect(mac).toHaveAttribute("aria-expanded", "true");
   const from = await center(win);
   const to = await center(linux);
   await page.mouse.move(from.x, from.y);
@@ -65,7 +74,7 @@ test("mouse hold reorders without selecting; keyboard and context menu remain us
   await expect
     .poll(() => ordered(page))
     .toEqual([names[0], names[2], names[1]]);
-  await expect(mac).toHaveAttribute("aria-current", "true");
+  await expect(mac).toHaveAttribute("aria-expanded", "true");
   await page.reload();
   await expect
     .poll(() => ordered(page))
@@ -89,13 +98,22 @@ test.describe("touch device", () => {
     context,
   }) => {
     await page.goto("/");
-    const mac = machines(page).getByRole("button", { name: names[0] });
-    const win = machines(page).getByRole("button", { name: names[1] });
-    const linux = machines(page).getByRole("button", { name: names[2] });
+    const mac = machines(page).getByRole("button", {
+      name: names[0],
+      exact: true,
+    });
+    const win = machines(page).getByRole("button", {
+      name: names[1],
+      exact: true,
+    });
+    const linux = machines(page).getByRole("button", {
+      name: names[2],
+      exact: true,
+    });
     await expect(mac).toBeVisible();
     const cdp = await context.newCDPSession(page);
     await win.tap();
-    await expect(win).toHaveAttribute("aria-current", "true");
+    await expect(win).toHaveAttribute("aria-expanded", "true");
     const original = await center(linux);
     const target = await center(mac);
     await cdp.send("Input.dispatchTouchEvent", {
@@ -115,7 +133,7 @@ test.describe("touch device", () => {
     await expect
       .poll(() => ordered(page))
       .toEqual([names[2], names[0], names[1]]);
-    await expect(win).toHaveAttribute("aria-current", "true");
+    await expect(win).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByText("Reconnect", { exact: true })).toHaveCount(0);
     const from = await center(win);
     await cdp.send("Input.dispatchTouchEvent", {

@@ -1,4 +1,10 @@
-import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  untrack,
+} from "solid-js";
 
 import { useBunja } from "bunja/solid";
 
@@ -7,39 +13,15 @@ import { machineStoreBunja } from "../../state/machine-store.ts";
 import { normalizeMachineUrl } from "../../state/machines.ts";
 import { AddMachineForm } from "./add-machine-form.tsx";
 import { MachineModal } from "./machine-modal.tsx";
-import { MachinePanel } from "./machine-panel.tsx";
-import { machinePanelBunja } from "./state.ts";
+import {
+  MachineIdScope,
+  MachineBaseUrlScope,
+} from "../../state/machine-scopes.ts";
+import { rpcSessionBunja } from "../../state/rpc-session.ts";
+import { workbenchBunja } from "../../state/workbench.ts";
 
 interface MachineAddFormContainerProps {
   showCancel: boolean;
-}
-
-export function MachinePanelRegion() {
-  const machinePanel = useBunja(machinePanelBunja);
-  const selected = () => machinePanel().machine();
-  const connection = () => machinePanel().connection();
-  const machinePanelCollapsed = () => machinePanel().machinePanelCollapsed();
-  const machinePanelWidth = () => machinePanel().machinePanelWidth();
-
-  return (
-    <MachinePanel
-      connection={connection()}
-      machine={selected()}
-      machinePanelCollapsed={machinePanelCollapsed()}
-      machinePanelMaxWidth={machinePanel().machinePanelMaxWidth}
-      machinePanelMinWidth={machinePanel().machinePanelMinWidth}
-      machinePanelWidth={machinePanelWidth()}
-      onOpenMachineMenu={(event, machine) =>
-        machinePanel().openMachineTitleMenu(event, machine)
-      }
-      onResizeKeyDown={(event) =>
-        machinePanel().resizeMachinePanelWithKeyboard(event)
-      }
-      onResizePointerDown={(event) =>
-        machinePanel().startMachinePanelResize(event)
-      }
-    />
-  );
 }
 
 export function MachineAddFormContainer(
@@ -94,12 +76,39 @@ export function MachineModalHost() {
   const machineStore = useBunja(machineStoreBunja);
   const machineModal = useBunja(machineModalBunja);
   const machines = () => machineStore().machines();
-  const selected = () => machineStore().selected();
+  const selected = () => machineModal().target();
+  const workbench = useBunja(workbenchBunja);
+  const targetTabs = createMemo(() => {
+    const id = selected()?.id;
+    return id
+      ? workbench()
+          .panes()
+          .flatMap((pane) => pane.tabs.filter((tab) => tab.machineId === id))
+      : [];
+  });
   const machineName = () => machineModal().machineName();
   const baseUrl = () => machineModal().baseUrl();
   const configNameDraft = () => machineModal().configNameDraft();
   const configUrlDraft = () => machineModal().configUrlDraft();
   const machineModalMode = () => machineModal().machineModalMode();
+  const pairingId = createMemo(() =>
+    machineModalMode() === "pair" ? selected()?.id : undefined,
+  );
+  const pairingUrl = createMemo(() =>
+    pairingId() ? selected()?.baseUrl : undefined,
+  );
+  const pairingRpc = useBunja(rpcSessionBunja, () => [
+    MachineIdScope.bind(pairingId()),
+    MachineBaseUrlScope.bind(pairingUrl()),
+  ]);
+  // Resolve the new scope before sending a pairing request. Multiple tabs may
+  // request the same shared dialog, but only this host starts pairing.
+  createEffect(
+    createMemo(() => (pairingId() ? pairingRpc() : undefined)),
+    (rpc) => {
+      if (rpc) untrack(machineModal).requestPairingCode(rpc);
+    },
+  );
   const machineFormError = () => machineModal().machineFormError();
   const pairingCode = () => machineModal().pairingCode();
   const pairingConfirmationCode = () =>
@@ -151,7 +160,7 @@ export function MachineModalHost() {
         (machine) => machine.baseUrl === normalizedDaemonUrl,
       );
       if (existingMachine) {
-        machineStoreSnapshot.selectMachine(existingMachine.id);
+        machineStoreSnapshot.revealMachine(existingMachine.id);
         return;
       }
       machineModalSnapshot.openAddMachineModalFromUrl(normalizedDaemonUrl);
@@ -239,7 +248,7 @@ export function MachineModalHost() {
       const expiresAtMs = pairingCodeExpiresAtUnixSnapshot! * 1_000;
       const delayMs = Math.max(0, expiresAtMs - Date.now() + 250);
       const timeout = globalThis.setTimeout(() => {
-        machineModalSnapshot.requestSelectedPairingCode();
+        machineModalSnapshot.requestPairingCode(pairingRpc());
       }, delayMs);
       return () => globalThis.clearTimeout(timeout);
     },
@@ -261,7 +270,7 @@ export function MachineModalHost() {
     event: SubmitEvent & { currentTarget: HTMLFormElement },
   ) {
     event.preventDefault();
-    await machineModal().pairSelected();
+    await machineModal().pairTarget(pairingRpc());
   }
 
   const pairingCodeExpiresInSeconds = createMemo(() =>
@@ -300,14 +309,19 @@ export function MachineModalHost() {
           onClose={() => machineModal().closeMachineModal()}
           onConfigNameChange={setConfigNameDraft}
           onConfigUrlChange={setConfigUrlDraft}
-          onDeleteSelectedMachine={() => machineModal().deleteSelectedMachine()}
+          targetTabCount={targetTabs().length}
+          dirtyTabCount={targetTabs().filter((tab) => tab.dirty).length}
+          onDeleteSelectedMachine={() => {
+            const removed = machineModal().deleteTargetMachine();
+            if (removed) workbench().removeMachineTabs(removed.id);
+          }}
           onMachineNameChange={(event) =>
             machineModal().updateMachineNameDraft(event)
           }
           onPairingCodeChange={setPairingCode}
           onPairSelected={pairSelected}
           onRequestPairingCode={() =>
-            machineModal().requestSelectedPairingCode()
+            machineModal().requestPairingCode(pairingRpc())
           }
           onSaveMachineConfig={saveMachineConfig}
         />

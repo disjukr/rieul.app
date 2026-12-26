@@ -23,6 +23,8 @@ interface MachineModalProps {
   isPairing: boolean;
   isAddingMachine: boolean;
   machineCount: number;
+  targetTabCount: number;
+  dirtyTabCount: number;
   machineFormError: string;
   machineName: string;
   machineNameInputRef: { current: HTMLInputElement | null };
@@ -97,6 +99,8 @@ interface MachineConfigFormProps {
 }
 
 interface DeleteMachineFormProps {
+  targetTabCount: number;
+  dirtyTabCount: number;
   selected: Machine;
   onClose: () => void;
   onDelete: () => void;
@@ -147,6 +151,8 @@ export function MachineModal(componentProps: MachineModalProps) {
         />
       ) : componentProps.mode === "delete" && componentProps.selected ? (
         <DeleteMachineForm
+          targetTabCount={componentProps.targetTabCount}
+          dirtyTabCount={componentProps.dirtyTabCount}
           selected={componentProps.selected}
           onClose={() => componentProps.onClose()}
           onDelete={() => componentProps.onDeleteSelectedMachine()}
@@ -371,6 +377,12 @@ function DeleteMachineForm(componentProps: DeleteMachineFormProps) {
       </div>
       <p {...styles.modalWarning()}>
         This removes the machine from this browser.
+        {componentProps.targetTabCount > 0
+          ? ` It will close ${componentProps.targetTabCount} open tab${componentProps.targetTabCount === 1 ? "" : "s"} and detach any running terminals.`
+          : ""}
+        {componentProps.dirtyTabCount > 0
+          ? ` Unsaved changes in ${componentProps.dirtyTabCount} tab${componentProps.dirtyTabCount === 1 ? "" : "s"} will be lost.`
+          : ""}
       </p>
       <div {...styles.modalActions()}>
         <Button onClick={() => componentProps.onClose()}>Cancel</Button>

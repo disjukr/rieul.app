@@ -29,13 +29,14 @@ export const desktopDisplaysBunja = bunja(() => {
   let request: Promise<void> | undefined;
   let requestInfo: DaemonInfoState | undefined;
   const owner = getOwner();
+  const empty: DesktopDisplay[] = [];
   const displays = createMemo(() => {
     const info = rpc.daemonInfo();
-    if (info.phase !== "ready") return [];
+    if (info.phase !== "ready") return empty;
     return (
       snapshots()
         .filter((s) => s.info === info)
-        .sort((a, b) => b.revision - a.revision)[0]?.displays ?? []
+        .sort((a, b) => b.revision - a.revision)[0]?.displays ?? empty
     );
   });
   function publish(source: symbol, values: DesktopDisplay[]) {
@@ -98,7 +99,7 @@ export const desktopDisplaysBunja = bunja(() => {
           () => rpc.daemonInfo(),
           (info) => {
             ++revision;
-            setSnapshots([]);
+            setSnapshots((current) => (current.length ? [] : current));
             void refreshFor(info);
           },
         );

@@ -2,34 +2,43 @@ import { style, theme } from "../../../zyzz.config.ts";
 import type { WorkbenchTab } from "../../../state/workbench.ts";
 import type { TabSplitDropSide, WorkbenchTabDropTarget } from "./tab-drag.ts";
 import { ModalDialog } from "../../ui/dialog.tsx";
-import { createSignal, createMemo, createEffect, For } from "solid-js";
+import {
+  onCleanup,
+  untrack,
+  createSignal,
+  createMemo,
+  createEffect,
+  createUniqueId,
+  For,
+} from "solid-js";
 import { WorkbenchTabIdContext } from "../../../state/workbench-context.ts";
 
 import { useBunja } from "bunja/solid";
-import { layoutReducer } from "../../../state/layout.ts";
+import type { JSX } from "@solidjs/web";
+import { MachineProvider } from "../../../state/machine.tsx";
+import { NewTabMenu } from "./new-tab-menu.tsx";
 import {
+  ArrowUpRight,
   Columns2,
   Copy,
-  Folder,
   GripVertical,
-  Info,
   MoreHorizontal,
   Plus,
   Rows2,
-  Terminal,
   Unlink,
   X,
 } from "../../../solid/icons.tsx";
 import { closeTerminalSession } from "../../../protocol/generated/client.ts";
+import { MachineIcon } from "../../machine-icon.tsx";
 import { machineStoreBunja } from "../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../state/rpc-session.ts";
-import { terminalShellsBunja } from "../../../state/terminal-shells.ts";
 import {
   workbenchBunja,
   workbenchPaneBunja,
+  workbenchTabBunja,
 } from "../../../state/workbench.ts";
 import { WorkbenchToolContent } from "../tool/index.tsx";
-import { WorkbenchTabItem } from "./tab-item.tsx";
+import { PaneTargetLabel, WorkbenchTabItem } from "./tab-item.tsx";
 import { className } from "../../class-name.ts";
 import { Button } from "../../ui/button.tsx";
 import {
@@ -40,6 +49,8 @@ import {
 } from "../../ui/floating-menu.tsx";
 interface WorkbenchPaneViewProps {
   canSplit: boolean;
+  pageForTab: (id: string) => JSX.Element;
+  closeTerminalSessions: (tabs: WorkbenchTab[]) => void;
   draggingTabId?: string;
   nodeId: string;
   tabDropTarget?: WorkbenchTabDropTarget;
@@ -63,45 +74,15 @@ interface TabContextMenuState {
   y: number;
 }
 
-const tabContextMenuWidth = 168;
+const tabContextMenuWidth = 212;
 
 export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
-  const machineStore = useBunja(machineStoreBunja);
-  const rpcSession = useBunja(rpcSessionBunja);
-  const terminalShellsState = useBunja(terminalShellsBunja);
   const workbench = useBunja(workbenchBunja);
+  const machines = useBunja(machineStoreBunja);
   const paneState = useBunja(workbenchPaneBunja);
-  const machine = () => machineStore().selected();
-  const defaultShell = () => terminalShellsState().defaultShell();
-  const panes = () => workbench().panes();
   const pane = () => paneState().pane();
   const paneCount = () => paneState().paneCount();
   const active = () => paneState().active();
-  const layout = () => workbench().layout();
-  function removeLayoutPane(nodeId: string) {
-    workbench().setLayout(
-      layoutReducer(layout(), {
-        type: "REMOVE_PANE",
-        nodeId,
-      }),
-    );
-  }
-  function split(
-    nodeId: string,
-    direction: SplitDirection,
-    paneId: string,
-    position: "before" | "after",
-  ) {
-    workbench().setLayout(
-      layoutReducer(layout(), {
-        type: "SPLIT",
-        nodeId,
-        direction,
-        paneId,
-        position,
-      }),
-    );
-  }
   const [paneCreateMenuOpen, setPaneCreateMenuOpen] = createSignal(false);
   const [paneOverflowMenuOpen, setPaneOverflowMenuOpen] = createSignal(false);
   const [pendingCloseRequest, setPendingCloseRequest] = createSignal<
@@ -138,38 +119,26 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
     tabContextMenuRef,
     () => setTabContextMenu(undefined),
   );
+  function revealActiveTab(behavior: ScrollBehavior) {
+    const strip = tabsRef.current;
+    const tab = strip?.querySelector<HTMLElement>(".workbench-tab.active");
+    if (!strip || !tab || !strip.clientWidth) return;
+    const left = tab.offsetLeft;
+    const right = left + tab.offsetWidth;
+    if (left < strip.scrollLeft || tab.offsetWidth >= strip.clientWidth) {
+      strip.scrollTo({ left, behavior });
+    } else if (right > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollTo({
+        left: Math.min(left, right - strip.clientWidth + 4),
+        behavior,
+      });
+    }
+  }
   createEffect(
     createMemo(() => [pane()?.activeTabId, pane()?.tabs.length] as const, {
-      equals: (a, b) =>
-        a.length === b.length &&
-        a.every((value, index) => Object.is(value, b[index])),
+      equals: (a, b) => a[0] === b[0] && a[1] === b[1],
     }),
-    ([snapshotPaneActiveTabId, ,]) => {
-      const tabScroller = tabsRef.current;
-      if (!snapshotPaneActiveTabId || !tabScroller) return;
-      const activeTab = tabScroller.querySelector<HTMLElement>(
-        ".workbench-tab.active",
-      );
-      if (!activeTab) return;
-      const gap = 4;
-      const visibleLeft = tabScroller.scrollLeft;
-      const visibleRight = tabScroller.scrollLeft + tabScroller.clientWidth;
-      const tabLeft = activeTab.offsetLeft;
-      const tabRight = activeTab.offsetLeft + activeTab.offsetWidth;
-      if (tabLeft < visibleLeft) {
-        tabScroller.scrollTo({
-          left: tabLeft,
-          behavior: "smooth",
-        });
-        return;
-      }
-      if (tabRight > visibleRight) {
-        tabScroller.scrollTo({
-          left: tabRight - tabScroller.clientWidth + gap,
-          behavior: "smooth",
-        });
-      }
-    },
+    () => revealActiveTab("smooth"),
   );
   createEffect(
     createMemo(() => [] as const, {
@@ -190,11 +159,14 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
       const rect = element.getBoundingClientRect();
       updateSplitDirection(rect.width, rect.height);
       const resizeObserver = new ResizeObserver((entries) => {
-        const entry = entries[0];
-        if (!entry) return;
-        updateSplitDirection(entry.contentRect.width, entry.contentRect.height);
+        for (const { target, contentRect } of entries) {
+          if (target === element)
+            updateSplitDirection(contentRect.width, contentRect.height);
+          else revealActiveTab("instant");
+        }
       });
       resizeObserver.observe(element);
+      if (tabsRef.current) resizeObserver.observe(tabsRef.current);
       return () => resizeObserver.disconnect();
     },
   );
@@ -202,8 +174,7 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
     if (!props.canSplit) return;
     setPaneCreateMenuOpen(false);
     setPaneOverflowMenuOpen(false);
-    const newPaneId = paneState().addPane();
-    split(props.nodeId, direction, newPaneId, "after");
+    paneState().splitPane(direction);
   }
   createEffect(
     createMemo(() => [pendingCloseRequest()] as const, {
@@ -235,8 +206,7 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
   function performClosePane() {
     if (!canClosePane()) return;
     setPaneOverflowMenuOpen(false);
-    if (pane()) closeTerminalSessions(pane()!.tabs);
-    removeLayoutPane(props.nodeId);
+    if (pane()) props.closeTerminalSessions(pane()!.tabs);
     paneState().removePane();
   }
   function requestCloseWorkbenchTab(tabId: string) {
@@ -259,26 +229,12 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
     if (!pane()) return;
     const closingTab = pane()!.tabs.find((tab) => tab.id === tabId);
     if (!closingTab) return;
-    if (pane()!.tabs.length === 1 && canClosePane()) {
-      performClosePane();
-      return;
-    }
-    closeTerminalSessions([closingTab]);
+    props.closeTerminalSessions([closingTab]);
     paneState().closeTab(tabId);
   }
   function detachTerminalTab(tabId: string) {
     setTabContextMenu(undefined);
     setPaneOverflowMenuOpen(false);
-    if (!pane()) return;
-    if (pane()!.tabs.length > 1) {
-      paneState().closeTab(tabId);
-      return;
-    }
-    if (canClosePane()) {
-      removeLayoutPane(props.nodeId);
-      paneState().removePane();
-      return;
-    }
     paneState().closeTab(tabId);
   }
   function duplicateWorkbenchTab(tabId: string) {
@@ -289,7 +245,7 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
   function openTabContextMenu(tab: WorkbenchTab, event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
-    paneState().selectTab(tab.id);
+    workbench().selectTab(tab.id);
     const position = tabContextMenuPosition(
       event.clientX,
       event.clientY,
@@ -312,62 +268,116 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
     }
     performClosePane();
   }
-  function closeTerminalSessions(tabs: WorkbenchTab[]) {
-    if (!machine()) return;
-    const closingTabIds = new Set(tabs.map((tab) => tab.id));
-    const remainingTerminalSessionIds = new Set(
-      panes()
-        .flatMap((pane) => pane.tabs)
-        .filter((tab) => !closingTabIds.has(tab.id))
-        .flatMap((tab) =>
-          tab.tool === "terminal" && tab.terminalSessionId
-            ? [tab.terminalSessionId]
-            : [],
-        ),
+  // Focusing the opener synchronously after a move or split would activate
+  // its old pane via focusin, overriding the destination of the command.
+  function restorePaneFocus(previous: HTMLElement) {
+    const root = paneRef.current?.closest(".workbench-pane-root");
+    queueMicrotask(() => {
+      if (document.activeElement !== document.body) return;
+      const activePane = root?.querySelector(".workbench-pane.active");
+      if (activePane?.contains(previous))
+        previous.focus({ preventScroll: true });
+      else
+        activePane
+          ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+          ?.focus({ preventScroll: true });
+    });
+  }
+  function moveTab(tabId: string, destination?: string) {
+    setTabContextMenu(undefined);
+    setPaneOverflowMenuOpen(false);
+    const id = paneState().paneId;
+    if (destination)
+      workbench().moveTab(id, tabId, destination, undefined, "end");
+    else workbench().moveTabToNewPane(id, tabId, id, "right");
+  }
+  function machineName(id: string) {
+    return (
+      machines()
+        .machines()
+        .find((machine) => machine.id === id)?.name ?? id
     );
-    const closingTerminalSessionIds = new Set<string>();
-    for (const tab of tabs) {
-      if (tab.tool !== "terminal" || !tab.terminalSessionId) continue;
-      if (remainingTerminalSessionIds.has(tab.terminalSessionId)) continue;
-      closingTerminalSessionIds.add(tab.terminalSessionId);
-    }
-    for (const terminalSessionId of closingTerminalSessionIds) {
-      void (async () => {
-        const transport = await rpcSession().webTransport();
-        await closeTerminalSession(transport, {
-          terminalSessionId,
-        });
-      })().catch(() => {
-        // Closing a tab should not be blocked by a stale connection or session.
-      });
-    }
   }
-  function openFilesTab() {
-    paneState().addFilesTab();
-    setPaneCreateMenuOpen(false);
-    setPaneOverflowMenuOpen(false);
-  }
-  function openDaemonTab() {
-    paneState().addDaemonTab();
-    setPaneCreateMenuOpen(false);
-    setPaneOverflowMenuOpen(false);
-  }
-  function openTerminalTab() {
-    const shell = defaultShell();
-    paneState().addTerminalTab(
-      shell
-        ? {
-            launch: {
-              command: shell.command,
-              args: shell.args,
-            },
-            title: shell.name,
-          }
-        : {},
+  function TabActions(action: { tab: WorkbenchTab; context?: boolean }) {
+    const owner = () =>
+      machines()
+        .machines()
+        .find((machine) => machine.id === action.tab.machineId);
+    return (
+      <>
+        <div {...styles.target()}>
+          <MachineIcon machine={owner()} size={14} />
+          <span {...styles.targetName()}>
+            {owner()?.name ?? "Machine unavailable"}
+          </span>
+        </div>
+        <FloatingMenuItem onClick={() => duplicateWorkbenchTab(action.tab.id)}>
+          <Copy size={14} />
+          Duplicate
+        </FloatingMenuItem>
+        <For
+          each={workbench()
+            .panes()
+            .map((p) => p.id)}
+        >
+          {(id, index) => {
+            const descriptionId = createUniqueId();
+            return (
+              <>
+                {id !== paneState().paneId ? (
+                  <FloatingMenuItem
+                    className={styles.destination().class}
+                    onClick={() => moveTab(action.tab.id, id)}
+                    aria-label={"Move to pane " + (index() + 1)}
+                    aria-describedby={descriptionId}
+                  >
+                    <ArrowUpRight size={14} />
+                    <span {...styles.targetName()}>
+                      Move to pane {index() + 1}
+                      <small id={descriptionId} {...styles.destinationDetail()}>
+                        <PaneTargetLabel paneId={id} />
+                      </small>
+                    </span>
+                  </FloatingMenuItem>
+                ) : null}
+              </>
+            );
+          }}
+        </For>
+        {(pane()?.tabs.length ?? 0) > 1 ? (
+          <FloatingMenuItem onClick={() => moveTab(action.tab.id)}>
+            <Columns2 size={14} />
+            Move to new pane
+          </FloatingMenuItem>
+        ) : null}
+        {action.tab.tool === "terminal" ? (
+          <FloatingMenuItem
+            onClick={() => detachTerminalTab(action.tab.id)}
+            title="Keep this session running on the machine"
+          >
+            <Unlink size={14} />
+            Detach
+          </FloatingMenuItem>
+        ) : null}
+        <FloatingMenuItem
+          tone={action.tab.dirty ? "danger" : "neutral"}
+          onClick={() => requestCloseWorkbenchTab(action.tab.id)}
+        >
+          <X size={14} />
+          {action.context ? "Close" : "Close tab"}
+        </FloatingMenuItem>
+      </>
     );
-    setPaneCreateMenuOpen(false);
-    setPaneOverflowMenuOpen(false);
   }
+  const dirtyMachines = createMemo(() => {
+    const request = pendingCloseRequest();
+    if (!request) return [];
+    const dirty = pane()?.tabs.filter(
+      (tab) =>
+        tab.dirty && (request.kind === "pane" || request.tabId === tab.id),
+    );
+    return [...new Set(dirty?.map((tab) => machineName(tab.machineId)))];
+  });
   const hasPane = createMemo(() => !!pane());
   return (
     <>
@@ -440,21 +450,27 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                     <For each={pane()?.tabs.map((tab) => tab.id)}>
                       {(tabId, index) => (
                         <WorkbenchTabIdContext value={() => tabId}>
-                          <WorkbenchTabItem
-                            dragging={props.draggingTabId === tabId}
-                            dropPosition={
-                              props.tabDropTarget?.tabId === tabId
-                                ? props.tabDropTarget.position
-                                : props.tabDropTarget?.position === "end" &&
-                                    index() === pane()!.tabs.length - 1
-                                  ? "after"
-                                  : undefined
+                          <MachineProvider
+                            id={
+                              workbench().locations().get(tabId)?.tab.machineId
                             }
-                            nodeId={props.nodeId}
-                            paneActive={active()}
-                            onClose={() => requestCloseWorkbenchTab(tabId)}
-                            onContextMenu={openTabContextMenu}
-                          />
+                          >
+                            <WorkbenchTabItem
+                              dragging={props.draggingTabId === tabId}
+                              dropPosition={
+                                props.tabDropTarget?.tabId === tabId
+                                  ? props.tabDropTarget.position
+                                  : props.tabDropTarget?.position === "end" &&
+                                      index() === pane()!.tabs.length - 1
+                                    ? "after"
+                                    : undefined
+                              }
+                              nodeId={props.nodeId}
+                              paneActive={active()}
+                              onClose={() => requestCloseWorkbenchTab(tabId)}
+                              onContextMenu={openTabContextMenu}
+                            />
+                          </MachineProvider>
                         </WorkbenchTabIdContext>
                       )}
                     </For>
@@ -483,31 +499,12 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                       <Plus size={13} />
                     </Button>
                     {paneCreateMenuOpen() ? (
-                      <FloatingMenu
-                        align="end"
+                      <NewTabMenu
                         anchorRef={paneCreateMenuRef}
-                        className={styles.paneCreateMenu().class}
-                        strategy="absolute"
-                      >
-                        <FloatingMenuItem
-                          className={""}
-                          onClick={openDaemonTab}
-                        >
-                          <Info size={14} />
-                          New Daemon Tab
-                        </FloatingMenuItem>
-                        <FloatingMenuItem className={""} onClick={openFilesTab}>
-                          <Folder size={14} />
-                          New Files Tab
-                        </FloatingMenuItem>
-                        <FloatingMenuItem
-                          className={""}
-                          onClick={openTerminalTab}
-                        >
-                          <Terminal size={14} />
-                          New Terminal Tab
-                        </FloatingMenuItem>
-                      </FloatingMenu>
+                        initialMachineId={activeTab()?.machineId}
+                        paneId={paneState().paneId}
+                        onClose={() => setPaneCreateMenuOpen(false)}
+                      />
                     ) : null}
                   </div>
                 </div>
@@ -564,49 +561,15 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                         <FloatingMenu
                           align="end"
                           anchorRef={paneOverflowMenuRef}
+                          onRestoreFocus={restorePaneFocus}
                           className={styles.paneOverflowMenu().class}
                           strategy="absolute"
                         >
                           {activeTab() ? (
                             <>
+                              <TabActions tab={activeTab()!} />
                               <div
-                                {...styles.paneMobileTabMenuDivider()}
-                                aria-hidden="true"
-                              />
-                              <FloatingMenuItem
-                                className={styles.paneMobileTabMenuItem().class}
-                                onClick={() =>
-                                  duplicateWorkbenchTab(activeTab()!.id)
-                                }
-                              >
-                                <Copy size={14} />
-                                Duplicate
-                              </FloatingMenuItem>
-                              {activeTab()!.tool === "terminal" ? (
-                                <FloatingMenuItem
-                                  className={
-                                    styles.paneMobileTabMenuItem().class
-                                  }
-                                  onClick={() =>
-                                    detachTerminalTab(activeTab()!.id)
-                                  }
-                                >
-                                  <Unlink size={14} />
-                                  Detach
-                                </FloatingMenuItem>
-                              ) : null}
-                              <FloatingMenuItem
-                                className={styles.paneMobileTabMenuItem().class}
-                                tone={activeTab()!.dirty ? "danger" : "neutral"}
-                                onClick={() =>
-                                  requestCloseWorkbenchTab(activeTab()!.id)
-                                }
-                              >
-                                <X size={14} />
-                                Close tab
-                              </FloatingMenuItem>
-                              <div
-                                {...styles.paneMobileTabMenuDivider()}
+                                {...styles.menuDivider()}
                                 aria-hidden="true"
                               />
                             </>
@@ -645,19 +608,7 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
               </header>
               <div class={paneBodyClassName()}>
                 <For each={pane()?.tabs.map((tab) => tab.id)}>
-                  {(tabId) => (
-                    <WorkbenchTabIdContext value={() => tabId}>
-                      <section
-                        {...styles.workbenchTabPage()}
-                        data-workbench-tool={
-                          pane()?.tabs.find((tab) => tab.id === tabId)?.tool
-                        }
-                        hidden={tabId !== pane()?.activeTabId}
-                      >
-                        <WorkbenchToolContent />
-                      </section>
-                    </WorkbenchTabIdContext>
-                  )}
+                  {(tabId) => <>{props.pageForTab(tabId)}</>}
                 </For>
               </div>
             </div>
@@ -665,40 +616,18 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
               <FloatingMenu
                 className={styles.floatingMenu().class}
                 menuRef={tabContextMenuRef}
+                onRestoreFocus={restorePaneFocus}
                 position={{
                   left: tabContextMenu()!.x,
                   top: tabContextMenu()!.y,
                 }}
               >
-                <FloatingMenuItem
-                  onClick={() =>
-                    duplicateWorkbenchTab(tabContextMenu()!.tab.id)
-                  }
-                >
-                  <Copy size={14} />
-                  Duplicate
-                </FloatingMenuItem>
-                {tabContextMenu()!.tab.tool === "terminal" ? (
-                  <FloatingMenuItem
-                    onClick={() => detachTerminalTab(tabContextMenu()!.tab.id)}
-                  >
-                    <Unlink size={14} />
-                    Detach
-                  </FloatingMenuItem>
-                ) : null}
-                <FloatingMenuItem
-                  tone={tabContextMenu()!.tab.dirty ? "danger" : "neutral"}
-                  onClick={() =>
-                    requestCloseWorkbenchTab(tabContextMenu()!.tab.id)
-                  }
-                >
-                  <X size={14} />
-                  Close
-                </FloatingMenuItem>
+                <TabActions tab={tabContextMenu()!.tab} context />
               </FloatingMenu>
             ) : null}
             {pendingCloseRequest() ? (
               <UnsavedCloseConfirmModal
+                machineNames={dirtyMachines()}
                 dirtyCount={pendingCloseRequest()!.dirtyCount}
                 kind={pendingCloseRequest()!.kind}
                 onCancel={() => setPendingCloseRequest(undefined)}
@@ -711,6 +640,60 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
     </>
   );
 }
+export type TerminalClosers = Map<string, (sessionId: string) => Promise<void>>;
+
+function TerminalCloseBinding(props: { closers: TerminalClosers }) {
+  const tab = useBunja(workbenchTabBunja);
+  const rpc = useBunja(rpcSessionBunja);
+  const id = untrack(tab).tabId;
+  props.closers.set(id, async (terminalSessionId) => {
+    const transport = await rpc().webTransport();
+    await closeTerminalSession(transport, { terminalSessionId });
+  });
+  onCleanup(() => props.closers.delete(id));
+  return null;
+}
+
+export function WorkbenchTabPage(props: {
+  tabId: string;
+  machineId: string;
+  terminalClosers: TerminalClosers;
+}) {
+  const machines = useBunja(machineStoreBunja);
+  const workbench = useBunja(workbenchBunja);
+  const location = () => workbench().locations().get(props.tabId);
+  const available = createMemo(() =>
+    machines()
+      .machines()
+      .some((machine) => machine.id === props.machineId),
+  );
+  // Keep the native page as the keyed root. Context providers are lazy and
+  // can drop their children while the last tab leaves a disappearing pane.
+  return (
+    <section
+      {...styles.workbenchTabPage()}
+      data-workbench-tool={location()?.tab.tool}
+      data-page-id={props.tabId}
+      hidden={location()?.pane.activeTabId !== props.tabId}
+    >
+      {available() ? (
+        <WorkbenchTabIdContext value={props.tabId}>
+          <MachineProvider id={props.machineId}>
+            {location()?.tab.tool === "terminal" ? (
+              <TerminalCloseBinding closers={props.terminalClosers} />
+            ) : null}
+            <WorkbenchToolContent />
+          </MachineProvider>
+        </WorkbenchTabIdContext>
+      ) : (
+        <div role="status">
+          Machine unavailable. Close this tab or restore access to the machine.
+        </div>
+      )}
+    </section>
+  );
+}
+
 function tabContextMenuPosition(
   x: number,
   y: number,
@@ -720,7 +703,7 @@ function tabContextMenuPosition(
   y: number;
 } {
   const position = clampFloatingMenuPosition(x, y, {
-    itemCount: terminal ? 3 : 2,
+    itemCount: terminal ? 6 : 5,
     width: tabContextMenuWidth,
   });
   return {
@@ -735,6 +718,7 @@ function dirtyTabCount(tabs: WorkbenchTab[]): number {
   return tabs.filter((tab) => tab.dirty).length;
 }
 interface UnsavedCloseConfirmModalProps {
+  machineNames: string[];
   dirtyCount: number;
   kind: PendingCloseRequest["kind"];
   onCancel: () => void;
@@ -751,6 +735,8 @@ function UnsavedCloseConfirmModal(props: UnsavedCloseConfirmModalProps) {
       bodyClassName={styles.dialogBody().class}
     >
       <p>
+        <strong>{props.machineNames.join(", ")}</strong>
+        <br />
         {props.dirtyCount === 1
           ? "One tab has unsaved changes."
           : `${props.dirtyCount} tabs have unsaved changes.`}{" "}
@@ -806,14 +792,17 @@ namespace styles {
     transitionDuration: "150ms",
     "@media (max-width: 680px)": {
       selectors: {
-        "& .workbench-pane-surface::after": {
+        ".workbench-pane-root > & .workbench-pane-surface::after": {
           display: "none",
         },
+        "& .workbench-pane-surface::after": { borderRadius: "0" },
       },
       borderRadius: "0",
     },
   });
   export const workbenchPaneSurface = style({
+    container: "workbench-pane / inline-size",
+    gridTemplateColumns: "minmax(0,1fr)",
     gridTemplateRows: "auto minmax(0,1fr)",
     selectors: {
       "&::after": {
@@ -862,12 +851,17 @@ namespace styles {
     paddingTop: "0",
     lineHeight: 1,
     "@media (max-width: 680px)": {
-      gridTemplateColumns: "minmax(0,1fr) auto",
       height: "34px",
       minHeight: "34px",
       borderRadius: "0",
       paddingLeft: "4px",
       paddingRight: "4px",
+    },
+    // Give the selected tab its own row when the controls would cover it.
+    "@container workbench-pane (max-width: 216px)": {
+      gridTemplateColumns: "minmax(0,1fr) auto auto",
+      gridTemplateRows: "30px 32px",
+      height: "62px",
     },
   });
   export const paneHandle = style({
@@ -877,8 +871,9 @@ namespace styles {
     alignSelf: "stretch",
     justifyContent: "center",
     color: theme.textDisabled,
-    "@media (max-width: 680px)": {
-      display: "none",
+    "@container workbench-pane (max-width: 216px)": {
+      justifySelf: "start",
+      width: "min(100%,24px)",
     },
   });
   export const workbenchTabStrip = style({
@@ -887,6 +882,9 @@ namespace styles {
     gap: "4px",
     minWidth: "0",
     height: "100%",
+    "@container workbench-pane (max-width: 216px)": {
+      display: "contents",
+    },
   });
   export const workbenchTabs = style({
     scrollbarWidth: "none",
@@ -904,6 +902,10 @@ namespace styles {
     gap: "4px",
     overflowX: "auto",
     overflowY: "visible",
+    "@container workbench-pane (max-width: 216px)": {
+      gridRow: "2",
+      gridColumn: "1 / -1",
+    },
   });
   export const paneAddTabButtonWrap = style({
     position: "relative",
@@ -929,6 +931,9 @@ namespace styles {
     alignItems: "center",
     gap: "4px",
     padding: "0",
+    "@container workbench-pane (max-width: 120px)": {
+      gap: "0",
+    },
   });
   export const paneOverflowMenuWrap = style({
     position: "relative",
@@ -941,6 +946,11 @@ namespace styles {
     minHeight: "0 !important",
     minWidth: "28px !important",
     width: "28px !important",
+    // Share the row with the grip even in a nested, quarter-width column.
+    "@container workbench-pane (max-width: 120px)": {
+      minWidth: "0 !important",
+      width: "calc(25cqi - 2px) !important",
+    },
     borderColor: "transparent !important",
     selectors: {
       "&:hover": {
@@ -957,31 +967,42 @@ namespace styles {
   export const standaloneButton = style({
     borderRadius: "4px !important",
   });
-  export const paneCreateMenu = style({
-    right: "0",
-    top: "100%",
-    zIndex: 12,
-    width: "188px",
-  });
   export const paneOverflowMenu = style({
-    right: "0",
-    top: "100%",
-    zIndex: 12,
-    width: "172px",
+    width: "212px",
+    maxHeight: "min(440px,90dvh)",
+    overflowY: "auto",
   });
-  export const paneMobileTabMenuDivider = style({
-    display: "none",
-    borderTopWidth: "1px",
-    borderTopColor: theme.borderLight,
-    "@media (max-width: 680px)": {
-      display: "block",
-    },
+  export const menuDivider = style({
+    height: "1px",
+    backgroundColor: theme.borderLight,
+    margin: "2px 6px",
   });
-  export const paneMobileTabMenuItem = style({
-    display: "none",
-    "@media (max-width: 680px)": {
-      display: "inline-flex",
-    },
+  export const target = style({
+    display: "flex",
+    alignItems: "center",
+    minWidth: "0",
+    gap: "7px",
+    fontSize: "12px",
+    fontWeight: 700,
+    padding: "7px 8px",
+    color: theme.textSecondary,
+  });
+  export const targetName = style({
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    minWidth: "0",
+  });
+  export const destination = style({
+    height: "44px !important",
+    minWidth: "0",
+  });
+  export const destinationDetail = style({
+    display: "block",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    fontSize: "11px",
+    color: theme.textSecondary,
   });
   export const workbenchPaneBody = style({
     selectors: {
@@ -1058,7 +1079,9 @@ namespace styles {
   });
   export const floatingMenu = style({
     zIndex: 30,
-    width: "168px",
+    width: "212px",
+    maxHeight: "min(440px,90dvh)",
+    overflowY: "auto",
   });
   export const div = style({
     display: "flex",

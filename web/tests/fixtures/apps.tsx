@@ -338,7 +338,6 @@ localStorage.setItem(
     },
   ]),
 );
-localStorage.setItem("rieul.selected-machine-id.v1", "fixture");
 
 render(
   () => (

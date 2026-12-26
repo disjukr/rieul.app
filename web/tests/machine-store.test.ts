@@ -9,8 +9,11 @@ const readScopes = (pairs: ScopeValuePairs) =>
   createReadScopeFn(pairs, () => {
     throw new Error("unexpected scope");
   });
-import { machineStoreBunja } from "../src/state/machine-store.ts";
-import { inferMachineNameFromUrl } from "../src/state/machines.ts";
+import { isPaired, machineStoreBunja } from "../src/state/machine-store.ts";
+import {
+  inferMachineNameFromUrl,
+  machineColors,
+} from "../src/state/machines.ts";
 import {
   type MachineStorage,
   MachineStorageScope,
@@ -77,6 +80,34 @@ test("daemon names update auto labels and preserve explicit aliases", () => {
 });
 const machine = { id: "one", name: "One", baseUrl: "https://one.example:9012" };
 
+test("machine colors fill unused slots first and stay with the same ID after reordering", () => {
+  const { storage, values } = memoryStorage();
+  values.set(
+    "rieul.machines.v1",
+    JSON.stringify([machine, { ...machine, id: "chosen", color: "blue" }]),
+  );
+  const bunjas = createBunjaStore({ wrapInstance: (init) => createRoot(init) });
+  const owner = bunjas.get(
+    machineStoreBunja,
+    readScopes([[MachineStorageScope, storage]]),
+  );
+  const stop = owner.mount();
+  const state = owner.value;
+  for (let i = 2; i < machineColors.length; i++)
+    state.addMachine({ ...machine, id: String(i) });
+  flushSolid();
+  const colors = new Map(state.machines().map((item) => [item.id, item.color]));
+  assert(colors.get("chosen") === "blue");
+  assert(new Set(colors.values()).size === machineColors.length);
+  state.moveMachine("chosen", machine.id);
+  flushSolid();
+  assert(state.machines()[0].id === "chosen");
+  for (const item of JSON.parse(values.get("rieul.machines.v1")!))
+    assert(item.color === colors.get(item.id));
+  stop();
+  bunjas.dispose();
+});
+
 test("machine persistence is shared until final consumer leaves and reloads on remount", () => {
   const persistence = memoryStorage();
   const bunjas = createBunjaStore({ wrapInstance: (init) => createRoot(init) });
@@ -93,21 +124,24 @@ test("machine persistence is shared until final consumer leaves and reloads on r
     "one writer per signal despite multiple consumers",
   );
   stopFirst();
-  second.value.selectMachine(undefined);
+  second.value.toggleMachine(machine.id);
   flushSolid();
   assert(
     persistence.writes() === 3,
     "partial unmount must keep persistence alive",
   );
   stopSecond();
-  second.value.selectMachine(machine.id);
+  second.value.revealMachine(machine.id);
   flushSolid();
   assert(persistence.writes() === 3, "final unmount must detach writers");
-  persistence.values.set("rieul.selected-machine-id.v1", machine.id);
+  persistence.values.set(
+    "rieul.expanded-machines.v1",
+    JSON.stringify([machine.id]),
+  );
   const remounted = bunjas.get(machineStoreBunja, read);
   const stopRemounted = remounted.mount();
   assert(remounted.value !== first.value);
-  assert((flushSolid(), remounted.value.selectedId()) === machine.id);
+  assert((flushSolid(), remounted.value.expandedIds()[0]) === machine.id);
   assert((flushSolid(), remounted.value.machines())[0].id === machine.id);
   flushSolid();
   assert(persistence.writes() === 3, "mount must not overwrite stored data");
@@ -119,7 +153,7 @@ test("storage replacement and Bunja stores isolate identity and persistence", ()
   const a = memoryStorage();
   const b = memoryStorage();
   b.values.set("rieul.machines.v1", JSON.stringify([machine]));
-  b.values.set("rieul.selected-machine-id.v1", "missing");
+  b.values.set("rieul.expanded-machines.v1", "missing");
   const bunjas = createBunjaStore({ wrapInstance: (init) => createRoot(init) });
   const isolatedStore = createBunjaStore({
     wrapInstance: (init) => createRoot(init),
@@ -134,8 +168,8 @@ test("storage replacement and Bunja stores isolate identity and persistence", ()
   assert(replacement.value !== isolated.value);
   assert((flushSolid(), first.value.machines()).length === 0);
   assert(
-    (flushSolid(), replacement.value.selectedId()) === machine.id,
-    "invalid selection falls back to first machine",
+    (flushSolid(), replacement.value.expandedIds()[0]) === machine.id,
+    "invalid disclosure state falls back to first machine",
   );
   replacement.value.updateMachine(machine.id, (item) => ({
     ...item,
@@ -162,7 +196,7 @@ test("external storage edits are read on the next lifetime without live synchron
     "rieul.machines.v1",
     JSON.stringify([machine, { ...machine, id: "two" }]),
   );
-  persistence.values.set("rieul.selected-machine-id.v1", "two");
+  persistence.values.set("rieul.expanded-machines.v1", JSON.stringify(["two"]));
   assert(
     (flushSolid(), first.value.machines()).length === 0,
     "no new cross-tab synchronization behavior",
@@ -170,14 +204,14 @@ test("external storage edits are read on the next lifetime without live synchron
   stop();
   const next = bunjas.get(machineStoreBunja, read);
   const stopNext = next.mount();
-  assert((flushSolid(), next.value.selectedId()) === "two");
+  assert((flushSolid(), next.value.expandedIds()[0]) === "two");
   stopNext();
   persistence.values.set("rieul.machines.v1", "invalid JSON");
   const corrupt = bunjas.get(machineStoreBunja, read);
   const stopCorrupt = corrupt.mount();
   assert(
     (flushSolid(), corrupt.value.machines()).length === 0 &&
-      (flushSolid(), corrupt.value.selectedId()) === undefined,
+      (flushSolid(), corrupt.value.expandedIds()[0]) === undefined,
   );
   stopCorrupt();
   bunjas.dispose();
@@ -207,7 +241,7 @@ test("unavailable storage keeps the existing error contract instead of silently 
   bunjas.dispose();
 });
 
-test("deleting the selected machine publishes one coherent selection transition", () => {
+test("machines expand independently and deleting one leaves the other expanded", () => {
   const persistence = memoryStorage(),
     bunjas = createBunjaStore({ wrapInstance: (init) => createRoot(init) });
   const owner = bunjas.get(
@@ -217,24 +251,26 @@ test("deleting the selected machine publishes one coherent selection transition"
   const stop = owner.mount();
   owner.value.addMachine(machine);
   owner.value.addMachine({ ...machine, id: "two" });
-  owner.value.selectMachine("one");
-  const selected: (string | undefined)[] = [];
   flushSolid();
+  assert(owner.value.expandedIds().join(",") === "one,two");
+  owner.value.toggleMachine("two");
+  flushSolid();
+  assert(owner.value.expandedIds().join(",") === "one");
+  owner.value.revealMachine("two");
+  flushSolid();
+  const seen: string[][] = [];
   const off = createRoot((dispose) => {
-    createEffect(owner.value.selected, (value) => {
-      selected.push(value?.id);
+    createEffect(owner.value.expandedIds, (ids) => {
+      seen.push(ids);
     });
     return dispose;
   });
   flushSolid();
-  selected.length = 0;
-  const removed = owner.value.deleteSelectedMachine();
+  seen.length = 0;
+  const removed = owner.value.deleteMachine("one");
   flushSolid();
   assert(removed?.id === "one");
-  assert(
-    selected.length === 1 && selected[0] === "two",
-    `selection must not pass through a missing machine: ${JSON.stringify(selected)}`,
-  );
+  assert(seen.length === 1 && seen[0].join(",") === "two");
   off();
   stop();
   bunjas.dispose();
@@ -271,13 +307,13 @@ test("cluster refresh preserves identity while still applying expiry, revocation
     await state.applyCluster(record(), "local", hex(id(2)));
     flushSolid();
     const first = state.machines(),
-      selected = state.selected(),
+      selected = state.findMachine("local"),
       writes = persistence.writes();
     assert(first.length === 2 && selected?.cluster?.admissionId === hex(id(2)));
     await state.applyCluster(record(), "local", hex(id(2)));
     flushSolid();
     assert(
-      state.machines() === first && state.selected() === selected,
+      state.machines() === first && state.findMachine("local") === selected,
       "identical poll must retain machine and list identity",
     );
     assert(
@@ -372,6 +408,10 @@ test("cluster discovery adds a signed route to the original shortcut and preserv
     await state.applyCluster(record);
     flushSolid();
     assert(
+      new Set(state.machines().map((item) => item.color)).size ===
+        state.machines().length,
+    );
+    assert(
       state.findMachine(duplicateId)?.name === "member",
       "use the short default name",
     );
@@ -395,40 +435,46 @@ test("cluster discovery adds a signed route to the original shortcut and preserv
     assert(state.findMachine(duplicateId)?.name === "Custom cluster name");
 
     state.addMachine(direct);
-    state.selectMachine(duplicateId);
+    state.revealMachine(duplicateId);
     await state.applyCluster(record);
     flushSolid();
     assert(
       !state.findMachine(duplicateId),
       "remove the redundant generated shortcut",
     );
-    assert(state.selectedId() === direct.id);
-    assert(state.selected()?.baseUrl === direct.baseUrl);
-    assert(state.selected()?.icon === direct.icon);
-    assert(state.selected()?.clientId === direct.clientId);
-    assert(state.selected()?.cluster?.admissionId === admissionId);
-    assert(values.get("rieul.selected-machine-id.v1") === direct.id);
+    assert(
+      state.expandedIds().join(",") ===
+        "alternate-port,alternate-path,existing",
+    );
+    assert(state.findMachine(direct.id)?.baseUrl === direct.baseUrl);
+    assert(state.findMachine(direct.id)?.icon === direct.icon);
+    assert(state.findMachine(direct.id)?.clientId === direct.clientId);
+    assert(state.findMachine(direct.id)?.cluster?.admissionId === admissionId);
+    assert(
+      values.get("rieul.expanded-machines.v1") ===
+        JSON.stringify(state.expandedIds()),
+    );
     await state.applyCluster(record, direct.id, admissionId);
     flushSolid();
-    assert(state.selected()?.cluster?.admissionId === admissionId);
-    assert(state.selected()?.name === direct.name);
-    assert(state.selected()?.clientSecret === direct.clientSecret);
+    assert(state.findMachine(direct.id)?.cluster?.admissionId === admissionId);
+    assert(state.findMachine(direct.id)?.name === direct.name);
+    assert(state.findMachine(direct.id)?.clientSecret === direct.clientSecret);
     assert(!state.findMachine(duplicateId));
     state.clearMachineCredentials(direct.id);
     flushSolid();
     assert(
-      state.selectedIsPaired(),
+      isPaired(state.findMachine(direct.id)),
       "the granted route does not require a direct credential",
     );
     await f.append([4, id(5)], concat(new Uint8Array([4]), id(5)));
     await state.applyCluster({ ...record, history: f.history });
     flushSolid();
     assert(
-      state.selected()?.id === direct.id &&
-        state.selected()?.name === direct.name,
+      state.findMachine(direct.id)?.id === direct.id &&
+        state.findMachine(direct.id)?.name === direct.name,
     );
     assert(
-      !state.selectedIsPaired(),
+      !isPaired(state.findMachine(direct.id)),
       "revoked cluster access cannot authorize the shortcut",
     );
     assert(

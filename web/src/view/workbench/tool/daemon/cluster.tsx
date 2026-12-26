@@ -19,7 +19,10 @@ import {
 import type { JSX } from "@solidjs/web";
 import { useBunja } from "bunja/solid";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
-import { machineStoreBunja } from "../../../../state/machine-store.ts";
+import {
+  machineBunja,
+  machineStoreBunja,
+} from "../../../../state/machine-store.ts";
 import {
   createCluster,
   joinCluster,
@@ -35,6 +38,7 @@ import { style, theme } from "../../../../zyzz.config.ts";
 export function ClusterSection() {
   const session = useBunja(rpcSessionBunja),
     machines = useBunja(machineStoreBunja);
+  const owner = useBunja(machineBunja);
   const [busy, setBusy] = createSignal(false),
     [error, setError] = createSignal<string>(),
     [confirmation, setConfirmation] = createSignal<
@@ -48,7 +52,7 @@ export function ClusterSection() {
     }>(),
     [verified, setVerified] = createSignal<VerifiedCluster>();
   createEffect(
-    () => machines().selectedId(),
+    () => owner().machine()?.id,
     () => {
       setConfirmation(undefined);
       setError(undefined);
@@ -108,7 +112,7 @@ export function ClusterSection() {
   const healthKey = createMemo(() => {
     const current = memberState(),
       snapshot = topology(),
-      selected = machines().selected();
+      selected = owner().machine();
     return current && snapshot && selected && supportsHealth()
       ? JSON.stringify([
           selected.id,
@@ -249,18 +253,17 @@ export function ClusterSection() {
     machines()
       .machines()
       .filter(
-        (m) =>
-          m.id !== machines().selectedId() && (m.cluster || m.clientSecret),
+        (m) => m.id !== owner().machine()?.id && (m.cluster || m.clientSecret),
       );
   async function perform() {
     const action = confirmation();
-    const targetId = machines().selectedId();
+    const targetId = owner().machine()?.id;
     if (!action || busy()) return;
     setBusy(true);
     setError(undefined);
     try {
       const transport = await session().webTransport();
-      if (targetId !== machines().selectedId() || action !== confirmation())
+      if (targetId !== owner().machine()?.id || action !== confirmation())
         return;
       let membership: ClusterState | undefined;
       if (action === "create") membership = await createCluster(transport);

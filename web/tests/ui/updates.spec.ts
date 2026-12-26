@@ -70,6 +70,7 @@ test("update details stay inside the daemon version cell at wide and narrow size
       name: "Install update…",
       exact: true,
     });
+    await page.bringToFront();
     await install.focus();
     await expect(install).toBeFocused();
     await install.hover();

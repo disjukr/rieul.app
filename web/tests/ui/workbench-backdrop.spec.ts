@@ -7,7 +7,7 @@ test.use({ launchOptions: { args: ["--enable-unsafe-swiftshader"] } });
 async function addMachineFixture(page: import("@playwright/test").Page) {
   await page.addInitScript(() => {
     const machineId = "backdrop";
-    const key = `rieul.workbench.${machineId}.v1`;
+    const key = "rieul.workbench.v2";
     if (localStorage.getItem(key)) return;
     localStorage.setItem(
       "rieul.machines.v1",
@@ -19,7 +19,6 @@ async function addMachineFixture(page: import("@playwright/test").Page) {
         },
       ]),
     );
-    localStorage.setItem("rieul.selected-machine-id.v1", machineId);
     localStorage.setItem(
       key,
       JSON.stringify({
@@ -28,12 +27,12 @@ async function addMachineFixture(page: import("@playwright/test").Page) {
           {
             id: "p1",
             activeTabId: "t1",
-            tabs: [{ id: "t1", tool: "daemon", title: "Daemon" }],
+            tabs: [{ id: "t1", machineId, tool: "daemon", title: "Daemon" }],
           },
           {
             id: "p2",
             activeTabId: "t2",
-            tabs: [{ id: "t2", tool: "files", title: "Files" }],
+            tabs: [{ id: "t2", machineId, tool: "files", title: "Files" }],
           },
         ],
         layout: {

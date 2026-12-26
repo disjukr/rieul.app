@@ -1,4 +1,4 @@
-import { style } from "../../../zyzz.config.ts";
+import { style, theme } from "../../../zyzz.config.ts";
 import { onCleanup, type Accessor } from "solid-js";
 import {
   layoutReducer,
@@ -17,11 +17,17 @@ export function PaneDivider(props: {
   let stop: (() => void) | undefined;
   onCleanup(() => stop?.());
   function resize(delta: number, start: number[], size: number) {
+    if (size <= 0) return;
     const ratios = [...start];
     const pair = ratios[props.index] + ratios[props.index + 1];
+    // The desktop minimum would lock two phone-sized columns at 50:50.
+    // A layout restored at a narrower width must still be adjustable.
+    const mobile = globalThis.matchMedia("(max-width: 680px)").matches;
     const minimum = Math.min(
-      pair / 2,
+      mobile ? pair / 3 : pair / 2,
       (props.direction === "horizontal" ? 320 : 220) / size,
+      start[props.index],
+      start[props.index + 1],
     );
     const next = Math.max(
       minimum,
@@ -113,6 +119,34 @@ namespace styles {
       },
       '&[aria-orientation="horizontal"]': {
         height: "var(--pane-separator-size,6px)",
+      },
+    },
+    "@media (max-width: 680px)": {
+      selectors: {
+        // Keep the grip visible without making the gap as wide as its hit area.
+        "&[aria-orientation]::before": {
+          pointerEvents: "auto",
+          inset: "-6px",
+          width: "auto",
+          height: "auto",
+          backgroundColor: "transparent",
+        },
+        "&[aria-orientation]::after": {
+          backgroundColor: theme.textSecondary,
+          opacity: 0.55,
+        },
+        '&[aria-orientation="horizontal"]::after': {
+          width: "min(40px,40%)",
+          height: "3px",
+        },
+        '&[aria-orientation="vertical"]::after': {
+          width: "3px",
+          height: "min(40px,40%)",
+        },
+        "&:is(:hover,:active,:focus-visible)::after": {
+          backgroundColor: theme.focus,
+          opacity: 1,
+        },
       },
     },
   });

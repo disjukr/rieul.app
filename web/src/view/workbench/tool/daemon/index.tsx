@@ -1,3 +1,4 @@
+import { machineModalBunja } from "../../../../state/machine-modal.ts";
 import { useClusterClientRows } from "./cluster-client-rows.ts";
 import { hex } from "../../../../cluster/trust.ts";
 import { ClusterSection } from "./cluster.tsx";
@@ -49,12 +50,12 @@ import {
   daemonOverviewHeading,
 } from "./overview-layout.tsx";
 import type { ClientInfo } from "../../../../protocol/generated/rpc.ts";
-import { machineStoreBunja } from "../../../../state/machine-store.ts";
-import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import {
-  workbenchBunja,
-  workbenchTabBunja,
-} from "../../../../state/workbench.ts";
+  machineBunja,
+  machineStoreBunja,
+} from "../../../../state/machine-store.ts";
+import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
+import { workbenchTabBunja } from "../../../../state/workbench.ts";
 import { Button } from "../../../ui/button.tsx";
 import { Breadcrumb } from "../../../ui/breadcrumb.tsx";
 import {
@@ -75,9 +76,10 @@ interface TerminalSessionsState {
 }
 export function DaemonTool(props: { managementLinks?: JSX.Element }) {
   const machines = useBunja(machineStoreBunja);
+  const modal = useBunja(machineModalBunja);
+  const owner = useBunja(machineBunja);
   const rpcSession = useBunja(rpcSessionBunja);
   const tabState = useBunja(workbenchTabBunja);
-  const workbench = useBunja(workbenchBunja);
   const daemonInfo = () => rpcSession().daemonInfo();
   const readyDaemonInfo = createMemo(() => {
     const value = daemonInfo();
@@ -87,14 +89,14 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
   const daemonUptimeSeconds = () => rpcSession().daemonUptimeSeconds();
   const connection = () => rpcSession().connection();
   const daemonInstanceId = () => rpcSession().daemonInstanceId();
-  const machine = () => machines().selected();
-  const isPaired = () => machines().selectedIsPaired();
+  const machine = () => owner().machine();
+  const isPaired = () => owner().isPaired();
   function pairAgain() {
     const current = machine();
     if (!current) return;
     machines().clearMachineCredentials(current.id);
     rpcSession().resetController();
-    machines().requestPairingForMachine(current.id);
+    modal().openPairMachineModal(current.id);
   }
   const tab = () => tabState().tab();
   const connectionLabel = createMemo(() =>
@@ -363,13 +365,18 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
     tabState().setDaemonClientDetailId(clientId);
   }
   async function renewSelectedClientCredential() {
-    if (!machine()) return;
+    const target = machine();
+    if (!target) return;
     const renewal = await renewClientCredential(
       await rpcSession().webTransport(),
     );
-    if (machine()!.clientId === clientDetailId()) {
+    if (
+      target.clientId &&
+      machine()?.clientId === target.clientId &&
+      machine()?.baseUrl === target.baseUrl
+    ) {
       machines().setMachineCredentialExpiry(
-        machine()!.id,
+        target.id,
         renewal.clientCredentialExpiresAtUnix,
       );
     }
@@ -381,16 +388,21 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
     });
   }
   async function removeSelectedClient(clientId: string) {
-    if (!machine()) return;
+    const target = machine();
+    if (!target) return;
     await removeClient(await rpcSession().webTransport(), {
       clientId,
     });
-    if (machine()!.clientId === clientId) {
-      machines().clearMachineCredentials(machine()!.id);
+    if (
+      machine()?.clientId === clientId &&
+      machine()?.baseUrl === target.baseUrl
+    ) {
+      machines().clearMachineCredentials(target.id);
     }
   }
   function openTerminalSession(session: TerminalSessionInfo) {
-    workbench().openTerminalTab({
+    tabState().openRelatedTab({
+      tool: "terminal",
       cwd: session.lastKnownCwd,
       launch: session.launch,
       terminalSessionId: session.terminalSessionId,
@@ -506,7 +518,7 @@ function formatDaemonConnectionLabel(connection: ConnectionState): string {
     if (connection.rttMs === undefined) return "Connected";
     return `Connected - latency ${connection.rttMs} ms`;
   }
-  if (connection.phase === "idle") return "No machine selected";
+  if (connection.phase === "idle") return "Machine unavailable";
   return "Unconnected";
 }
 interface DaemonBreadcrumbProps {
@@ -1016,12 +1028,15 @@ interface ClientAccessRowProps {
   onOpen: () => void;
   onRemove: () => Promise<void>;
 }
-function clientRemovalWarning(cluster: boolean) {
+function clientRemovalWarning(cluster: boolean, name?: string) {
   return cluster
     ? "Remove this client’s cluster access from every member. Offline members apply the change when they synchronize. Separate direct pairings are not removed."
-    : "Remove this client’s direct pairing from this daemon only. Cluster access is not changed.";
+    : "Remove this client’s direct pairing from " +
+        (name ?? "this daemon") +
+        " only. Cluster access is not changed.";
 }
 function ClientAccessRow(props: ClientAccessRowProps) {
+  const owner = useBunja(machineBunja);
   const [removePhase, setRemovePhase] = createSignal<
     "idle" | "confirming" | "removing" | "error"
   >("idle");
@@ -1081,7 +1096,10 @@ function ClientAccessRow(props: ClientAccessRowProps) {
             {removePhase() === "confirming" || removePhase() === "removing" ? (
               <div {...styles.clientListConfirmation()}>
                 <span {...styles.clientListConfirmationMessage()}>
-                  {clientRemovalWarning(props.scope === "Cluster")}
+                  {clientRemovalWarning(
+                    props.scope === "Cluster",
+                    owner().machine()?.name,
+                  )}
                 </span>
                 <Button
                   disabled={removePhase() === "removing"}
@@ -1175,6 +1193,7 @@ function ClientInformationSection(props: ClientInformationSectionProps) {
     "idle" | "renewing" | "renewed" | "error"
   >("idle");
   const [renewError, setRenewError] = createSignal<string>();
+  const owner = useBunja(machineBunja);
   const [removePhase, setRemovePhase] = createSignal<
     "idle" | "confirming" | "removing" | "error"
   >("idle");
@@ -1285,7 +1304,10 @@ function ClientInformationSection(props: ClientInformationSectionProps) {
               removePhase() === "removing" ? (
                 <>
                   <span {...styles.clientListConfirmationMessage()}>
-                    {clientRemovalWarning(props.client.scope === "cluster")}
+                    {clientRemovalWarning(
+                      props.client.scope === "cluster",
+                      owner().machine()?.name,
+                    )}
                   </span>
                   <Button
                     disabled={removePhase() === "removing"}
@@ -1560,7 +1582,7 @@ function DaemonInfoStateView(props: DaemonInfoStateViewProps) {
         ? "Loading daemon info"
         : props.hasMachine
           ? "Daemon info unavailable"
-          : "No daemon selected",
+          : "Machine unavailable",
   );
   return (
     <>

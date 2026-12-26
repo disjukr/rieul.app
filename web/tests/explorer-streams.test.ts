@@ -96,7 +96,6 @@ function fixture(kind: "roots" | "directory") {
   }));
   const persistence = new Map([
     ["rieul.machines.v1", JSON.stringify(machines)],
-    ["rieul.selected-machine-id.v1", "a"],
   ]);
   const storage = {
     getItem: (key: string) => persistence.get(key) ?? null,
@@ -390,7 +389,7 @@ for (const kind of ["roots", "directory"] as const) {
     assert.equal((flushSolid(), a.value.rows())[0].name, "0");
     assert.equal((flushSolid(), otherTab.value.rows())[0].name, "1");
     assert.equal((flushSolid(), b.value.rows())[0].name, "2");
-    f.machines().selectMachine("b");
+    f.machines().toggleMachine("b");
     await flush();
     assert.equal(
       f.channels.length,

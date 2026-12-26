@@ -6,8 +6,16 @@ import { WorkbenchPaneIdContext } from "../../../state/workbench-context.ts";
 
 import { useBunja } from "bunja/solid";
 import { layoutReducer, type BranchNode } from "../../../state/layout.ts";
-import { workbenchBunja } from "../../../state/workbench.ts";
-import { WorkbenchPaneView } from "./pane-view.tsx";
+import {
+  terminalSessionsToClose,
+  type WorkbenchTab,
+  workbenchBunja,
+} from "../../../state/workbench.ts";
+import {
+  WorkbenchPaneView,
+  WorkbenchTabPage,
+  type TerminalClosers,
+} from "./pane-view.tsx";
 import { PaneDivider } from "./pane-divider.tsx";
 import type { WorkbenchTabDropTarget } from "./tab-drag.ts";
 type Drag = {
@@ -121,32 +129,8 @@ export function WorkbenchPaneLayout() {
       );
       return;
     }
-    const moved = workbench().moveTabToNewPane(
-      from.paneId,
-      from.tabId,
-      to.paneId,
-    );
-    if (!moved) return;
-    let next = layout();
-    if (moved.sourcePaneRemoved && next.nodes[from.nodeId])
-      next = layoutReducer(next, {
-        type: "REMOVE_PANE",
-        nodeId: from.nodeId,
-      });
-    if (next.nodes[to.nodeId])
-      workbench().setLayout(
-        layoutReducer(next, {
-          type: "SPLIT",
-          nodeId: to.nodeId,
-          paneId: moved.newPaneId,
-          direction:
-            to.side === "left" || to.side === "right"
-              ? "horizontal"
-              : "vertical",
-          position:
-            to.side === "left" || to.side === "top" ? "before" : "after",
-        }),
-      );
+    if (to.side)
+      workbench().moveTabToNewPane(from.paneId, from.tabId, to.paneId, to.side);
   }
   function start(event: PointerEvent) {
     if (event.button !== 0) return;
@@ -209,17 +193,10 @@ export function WorkbenchPaneLayout() {
       if (started && e.type === "pointerup") {
         const finalTarget = resolve(e.clientX, e.clientY, data);
         drop(data, finalTarget);
-        document.addEventListener("click", suppressClick, {
-          capture: true,
-          once: true,
-        });
+        suppressDropClick();
       }
       stopPointer?.();
       clear();
-    }
-    function suppressClick(e: MouseEvent) {
-      e.preventDefault();
-      e.stopPropagation();
     }
     function key(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -245,6 +222,40 @@ export function WorkbenchPaneLayout() {
     document.addEventListener("keydown", key);
   }
   const topRight = createMemo(() => topRightLeaf(layout()));
+  // Pages are owned by the workspace. Moving a tab reparents its existing
+  // DOM node instead of restarting a terminal, editor, Screen or Execute.
+  const terminalClosers: TerminalClosers = new Map();
+  function closeTerminalSessions(tabs: WorkbenchTab[]) {
+    for (const { tabId, terminalSessionId } of terminalSessionsToClose(
+      workbench().panes(),
+      tabs,
+    )) {
+      void terminalClosers
+        .get(tabId)?.(terminalSessionId)
+        .catch(() => {
+          // A stale or unreachable session must not block closing the local tab.
+        });
+    }
+  }
+  const tabPages = mapArray(
+    () =>
+      workbench()
+        .panes()
+        .flatMap((pane) => pane.tabs),
+    (tab) => {
+      const { id, machineId } = tab();
+      const view = (
+        <WorkbenchTabPage
+          tabId={id}
+          machineId={machineId}
+          terminalClosers={terminalClosers}
+        />
+      );
+      return [id, view] as const;
+    },
+    { keyed: (tab) => tab.id },
+  );
+  const pages = createMemo(() => new Map(tabPages()));
   // A split can replace a leaf with a whole branch. Own the view by pane ID
   // so moving it through the layout keeps its tab contents and workers alive.
   const paneViews = mapArray(
@@ -255,6 +266,8 @@ export function WorkbenchPaneLayout() {
         <WorkbenchPaneIdContext value={() => paneId}>
           <WorkbenchPaneView
             canSplit
+            pageForTab={(id) => pages().get(id)}
+            closeTerminalSessions={closeTerminalSessions}
             nodeId={node().id}
             draggingTabId={drag()?.tabId}
             topRight={topRight() === node().id}
@@ -343,6 +356,25 @@ export function WorkbenchPaneLayout() {
     </div>
   );
 }
+
+// A touch drag often ends without a click. Discard only the click from this
+// gesture, never the next tap or a keyboard-activated button.
+function suppressDropClick() {
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  document.addEventListener("pointerdown", () => controller.abort(), options);
+  document.addEventListener(
+    "click",
+    (event) => {
+      controller.abort();
+      if (!event.detail) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    options,
+  );
+}
+
 function topRightLeaf(layout: LayoutState): string | undefined {
   let id = layout.rootId;
   while (id) {

@@ -1,3 +1,4 @@
+import { MachineProvider } from "../../src/state/machine.tsx";
 import "../../src/theme.css";
 import "../../src/solid/scopes.ts";
 import { render } from "@solidjs/web";
@@ -107,7 +108,6 @@ localStorage.setItem(
     },
   ]),
 );
-localStorage.setItem("rieul.selected-machine-id.v1", "fixture");
 Object.assign(window, { fixtureCalls: calls, fixturePng: newPng });
 
 function Fixture() {
@@ -157,7 +157,9 @@ render(
     <TestBunjaStoreProvider
       overrides={[override(rpcSessionBunja, () => session)]}
     >
-      <Fixture />
+      <MachineProvider id="fixture">
+        <Fixture />
+      </MachineProvider>
     </TestBunjaStoreProvider>
   ),
   document.querySelector("#root")!,

@@ -166,7 +166,7 @@ export const desktopBunja = bunja(() => {
     if (info.phase === "loading") return "Checking daemon support…";
     if (info.phase === "error")
       return "Daemon connection failed. Reconnect to the daemon and retry.";
-    if (info.phase !== "ready") return "Select a paired daemon to connect.";
+    if (info.phase !== "ready") return "Waiting for this machine to connect.";
     if (!supported())
       return "This daemon version does not offer Screen. Update the daemon to continue.";
     return undefined;

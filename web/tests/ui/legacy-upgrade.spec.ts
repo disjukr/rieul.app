@@ -17,6 +17,7 @@ test("legacy upgrade requires version read and explicit install; new connection 
     name: "Read update status",
     exact: true,
   });
+  await page.bringToFront();
   await read.focus();
   await expect(read).toBeFocused();
   await read.hover();

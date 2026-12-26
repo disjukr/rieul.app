@@ -7,12 +7,16 @@ import {
   verifyHistory,
   type VerifiedCluster,
 } from "../../../../cluster/trust.ts";
-import { machineStoreBunja } from "../../../../state/machine-store.ts";
+import {
+  machineBunja,
+  machineStoreBunja,
+} from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 
 export function useClusterClientRows() {
   const session = useBunja(rpcSessionBunja);
   const machines = useBunja(machineStoreBunja);
+  const owner = useBunja(machineBunja);
   const status = () => session().cluster();
   const [verified, setVerified] = createSignal<VerifiedCluster>();
   createEffect(
@@ -105,13 +109,13 @@ export function useClusterClientRows() {
     return Boolean(subjectPrefix() || (state && state.type !== "member"));
   };
   async function revoke(subject: string) {
-    const targetId = machines().selectedId();
+    const targetId = owner().machine()?.id;
     const grant = detail(subject);
     const { state, record } = status();
     if (!grant || state?.type !== "member" || !record?.history)
       throw new Error("The cluster approval is no longer current");
     const transport = await session().webTransport();
-    if (machines().selectedId() !== targetId || !detail(subject))
+    if (owner().machine()?.id !== targetId || !detail(subject))
       throw new Error("The cluster approval is no longer current");
     try {
       await revokeClusterGrant(
@@ -122,8 +126,7 @@ export function useClusterClientRows() {
         { history: record.history, admissionId: hex(state.localAdmissionId) },
       );
     } finally {
-      if (machines().selectedId() === targetId)
-        await session().refreshCluster();
+      if (owner().machine()?.id === targetId) await session().refreshCluster();
     }
   }
   return {

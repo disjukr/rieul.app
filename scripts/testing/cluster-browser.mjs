@@ -66,38 +66,41 @@ try {
     console.error("browser error:", error.message),
   );
   await page.goto(url);
-  await page.evaluate(async (b) => {
-    const protocol = await import("/src/protocol/client.ts"),
-      rpc = await import("/src/protocol/generated/client.ts");
-    window.fixtureTransport = await protocol.openWebTransport({
+  async function pairReplica(clientLabel) {
+    const machine = {
       id: "fixture",
       name: "Fixture member",
-      baseUrl: b.replace("/rieul/rpc", ""),
-    });
-    await rpc.startPairing(window.fixtureTransport, {
-      confirmationCode: "42",
-      clientLabel: "isolated cluster browser",
-    });
-  }, fixture.b);
-  const code = await readFile(fixture.codeFile, "utf8");
-  await page.evaluate(
-    async ({ code, b }) => {
-      const rpc = await import("/src/protocol/generated/client.ts");
-      const credentials = await rpc.completePairing(window.fixtureTransport, {
-        code,
-      });
-      const machine = {
-        id: "fixture",
-        name: "Fixture member",
-        baseUrl: b.replace("/rieul/rpc", ""),
-        ...credentials,
-      };
-      localStorage.setItem("rieul.machines.v1", JSON.stringify([machine]));
-      localStorage.setItem("rieul.selected-machine-id.v1", machine.id);
-      window.fixtureTransport.close();
-    },
-    { code, b: fixture.b },
-  );
+      baseUrl: fixture.b.replace("/rieul/rpc", ""),
+    };
+    await page.evaluate(
+      async ({ machine, clientLabel }) => {
+        const protocol = await import("/src/protocol/client.ts"),
+          rpc = await import("/src/protocol/generated/client.ts");
+        window.fixtureTransport = await protocol.openWebTransport(machine);
+        await rpc.startPairing(window.fixtureTransport, {
+          confirmationCode: "42",
+          clientLabel,
+        });
+      },
+      { machine, clientLabel },
+    );
+    const credentials = await page.evaluate(
+      async (code) => {
+        const rpc = await import("/src/protocol/generated/client.ts");
+        try {
+          return await rpc.completePairing(window.fixtureTransport, { code });
+        } finally {
+          window.fixtureTransport.close();
+        }
+      },
+      await readFile(fixture.codeFile, "utf8"),
+    );
+    return { ...machine, ...credentials };
+  }
+  const paired = await pairReplica("isolated cluster browser");
+  await page.evaluate((machine) => {
+    localStorage.setItem("rieul.machines.v1", JSON.stringify([machine]));
+  }, paired);
   await page.reload();
   try {
     await page.waitForFunction(
@@ -144,8 +147,7 @@ try {
     if (!machine) throw new Error("primary was not automatically discovered");
     const protocol = await import("/src/protocol/client.ts"),
       connection = await import("/src/cluster/connection.ts"),
-      rpc = await import("/src/protocol/generated/client.ts"),
-      storage = await import("/src/cluster/storage.ts");
+      rpc = await import("/src/protocol/generated/client.ts");
     const transport = await protocol.openWebTransport(machine);
     const record = await connection.authenticateCluster(transport, machine);
     const environment = await rpc.getDaemonEnvironment(transport);
@@ -166,6 +168,37 @@ try {
   assert.equal(outcome.exported, false);
   assert.ok(outcome.discovered >= 2);
   assert.ok(outcome.home);
+  // The two daemons share a layout, but must never share a tab's connection.
+  const replica = page.locator('[data-machine-group="fixture"]');
+  const primary = page.locator('[data-machine-group^="cluster:"]');
+  const ready = page.getByRole("button", { name: /Connection: Daemon ready/ });
+  await expect(ready).toHaveCount(2, { timeout: 20000 });
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await primary.locator("[data-machine-id]").click();
+  await replica.getByRole("button", { name: "Daemon", exact: true }).click();
+  await page.getByRole("button", { name: "Split right" }).click();
+  await primary.getByRole("button", { name: "Daemon", exact: true }).click();
+  const panes = page.locator(".workbench-pane:visible");
+  const localNode = '[data-local="true"]:visible';
+  async function expectBothMachines() {
+    await expect(panes).toHaveCount(2);
+    await expect(panes.first().locator(localNode)).toContainText("Replica", {
+      timeout: 15000,
+    });
+    await expect(panes.last().locator(localNode)).toContainText("Primary", {
+      timeout: 15000,
+    });
+    await expect(panes.first().locator(localNode)).toHaveAttribute(
+      "title",
+      new URL(fixture.b).origin,
+    );
+    await expect(panes.last().locator(localNode)).toHaveAttribute(
+      "title",
+      new URL(fixture.a).origin,
+    );
+    await expect(page.getByRole("tab")).toHaveCount(3);
+  }
+  await expectBothMachines();
   // Actual server-process restart with persisted certificate/key/database.
   await writeFile(fixture.restartRequest, "restart");
   let restarted;
@@ -208,23 +241,43 @@ try {
       { timeout: 20000 },
     )
     .toEqual(outcome.public);
-  await page.getByRole("button", { name: "Daemon", exact: true }).click();
-  await expect(
-    page.getByRole("region", { name: "Cluster", exact: true }),
-  ).toContainText("Cluster access is ready.");
-  await page
-    .getByRole("button", { name: "Leave cluster…", exact: true })
-    .click();
-  await expect(
-    page.getByRole("region", { name: "Cluster", exact: true }),
-  ).toContainText("primary must transfer its role");
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(ready).toHaveCount(2, { timeout: 20000 });
+  await expectBothMachines();
+  await page.reload();
+  await expectBothMachines();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("region", { name: "Cluster", exact: true }).screenshot({
+  await expectBothMachines();
+  await expect(panes.first()).toBeInViewport({ ratio: 0.99 });
+  await expect(panes.last()).toBeInViewport({ ratio: 0.99 });
+  await expect(page.getByRole("combobox", { name: "Switch pane" })).toHaveCount(
+    0,
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await panes.last().getByRole("button", { name: "Pane actions" }).click();
+  await page.getByRole("menuitem", { name: "Close pane" }).click();
+  await expect(panes).toHaveCount(1);
+  const region = page.getByRole("region", { name: "Cluster", exact: true });
+  await region
+    .getByRole("button", { name: "Leave cluster", exact: true })
+    .click();
+  const leave = page.getByRole("dialog", { name: "Leave cluster" });
+  await expect(leave).toContainText("primary must transfer its role");
+  await leave.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await region.screenshot({
     path: new URL("../../tmp/cluster-browser-narrow.png", import.meta.url)
       .pathname,
   });
   await page.setViewportSize({ width: 1280, height: 900 });
+  // Promotion retires the original direct pairing. Use a separate local
+  // pairing for operations that intentionally leave and rejoin this cluster.
+  await page.waitForFunction(() =>
+    JSON.parse(localStorage.getItem("rieul.machines.v1")).every(
+      (m) => !m.clientSecret,
+    ),
+  );
+  const localPair = await pairReplica("isolated direct client");
+  const endpoints = { a: fixture.a, local: localPair };
   const second = await context.newPage();
   await second.goto(url);
   const keys = await Promise.all(
@@ -237,10 +290,7 @@ try {
     ),
   );
   assert.deepEqual(keys[0], keys[1]);
-  const storageFailure = await second.evaluate(async () => {
-    const m = JSON.parse(localStorage.getItem("rieul.machines.v1")).find(
-      (m) => m.clientSecret,
-    );
+  const storageFailure = await second.evaluate(async (m) => {
     const p = await import("/src/protocol/client.ts"),
       r = await import("/src/protocol/generated/client.ts"),
       c = await import("/src/cluster/connection.ts");
@@ -264,7 +314,7 @@ try {
     const environment = await r.getDaemonEnvironment(t);
     t.close();
     return { failed, localStillWorks: Boolean(environment.homeDirectory) };
-  });
+  }, localPair);
   assert.deepEqual(storageFailure, { failed: true, localStillWorks: true });
   await second.close();
   await page.reload();
@@ -273,12 +323,11 @@ try {
     return Array.from((await readCluster(id)).publicKey);
   }, outcome.cluster);
   assert.deepEqual(saved, outcome.public);
-  await page.evaluate(async (a) => {
+  await page.evaluate(async ({ a, local }) => {
     const list = JSON.parse(localStorage.getItem("rieul.machines.v1"));
-    const local = list.find((m) => m.clientSecret),
-      source = list.find(
-        (m) => m.cluster && m.baseUrl === a.replace("/rieul/rpc", ""),
-      );
+    const source = list.find(
+      (m) => m.cluster && m.baseUrl === a.replace("/rieul/rpc", ""),
+    );
     const protocol = await import("/src/protocol/client.ts"),
       rpc = await import("/src/protocol/generated/client.ts"),
       manage = await import("/src/cluster/manage.ts"),
@@ -326,13 +375,12 @@ try {
     } finally {
       target.close();
     }
-  }, fixture.a);
+  }, endpoints);
   // Move management to B through the product helper, then exercise the actual
   // B UI to transfer it back to A. Ordinary member access remains independent.
-  await page.evaluate(async (a) => {
+  await page.evaluate(async ({ a, local }) => {
     const list = JSON.parse(localStorage.getItem("rieul.machines.v1"));
     const source = list.find((m) => m.baseUrl === a.replace("/rieul/rpc", ""));
-    const local = list.find((m) => m.clientSecret);
     const p = await import("/src/protocol/client.ts"),
       c = await import("/src/cluster/connection.ts"),
       r = await import("/src/protocol/generated/client.ts"),
@@ -357,31 +405,51 @@ try {
     } finally {
       transport.close();
     }
-  }, fixture.a);
-  const region = page.getByRole("region", { name: "Cluster", exact: true });
-  await expect(region).toContainText("This daemon is the primary", {
+  }, endpoints);
+  // A new admission is a different machine from the detached shortcut.
+  // The original tab must stay with its old identity. Open the new one
+  // explicitly, even though both point to the same address.
+  const rejoined = await page.waitForFunction(
+    (baseUrl) =>
+      JSON.parse(localStorage.getItem("rieul.machines.v1")).find(
+        (m) => m.baseUrl === baseUrl && m.cluster,
+      )?.id,
+    localPair.baseUrl,
+    { timeout: 20000 },
+  );
+  const rejoinedId = await rejoined.jsonValue();
+  await expect(page.locator("[data-tab-machine]")).toHaveAttribute(
+    "data-tab-machine",
+    "fixture",
+  );
+  const member = page.locator(`[data-machine-group="${rejoinedId}"]`);
+  const disclosure = member.locator("[data-machine-id]");
+  if ((await disclosure.getAttribute("aria-expanded")) !== "true")
+    await disclosure.click();
+  await member.getByRole("button", { name: "Daemon", exact: true }).click();
+  await expect(region).toContainText("Primary · This daemon", {
     timeout: 15000,
   });
-  await page
-    .getByRole("button", { name: "Transfer primary…", exact: true })
+  const transfer = region.getByRole("button", {
+    name: /^Transfer primary to /,
+  });
+  await transfer.click();
+  const confirmation = page.getByRole("dialog", { name: "Transfer primary" });
+  await expect(confirmation).toContainText("Once sealed");
+  await confirmation
+    .getByRole("button", { name: "Confirm", exact: true })
     .click();
-  await region
-    .getByRole("combobox", { name: "Cluster member" })
-    .selectOption({ index: 1 });
-  await expect(region).toContainText("Once sealed");
-  await region.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expect(
-    region.getByRole("button", { name: "Confirm", exact: true }),
-  ).toHaveCount(0, { timeout: 15000 });
-  await expect(region).toContainText("Management is sealed");
-  await expect(region).toContainText("Local pairings are managed separately");
-  // Also cover the typed ClusterGrant forwarding principal, separately from
-  // the locally paired UI request below. Approve a disposable synthetic key,
-  // then revoke it using the existing cluster grant on a fresh B connection.
-  await page.evaluate(async () => {
-    const local = JSON.parse(localStorage.getItem("rieul.machines.v1")).find(
-      (m) => m.clientSecret,
+  await expect(confirmation).toHaveCount(0, { timeout: 15000 });
+  await expect(region).toContainText("Management sealed");
+  const clients = page.getByRole("region", { name: "Clients", exact: true });
+  await expect(clients).toContainText("Direct pairing");
+  // Approve a disposable synthetic key via the direct pairing and revoke it
+  // using the existing cluster grant on a fresh B connection.
+  await page.evaluate(async (direct) => {
+    const member = JSON.parse(localStorage.getItem("rieul.machines.v1")).find(
+      (m) => m.baseUrl === direct.baseUrl && m.cluster,
     );
+    const local = { ...direct, cluster: member.cluster };
     const p = await import("/src/protocol/client.ts"),
       r = await import("/src/protocol/generated/client.ts"),
       c = await import("/src/cluster/connection.ts"),
@@ -461,23 +529,70 @@ try {
       granted?.close();
       paired.close();
     }
-  });
+  }, localPair);
   await region
     .getByRole("button", { name: "Refresh cluster status", exact: true })
     .click();
+  const grant = clients.getByRole("button", { name: /Cluster access/ });
+  await expect(grant).toHaveCount(1);
+  // Stay on B: the replica must forward this request to A.
+  await expect(region).toContainText("Management sealed");
+  await grant.click();
+  const revoke = page.getByRole("button", {
+    name: "Revoke cluster access",
+    exact: true,
+  });
+  await revoke.click();
   await expect(
-    region.getByRole("button", { name: "Revoke cluster approval…" }),
-  ).toHaveCount(1);
-  // Stay on B: after handoff its local UI must forward Revoke over the real
-  // production with_system_roots TLS path to A. Only the child process trusts
-  // the fixture PEM; the browser never sends this mutation directly to A.
-  await expect(region).toContainText("Management is sealed");
-  await region
-    .getByRole("button", { name: "Revoke cluster approval…" })
-    .first()
-    .click();
-  await expect(region).toContainText("This does not remove a local pairing");
-  await region.getByRole("button", { name: "Confirm", exact: true }).click();
+    page.getByText("Separate direct pairings are not removed."),
+  ).toBeVisible();
+  await revoke.click();
+  // Revoking this browser disconnects its grant-authenticated sessions.
+  // Observe the signed removal over the independent direct pairing, then
+  // restore that pairing on the same shortcut to test local access recovery.
+  await page.evaluate(
+    async ({ direct, id, rejoinedId }) => {
+      const protocol = await import("/src/protocol/client.ts"),
+        rpc = await import("/src/protocol/generated/client.ts"),
+        storage = await import("/src/cluster/storage.ts"),
+        trust = await import("/src/cluster/trust.ts");
+      const record = await storage.readCluster(id);
+      const transport = await protocol.openWebTransport(direct);
+      try {
+        await protocol.authenticateWebTransport(
+          transport,
+          direct.clientId,
+          direct.clientSecret,
+        );
+        for (let i = 0; i < 100; i++) {
+          const history = await rpc.readClusterHistory(transport, {
+            clusterId: record.history.head.clusterId,
+          });
+          const verified = await trust.verifyHistory(history, record.history);
+          if (!verified.grants.has(trust.hex(record.grantId))) {
+            const key = "rieul.machines.v1";
+            const machines = JSON.parse(localStorage.getItem(key));
+            const shortcut = machines.find(
+              (machine) => machine.id === rejoinedId,
+            );
+            if (shortcut?.baseUrl !== direct.baseUrl)
+              throw new Error("Rejoined daemon shortcut changed address");
+            shortcut.clientId = direct.clientId;
+            shortcut.clientSecret = direct.clientSecret;
+            localStorage.setItem(key, JSON.stringify(machines));
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        throw new Error("The UI did not revoke this browser's grant");
+      } finally {
+        transport.close();
+      }
+    },
+    { direct: localPair, id: outcome.cluster, rejoinedId },
+  );
+  await page.reload();
+  await expect(clients).toContainText("Direct pairing", { timeout: 15000 });
   try {
     await page.waitForFunction(
       () =>
@@ -526,7 +641,7 @@ try {
     0,
   );
   console.log(
-    "PASS: browser pairing → automatic adoption/discovery → second-node RPC; nonextractable key, concurrent tabs, reload, actual synthetic process restart, narrow UI, storage failure, leave, cancel/rejoin, primary transfer UI, grant-authenticated and local-pairing replica → primary TLS approval revocation without automatic re-adoption",
+    "PASS: browser pairing → automatic adoption/discovery → second-node RPC; nonextractable key, concurrent tabs, reload, actual synthetic process restart, narrow UI, storage failure, leave, cancel/rejoin, primary transfer UI, shared panes on two machines, replica → primary TLS approval revocation without automatic re-adoption",
   );
 } finally {
   await browser?.close();

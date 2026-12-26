@@ -1,4 +1,3 @@
-import { ClusterConnections } from "./cluster-connections.tsx";
 import { style, theme } from "../zyzz.config.ts";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo } from "solid-js";
@@ -6,7 +5,6 @@ import { createEffect, createMemo } from "solid-js";
 import { useBunja } from "bunja/solid";
 
 import { machineStoreBunja } from "../state/machine-store.ts";
-import { MachineBaseUrlContext, MachineIdContext } from "../state/machine.tsx";
 import { className } from "./class-name.ts";
 import { MachineModalHost } from "./machine-panel/index.tsx";
 import { layoutBunja } from "./state.tsx";
@@ -20,12 +18,9 @@ import "./workbench/backdrop.css";
 export default function View() {
   return (
     <Layout>
-      <ClusterConnections />
-      <SelectedMachineIdProvider>
-        <TopBarRegion />
-        <WorkbenchRegion />
-        <MachineModalHost />
-      </SelectedMachineIdProvider>
+      <TopBarRegion />
+      <WorkbenchRegion />
+      <MachineModalHost />
     </Layout>
   );
 }
@@ -36,8 +31,8 @@ interface LayoutProps {
 function Layout(componentProps: LayoutProps) {
   const layout = useBunja(layoutBunja);
   const machineStore = useBunja(machineStoreBunja);
-  const hasWorkspace = createMemo(() => Boolean(machineStore().selected()));
-  const shellRef = { current: null as HTMLElement | null | null };
+  const hasWorkspace = createMemo(() => machineStore().machines().length > 0);
+  let shell: HTMLElement | undefined;
   const machinePanelCollapsed = () => layout().machinePanelCollapsed();
   const machinePanelTransitioning = () => layout().machinePanelTransitioning();
   const machinePanelWidth = () => layout().machinePanelWidth();
@@ -46,29 +41,34 @@ function Layout(componentProps: LayoutProps) {
     () => [],
     () => {
       if (!globalThis.matchMedia("(max-width: 680px)").matches) return;
-      const shell = shellRef.current;
       if (!shell) return;
       const target = shell;
-
-      function resetMobileRailPosition() {
-        target.scrollLeft = 0;
-      }
-
-      resetMobileRailPosition();
+      target.scrollLeft = 0;
+      // Browser scroll restoration can run after mount. Once the user taps,
+      // swipes or types, their navigation takes precedence over this reset.
+      const listeners = new AbortController();
       const timeout = globalThis.setTimeout(() => {
-        // Never interrupt a launcher that the user activated during startup.
-        if (!target.querySelector("[data-mobile-workbench-back]:focus")) {
-          resetMobileRailPosition();
-        }
+        listeners.abort();
+        target.scrollLeft = 0;
       }, 80);
-      return () => globalThis.clearTimeout(timeout);
+      function cancelReset() {
+        globalThis.clearTimeout(timeout);
+        listeners.abort();
+      }
+      for (const event of ["pointerdown", "keydown", "click", "wheel"])
+        target.addEventListener(event, cancelReset, {
+          capture: true,
+          passive: true,
+          signal: listeners.signal,
+        });
+      return cancelReset;
     },
   );
 
   return (
     <main
       ref={(el) => {
-        shellRef.current = el;
+        shell = el;
       }}
       class={className(
         styles.appShell({ className: "app-shell" }).class,
@@ -109,20 +109,6 @@ function Layout(componentProps: LayoutProps) {
   );
 }
 
-function SelectedMachineIdProvider(componentProps: { children?: JSX.Element }) {
-  const machineStore = useBunja(machineStoreBunja);
-  // Scope identity changes only when the selected ID or endpoint changes.
-  const selectedId = createMemo(() => machineStore().selected()?.id);
-  const selectedUrl = createMemo(() => machineStore().selected()?.baseUrl);
-  return (
-    <MachineIdContext value={selectedId}>
-      <MachineBaseUrlContext value={selectedUrl}>
-        {componentProps.children}
-      </MachineBaseUrlContext>
-    </MachineIdContext>
-  );
-}
-
 namespace styles {
   export const appShell = style({
     selectors: {
@@ -133,18 +119,9 @@ namespace styles {
         position: "relative",
         zIndex: 1,
       },
-      "&.machine-panel-collapsed .app-rail-expanded": {
-        display: "none",
-      },
-      "&.machine-panel-collapsed .app-rail-label": {
-        display: "none",
-      },
       "&.machine-panel-transitioning .app-rail-section": {
         // Lay out rail controls at their final width while the grid track animates.
         width: "calc(var(--rail-width) - var(--rail-padding-left)) !important",
-      },
-      "&.machine-panel-collapsed .app-rail": {
-        "--rail-machine-list-padding-inline": "6px",
       },
       "&.machine-panel-collapsed .workbench": {
         borderTopLeftRadius: theme.radius2xl,
@@ -167,6 +144,7 @@ namespace styles {
     backgroundColor: theme.bgCanvas,
     "@media (max-width: 680px)": {
       "--rail-separator-width": "0px",
+      "--pane-separator-size": "12px",
       "--workbench-edge-inset": "0px",
       gridTemplateColumns: "100% 100% !important",
       gridTemplateRows: "minmax(0,1fr) !important",
@@ -177,17 +155,11 @@ namespace styles {
           userSelect: "none",
           overflowX: "hidden !important",
         },
-        "&.machine-panel-collapsed .app-rail-label": {
-          display: "inline !important",
-        },
         "&::-webkit-scrollbar": {
           display: "none",
         },
         "&.machine-panel-transitioning .app-rail-section": {
           width: "100% !important",
-        },
-        "&.machine-panel-collapsed .app-rail-expanded": {
-          display: "inline-flex !important",
         },
       },
       overscrollBehaviorX: "contain",

@@ -1,8 +1,10 @@
 import { style, theme } from "../../../zyzz.config.ts";
-import { createMemo, lazy, Loading } from "solid-js";
+import { createEffect, createMemo, lazy, Loading } from "solid-js";
 
 import { useBunja } from "bunja/solid";
-import { workbenchTabBunja } from "../../../state/workbench.ts";
+import { machineBunja } from "../../../state/machine-store.ts";
+import { terminalShellsBunja } from "../../../state/terminal-shells.ts";
+import { workbenchBunja, workbenchTabBunja } from "../../../state/workbench.ts";
 import { AppsTool } from "./apps/index.tsx";
 import { DesktopTool } from "./desktop/index.tsx";
 import { DaemonTool } from "./daemon/index.tsx";
@@ -27,6 +29,14 @@ export function WorkbenchToolContent() {
   const tabState = useBunja(workbenchTabBunja);
   const tab = () => tabState().tab();
   const tool = createMemo(() => tab()?.tool);
+  const needsShell = createMemo(() => {
+    const current = tab();
+    return (
+      current?.tool === "terminal" &&
+      !current.terminalSessionId &&
+      !current.terminalLaunch
+    );
+  });
   const managementPage = createMemo(() => tab()?.daemonManagementPage);
   // A tab selection or a storage update can replace the entire tab object.
   // Only a change to the launch request should replace a running desktop.
@@ -103,13 +113,54 @@ export function WorkbenchToolContent() {
           return <ProcessesTool />;
         }
         if (tool() === "terminal") {
-          return <TerminalTool />;
+          return needsShell() ? <DefaultTerminal /> : <TerminalTool />;
         }
         if (tool() === "windows") {
           return <WindowsTool />;
         }
         return null;
       })()}
+    </>
+  );
+}
+
+// The compact rail and the + menu can disappear before the first shell
+// snapshot arrives. Let the new tab wait on its own machine's subscription.
+function DefaultTerminal() {
+  const machine = useBunja(machineBunja);
+  const shells = useBunja(terminalShellsBunja);
+  const workbench = useBunja(workbenchBunja);
+  const tab = useBunja(workbenchTabBunja);
+  createEffect(
+    () => ({
+      shell: machine().isPaired() ? shells().defaultShell() : undefined,
+      owner: workbench(),
+      id: tab().tabId,
+    }),
+    ({ shell, owner, id }) => {
+      if (!shell) return;
+      owner.updateTab(id, (current) =>
+        current.tool === "terminal" &&
+        !current.terminalSessionId &&
+        !current.terminalLaunch
+          ? {
+              ...current,
+              title: shell.name,
+              terminalLaunch: { command: shell.command, args: shell.args },
+            }
+          : current,
+      );
+    },
+  );
+  return (
+    <>
+      {machine().isPaired() ? (
+        <div {...styles.div()} role="status">
+          Waiting for a shell on {machine().machine()?.name}…
+        </div>
+      ) : (
+        <TerminalTool />
+      )}
     </>
   );
 }

@@ -39,7 +39,7 @@ import type {
   TerminalSessionInfo,
 } from "../../../../protocol/generated/rpc.ts";
 import { machineModalBunja } from "../../../../state/machine-modal.ts";
-import { machineStoreBunja } from "../../../../state/machine-store.ts";
+import { machineBunja } from "../../../../state/machine-store.ts";
 import type { Machine } from "../../../../state/machines.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import {
@@ -89,12 +89,12 @@ interface OpenTerminalOptions {
   title?: string;
 }
 export function TerminalTool() {
-  const machineStore = useBunja(machineStoreBunja);
+  const machineState = useBunja(machineBunja);
   const machineModal = useBunja(machineModalBunja);
   const rpcSession = useBunja(rpcSessionBunja);
   const tabState = useBunja(workbenchTabBunja);
-  const machine = () => machineStore().selected();
-  const isPaired = () => machineStore().selectedIsPaired();
+  const machine = () => machineState().machine();
+  const isPaired = () => machineState().isPaired();
   const daemonInstanceId = () => rpcSession().daemonInstanceId();
   const tab = () => tabState().tab();
   const focused = () => tabState().focused();
@@ -417,7 +417,7 @@ export function TerminalTool() {
     initialAfterSeq?: number,
   ) {
     if (generationRef.current !== generation) return;
-    const session = rpcSession();
+    const session = untrack(rpcSession);
     const controller = new AbortController();
     stopAttachRef.current = () => controller.abort();
     const current = () =>
@@ -979,7 +979,7 @@ export function TerminalTool() {
       fallback={
         <section {...styles.emptyWorkspace()}>
           <HardDrive size={28} />
-          <h2>No machine selected</h2>
+          <h2>Machine unavailable</h2>
         </section>
       }
     >

@@ -28,12 +28,11 @@ import {
   type ReqResMessage,
 } from "../../src/protocol/wire.ts";
 import { machineModalBunja } from "../../src/state/machine-modal.ts";
-import { machineStoreBunja } from "../../src/state/machine-store.ts";
+import { machineBunja } from "../../src/state/machine-store.ts";
 import { rpcSessionBunja } from "../../src/state/rpc-session.ts";
 import {
   type WorkbenchTab,
   type WorkbenchWindowsTabConfig,
-  workbenchPaneBunja,
   workbenchTabBunja,
 } from "../../src/state/workbench.ts";
 import View from "../../src/view/index.tsx";
@@ -83,7 +82,6 @@ if (daemonPage && !localStorage.getItem("rieul.machines.v1")) {
       },
     ]),
   );
-  localStorage.setItem("rieul.selected-machine-id.v1", "fixture");
 }
 
 type Model<T> = T extends Bunja<infer Value> ? Value : never;
@@ -91,6 +89,7 @@ function Fixture() {
   const [cancelledLists, setCancelledLists] = createSignal(0);
   const [tab, setTab] = createSignal<WorkbenchTab>({
     id: "fixture",
+    machineId: "fixture",
     tool: "windows",
     title: "Windows",
   });
@@ -304,7 +303,13 @@ function Fixture() {
     webTransport: async () => transport as unknown as WebTransport,
   });
   const changeDetail = (windowDetailId?: string, title = "Windows") =>
-    setTab({ id: "fixture", tool: "windows", windowDetailId, title });
+    setTab({
+      id: "fixture",
+      machineId: "fixture",
+      tool: "windows",
+      windowDetailId,
+      title,
+    });
 
   if (daemonPage) {
     return (
@@ -350,16 +355,17 @@ function Fixture() {
             () => ({}) as Model<typeof machineModalBunja>,
           ),
           override(
-            machineStoreBunja,
+            machineBunja,
             () =>
               ({
-                selected: createSignal({
+                machineId: "fixture",
+                machine: createSignal({
                   id: "fixture",
                   name: "Fixture",
                   baseUrl: "https://fixture.invalid",
                 })[0],
-                selectedIsPaired: createSignal(true)[0],
-              }) as Model<typeof machineStoreBunja>,
+                isPaired: createSignal(true)[0],
+              }) as Model<typeof machineBunja>,
           ),
           override(rpcSessionBunja, () => rpc),
           override(
@@ -368,15 +374,9 @@ function Fixture() {
               ({
                 tab,
                 setWindowDetailId: changeDetail,
+                openRelatedTab: (config: WorkbenchWindowsTabConfig) =>
+                  changeDetail(config.windowDetailId, config.title),
               }) as unknown as Model<typeof workbenchTabBunja>,
-          ),
-          override(
-            workbenchPaneBunja,
-            () =>
-              ({
-                addWindowsTab: (config?: WorkbenchWindowsTabConfig) =>
-                  changeDetail(config?.windowDetailId, config?.title),
-              }) as unknown as Model<typeof workbenchPaneBunja>,
           ),
         ]}
       >

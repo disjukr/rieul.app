@@ -1,3 +1,4 @@
+import { MachineProvider } from "../../src/state/machine.tsx";
 import "../../src/solid/scopes.ts";
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
@@ -99,7 +100,6 @@ function TopologyFixture() {
         baseUrl: "https://member.test",
         cluster: { id: clusterId, admissionId: hex(id(3)) },
       });
-      store().selectMachine(undefined);
     },
   });
   return <ClusterSection />;
@@ -144,8 +144,10 @@ render(
         ),
       ]}
     >
-      <TopologyFixture />
-      <ClientsFixture />
+      <MachineProvider id="local">
+        <TopologyFixture />
+        <ClientsFixture />
+      </MachineProvider>
     </TestBunjaStoreProvider>
   ),
   document.getElementById("root")!,

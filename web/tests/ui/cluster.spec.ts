@@ -13,6 +13,7 @@ test("cluster creation names full trust before confirmation; unsupported enrollm
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/tests/fixtures/cluster.html");
   const create = page.getByRole("button", { name: "Create cluster…" });
+  await page.bringToFront();
   await create.focus();
   await expect(create).toBeFocused();
   await create.hover();
@@ -177,6 +178,7 @@ test("Clients combines direct and cluster access while keeping removal scoped", 
   const removeCluster = grant.getByRole("button", {
     name: /Remove Cluster client/,
   });
+  await page.bringToFront();
   await removeCluster.focus();
   await expect(removeCluster).toBeFocused();
   await removeCluster.hover();
