@@ -1,6 +1,8 @@
+import { RpcError } from "../../../../../../../protocol/client.ts";
 import type { FileViewerImplId } from "../impl/index.ts";
 import type { FsEntry } from "../../../../../../../protocol/generated/rpc.ts";
-import { readFileBytes } from "../read-file-bytes.ts";
+import { readFileSnapshot } from "../read-file-bytes.ts";
+import type { SubscriptionSession } from "../../../../../../../state/rpc-recovery.ts";
 import type { Machine } from "../../../../../../../state/machines.ts";
 
 const sampleByteCount = 4096;
@@ -100,7 +102,7 @@ const textFilenames = new Set([
 export async function detectFileViewerImpl(
   machine: Machine | undefined,
   fsEntry: FsEntry,
-  webTransport: () => Promise<WebTransport>,
+  rpc: SubscriptionSession,
   signal: AbortSignal,
 ): Promise<DetectFileViewerImplResult> {
   const nameHint = detectFileViewerImplFromName(fsEntry);
@@ -112,10 +114,8 @@ export async function detectFileViewerImpl(
   }
 
   // A name-only decision must not depend on reconnecting to the daemon.
-  const transport = await webTransport();
-  signal.throwIfAborted();
   try {
-    const initialBytes = await readFileBytes(transport, fsEntry.path, {
+    const initialBytes = await readFileSnapshot(rpc, fsEntry.path, signal, {
       offset: 0,
       length: sampleByteCount,
     });
@@ -123,7 +123,8 @@ export async function detectFileViewerImpl(
       initialBytes,
       impl: detectFileViewerImplFromBytes(initialBytes, nameHint),
     };
-  } catch {
+  } catch (error) {
+    if (!(error instanceof RpcError)) throw error;
     return {
       initialBytes: new Uint8Array(),
       impl: nameHint ?? "text",

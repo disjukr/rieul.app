@@ -146,3 +146,79 @@ for (const action of [
     await expect(folder).toBeVisible();
   });
 }
+
+test("a fresh directory snapshot cannot replace a dirty editor or silently overwrite a remote change", async ({
+  page,
+}) => {
+  await page.goto(fixture + "?execute&watch");
+  await page.getByRole("row").filter({ hasText: textName }).press("Enter");
+  await expect(
+    page.getByText("Synthetic file contents", { exact: true }),
+  ).toBeVisible();
+  const editor = page.locator(".monaco-editor").first();
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("My unsaved changes");
+  await expect(editor).toContainText("My unsaved changes");
+  const writes = () =>
+    page.evaluate(() => Reflect.get(window, "executeFixtureWrites").length);
+  await page.evaluate(() => {
+    window.executeWatchFixture.offline = true;
+  });
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(page.getByText("Fixture disconnected")).toBeVisible();
+  await page.evaluate(() => {
+    window.executeWatchFixture.offline = false;
+    window.executeWatchFixture.refreshFile(99);
+  });
+  await expect(
+    page.getByText("The file changed on the machine. Your draft is preserved."),
+  ).toBeVisible();
+  await expect(editor).toContainText("My unsaved changes");
+  expect(await writes()).toBe(0);
+  const dialog = page.waitForEvent("dialog");
+  const save = page.keyboard.press("ControlOrMeta+s");
+  const conflict = await dialog;
+  expect(conflict.message()).toContain("Overwrite it with your draft?");
+  await conflict.dismiss();
+  await save;
+  expect(await writes()).toBe(0);
+  await expect(editor).toContainText("My unsaved changes");
+  page.once("dialog", async (confirm) => confirm.accept());
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(writes).toBe(1);
+  await expect(editor).toContainText("My unsaved changes");
+});
+
+test("edits made during a slow save stay dirty when the older acknowledgement arrives", async ({
+  page,
+}) => {
+  await page.goto(fixture + "?execute&watch");
+  await page.getByRole("row").filter({ hasText: textName }).press("Enter");
+  await expect(
+    page.getByText("Synthetic file contents", { exact: true }),
+  ).toBeVisible();
+  const editor = page.locator(".monaco-editor").first();
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("Submitted");
+  await page.evaluate(() => window.executeWatchFixture.holdWrite());
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(page.getByText("Saving", { exact: true })).toBeVisible();
+  await page.keyboard.insertText(" newer draft");
+  await page.evaluate(() => window.executeWatchFixture.releaseWrite());
+  await expect(page.getByText("Saving", { exact: true })).toHaveCount(0);
+  await expect(editor).toContainText("Submitted newer draft");
+  await page
+    .getByRole("button", {
+      name: "Close " + textName + " with unsaved changes",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByRole("dialog")).toContainText("Unsaved changes");
+  expect(
+    await page.evaluate(
+      () => Reflect.get(window, "executeFixtureWrites").length,
+    ),
+  ).toBe(1);
+});

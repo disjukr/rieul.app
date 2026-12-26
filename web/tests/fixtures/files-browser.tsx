@@ -1,3 +1,4 @@
+import { readFileBytes } from "../../src/view/workbench/tool/files/content/file-viewer/read-file-bytes.ts";
 import "../../src/theme.css";
 import "../../src/view/workbench/backdrop.css";
 import { WorkbenchGlass } from "../../src/view/workbench/glass.tsx";
@@ -226,11 +227,19 @@ if (withRegistry) {
     executeDaemonInfoQueries: daemonInfoQueries,
   });
 }
+let writeGate: ReturnType<typeof Promise.withResolvers<void>> | undefined;
 const watchFixture = {
   opened: 0,
   canceled: 0,
   offline: false,
   refreshFile(_size?: number) {},
+  holdWrite() {
+    writeGate = Promise.withResolvers<void>();
+  },
+  releaseWrite() {
+    writeGate?.resolve();
+    writeGate = undefined;
+  },
   emitSnapshot(_resync?: boolean) {},
   emitPatch() {},
 };
@@ -491,8 +500,9 @@ const transport = {
           controller.enqueue(encodeReqResMessageSequence([{ kind, payload }]));
           controller.close();
         },
-        close() {
+        async close() {
           if (!writePath) return;
+          if (writeGate) await writeGate.promise;
           const size = writeChunks.reduce(
             (total, chunk) => total + chunk.length,
             0,
@@ -570,6 +580,8 @@ const overrides = [
               impl: initialImpl,
             })[0],
             webTransport: async () => transport,
+            readBytes: (signal: AbortSignal) =>
+              readFileBytes(transport, fsEntry.path, signal),
           };
         }),
       ]),

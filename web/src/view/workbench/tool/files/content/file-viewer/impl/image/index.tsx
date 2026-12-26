@@ -10,7 +10,6 @@ import {
   RotateCcw,
 } from "../../../../../../../../solid/icons.tsx";
 import type { FsEntry } from "../../../../../../../../protocol/generated/rpc.ts";
-import { readFileBytes } from "../../read-file-bytes.ts";
 import {
   FilesActionsContext,
   requireFilesActions,
@@ -70,7 +69,7 @@ export default function ImageFileViewer() {
   const fsEntry = createMemo(() => viewer().fsEntry);
   const viewerState = () => viewer().state();
   const machine = () => viewer().machine();
-  const webTransport = createMemo(() => viewer().webTransport);
+  const readBytes = createMemo(() => viewer().readBytes);
   const requiresConfirmation = createMemo(() => {
     const size = fsEntry().size;
     return size === undefined || size > inlineOpenLimitBytes;
@@ -97,14 +96,14 @@ export default function ImageFileViewer() {
       machine: machine(),
       viewerState: viewerState(),
       fsEntry: fsEntry(),
-      webTransport: webTransport(),
+      readBytes: readBytes(),
     }),
     ({
       confirmed: currentConfirmed,
       machine: currentMachine,
       viewerState: currentViewerState,
       fsEntry: currentFsEntry,
-      webTransport: currentWebTransport,
+      readBytes: currentReadBytes,
     }) => {
       if (
         !currentConfirmed ||
@@ -112,7 +111,7 @@ export default function ImageFileViewer() {
         currentViewerState.phase !== "ready"
       )
         return;
-      let cancelled = false;
+      const controller = new AbortController();
       let objectUrl: string | undefined;
       setState({ phase: "loading" });
       void (async () => {
@@ -122,18 +121,15 @@ export default function ImageFileViewer() {
             currentViewerState.initialBytes,
           )
             ? currentViewerState.initialBytes
-            : await readFileBytes(
-                await currentWebTransport(),
-                currentFsEntry.path,
-              );
-          if (cancelled) return;
+            : await currentReadBytes(controller.signal);
+          if (controller.signal.aborted) return;
           const blob = new Blob([new Uint8Array(bytes)], {
             type: imageMimeType(currentFsEntry.path, bytes),
           });
           objectUrl = URL.createObjectURL(blob);
           setState({ phase: "ready", objectUrl });
         } catch (err) {
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             setState({
               phase: "error",
               message: err instanceof Error ? err.message : String(err),
@@ -142,7 +138,7 @@ export default function ImageFileViewer() {
         }
       })();
       return () => {
-        cancelled = true;
+        controller.abort();
         if (objectUrl) URL.revokeObjectURL(objectUrl);
       };
     },

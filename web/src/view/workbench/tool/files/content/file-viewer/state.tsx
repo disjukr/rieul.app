@@ -16,6 +16,7 @@ import { machineBunja } from "../../../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../../../state/rpc-session.ts";
 import { WorkbenchTabIdScope } from "../../../../../../state/workbench-scopes.ts";
 import { type FileViewerImplId, isFileViewerImpl } from "./impl/index.ts";
+import { readFileSnapshot } from "./read-file-bytes.ts";
 import { detectFileViewerImpl } from "./impl-detector/index.ts";
 type FileViewerState =
   | {
@@ -107,7 +108,7 @@ export const fileViewerBunja = bunja(() => {
       const result = await detectFileViewerImpl(
         currentMachine,
         fsEntry,
-        rpcSession.webTransport,
+        rpcSession,
         signal,
       );
       if (signal.aborted) return;
@@ -134,6 +135,8 @@ export const fileViewerBunja = bunja(() => {
     state,
     tabId,
     webTransport: rpcSession.webTransport,
+    readBytes: (signal: AbortSignal) =>
+      readFileSnapshot(rpcSession, fsEntry.path, signal),
   };
 });
 export function requireFsEntry(

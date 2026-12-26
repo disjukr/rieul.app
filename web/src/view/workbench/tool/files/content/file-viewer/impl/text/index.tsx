@@ -18,10 +18,10 @@ import {
 import { workbenchTabBunja } from "../../../../../../../../state/workbench.ts";
 import {
   FilesActionsContext,
+  FilesExplorerContext,
   requireFilesActions,
 } from "../../../../context.tsx";
 import { BigFileWarning } from "../../big-file-warning.tsx";
-import { readFileBytes } from "../../read-file-bytes.ts";
 import {
   fileViewerBunja,
   FsEntryContext,
@@ -57,12 +57,13 @@ export default function TextFileViewer() {
   });
   const actions = requireFilesActions(useContext(FilesActionsContext));
   const viewer = useBunja(fileViewerBunja);
+  const explorer = useContext(FilesExplorerContext);
   const tabState = useBunja(workbenchTabBunja);
   const fsEntry = requireFsEntry(useContext(FsEntryContext));
   const viewerState = () => viewer().state();
   const machine = () => viewer().machine();
   const dirty = () => tabState().dirty();
-  const webTransport = createMemo(() => viewer().webTransport);
+  const readBytes = createMemo(() => viewer().readBytes);
   const requiresConfirmation = createMemo(() => {
     const size = fsEntry().size;
     return size === undefined || size > inlineOpenLimitBytes;
@@ -76,6 +77,16 @@ export default function TextFileViewer() {
   const fileVersionKey = createMemo(() =>
     textFileVersionKey(fsEntry().path, fsEntry().size, fsEntry().modifiedAtMs),
   );
+  const externallyChanged = createMemo(() => {
+    const latest = explorer?.()?.openedFile();
+    return (
+      dirty() &&
+      latest?.path === fsEntry().path &&
+      latest !== undefined &&
+      textFileVersionKey(latest.path, latest.size, latest.modifiedAtMs) !==
+        fileVersionKey()
+    );
+  });
   const [state, setState] = createSignal<FileReadState>({ phase: "loading" });
   const readyState = createMemo(() => {
     const value = state();
@@ -106,7 +117,7 @@ export default function TextFileViewer() {
       fileVersionKey: fileVersionKey(),
       fsEntry: fsEntry(),
       tabState: tabState(),
-      webTransport: webTransport(),
+      readBytes: readBytes(),
     }),
     ({
       confirmed: currentConfirmed,
@@ -116,7 +127,7 @@ export default function TextFileViewer() {
       fileVersionKey: currentFileVersionKey,
       fsEntry: currentFsEntry,
       tabState: currentTabState,
-      webTransport: currentWebTransport,
+      readBytes: currentReadBytes,
     }) => {
       if (
         !currentConfirmed ||
@@ -134,17 +145,14 @@ export default function TextFileViewer() {
         ownSavedFileVersionRef.current = undefined;
         return;
       }
-      let cancelled = false;
+      const controller = new AbortController();
       savedTextRef.current = undefined;
       currentTabState.setDirty(false);
       setState({ phase: "loading" });
       void (async () => {
         try {
-          const bytes = await readFileBytes(
-            await currentWebTransport(),
-            currentFsEntry.path,
-          );
-          if (cancelled) return;
+          const bytes = await currentReadBytes(controller.signal);
+          if (controller.signal.aborted) return;
           const text = decodeTextFile(bytes);
           loadedFileVersionKeyRef.current = currentFileVersionKey;
           savedTextRef.current = text;
@@ -154,7 +162,7 @@ export default function TextFileViewer() {
             saving: false,
           });
         } catch (err) {
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             setState({
               phase: "error",
               message: err instanceof Error ? err.message : String(err),
@@ -163,7 +171,7 @@ export default function TextFileViewer() {
         }
       })();
       return () => {
-        cancelled = true;
+        controller.abort();
       };
     },
   );
@@ -182,10 +190,18 @@ export default function TextFileViewer() {
     });
   }
   function saveDraftText(nextText: string) {
+    if (readyState()?.saving) return;
+    if (
+      externallyChanged() &&
+      !globalThis.confirm(
+        "The file changed on the machine. Overwrite it with your draft?",
+      )
+    )
+      return;
     const saveId = ++saveGeneration;
     const savedEntry = fsEntry();
     const savedViewer = viewer();
-    const currentWebTransport = webTransport();
+    const currentWebTransport = savedViewer.webTransport;
     const currentFileVersionKey = fileVersionKey();
     const currentTabState = tabState();
     setState((current) =>
@@ -229,13 +245,12 @@ export default function TextFileViewer() {
           current.phase === "ready"
             ? {
                 ...current,
-                draftText: nextText,
                 saveError: undefined,
                 saving: false,
               }
             : current,
         );
-        currentTabState.setDirty(false);
+        currentTabState.setDirty(readyState()?.draftText !== nextText);
       } catch (err) {
         if (
           !alive ||
@@ -292,9 +307,15 @@ export default function TextFileViewer() {
               onChange={changeDraftText}
               onSave={saveDraftText}
             />
-            {readyState()!.saving || readyState()!.saveError ? (
-              <div {...styles.div2()}>
-                {readyState()!.saving ? "Saving" : readyState()!.saveError}
+            {readyState()!.saving ||
+            readyState()!.saveError ||
+            externallyChanged() ? (
+              <div {...styles.div2()} role="status">
+                {readyState()!.saving
+                  ? "Saving"
+                  : externallyChanged()
+                    ? "The file changed on the machine. Your draft is preserved."
+                    : readyState()!.saveError}
               </div>
             ) : null}
           </div>

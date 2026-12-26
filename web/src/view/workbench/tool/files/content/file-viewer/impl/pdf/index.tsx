@@ -4,7 +4,6 @@ import * as pdfjs from "pdfjs-dist";
 import { useBunja } from "bunja/solid";
 
 import type { FsEntry } from "../../../../../../../../protocol/generated/rpc.ts";
-import { readFileBytes } from "../../read-file-bytes.ts";
 import {
   FilesActionsContext,
   requireFilesActions,
@@ -55,7 +54,7 @@ export default function PdfFileViewer() {
   const fsEntry = createMemo(() => viewer().fsEntry);
   const viewerState = () => viewer().state();
   const machine = () => viewer().machine();
-  const webTransport = createMemo(() => viewer().webTransport);
+  const readBytes = createMemo(() => viewer().readBytes);
   const requiresConfirmation = createMemo(() => {
     const size = fsEntry().size;
     return size === undefined || size > inlineOpenLimitBytes;
@@ -82,14 +81,14 @@ export default function PdfFileViewer() {
       machine: machine(),
       viewerState: viewerState(),
       fsEntry: fsEntry(),
-      webTransport: webTransport(),
+      readBytes: readBytes(),
     }),
     ({
       confirmed: currentConfirmed,
       machine: currentMachine,
       viewerState: currentViewerState,
       fsEntry: currentFsEntry,
-      webTransport: currentWebTransport,
+      readBytes: currentReadBytes,
     }) => {
       if (
         !currentConfirmed ||
@@ -97,7 +96,7 @@ export default function PdfFileViewer() {
         currentViewerState.phase !== "ready"
       )
         return;
-      let cancelled = false;
+      const controller = new AbortController();
       setState({ phase: "loading" });
       void (async () => {
         try {
@@ -106,14 +105,11 @@ export default function PdfFileViewer() {
             currentViewerState.initialBytes,
           )
             ? currentViewerState.initialBytes
-            : await readFileBytes(
-                await currentWebTransport(),
-                currentFsEntry.path,
-              );
-          if (cancelled) return;
+            : await currentReadBytes(controller.signal);
+          if (controller.signal.aborted) return;
           setState({ phase: "ready", bytes });
         } catch (err) {
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             setState({
               phase: "error",
               message: err instanceof Error ? err.message : String(err),
@@ -122,7 +118,7 @@ export default function PdfFileViewer() {
         }
       })();
       return () => {
-        cancelled = true;
+        controller.abort();
       };
     },
   );

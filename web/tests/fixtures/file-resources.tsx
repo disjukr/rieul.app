@@ -66,6 +66,9 @@ const imageModel = {
   })[0],
   machine,
   tabId: "image",
+  readBytes: async (): Promise<Uint8Array> => {
+    throw new Error("Fixture must use complete initial bytes");
+  },
   webTransport: async (): Promise<WebTransport> => {
     throw new Error("Fixture must use complete initial bytes");
   },
@@ -88,6 +91,7 @@ const pdfModel = {
   machine,
   tabId: "pdf",
   webTransport: imageModel.webTransport,
+  readBytes: imageModel.readBytes,
 };
 const urls = { created: [] as string[], revoked: [] as string[] };
 const createUrl = URL.createObjectURL.bind(URL);
