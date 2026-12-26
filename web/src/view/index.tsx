@@ -146,10 +146,13 @@ namespace styles {
         position: "relative",
         zIndex: 1,
       },
-      "&.machine-panel-transitioning .app-rail-section": {
-        // Lay out rail controls at their final width while the grid track animates.
-        width: "calc(var(--rail-width) - var(--rail-padding-left)) !important",
-      },
+      "&.machine-panel-transitioning .app-rail-section, &.machine-panel-collapsed .app-rail-section":
+        {
+          // The grid animation can outlast its timer by a frame. Keep the
+          // collapsed controls pinned to their final width across that boundary.
+          width:
+            "calc(var(--rail-width) - var(--rail-padding-left)) !important",
+        },
       "&.machine-panel-collapsed .workbench": {
         borderTopLeftRadius: theme.radius2xl,
       },
@@ -185,9 +188,10 @@ namespace styles {
         "&::-webkit-scrollbar": {
           display: "none",
         },
-        "&.machine-panel-transitioning .app-rail-section": {
-          width: "100% !important",
-        },
+        "&.machine-panel-transitioning .app-rail-section, &.machine-panel-collapsed .app-rail-section":
+          {
+            width: "100% !important",
+          },
       },
       overscrollBehaviorX: "contain",
       scrollSnapType: "x mandatory",
