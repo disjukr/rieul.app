@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use rieul_daemon_core::config::{
-    client_credentials_path, load_or_generated_default, profile_id_for_config_path, save,
+    client_credentials_path, load_or_generated_default, profile_id_for_config_path, save_listen_addr,
     windows_program_data_config_path, SystemConfig,
 };
 use rieul_daemon_host::server::run_system_server;
@@ -101,6 +101,7 @@ fn main() -> Result<()> {
         } => {
             let config_path = config.unwrap_or_else(windows_program_data_config_path);
             let mut config = load_or_generated_default(&config_path)?;
+            let listen_override = listen.is_some();
             let listen = match listen {
                 Some(listen) => {
                     config.listen_addr = listen.to_string();
@@ -108,7 +109,9 @@ fn main() -> Result<()> {
                 }
                 None => config.listen_addr.parse()?,
             };
-            save(&config_path, &config)?;
+            if listen_override || !config_path.try_exists()? {
+                save_listen_addr(&config_path, &config)?;
+            }
             let credentials_path = client_credentials_path(&config_path);
             let daemon_url = url.unwrap_or_else(|| default_pairing_url(&config, listen));
             println!("URL: {daemon_url}");

@@ -34,10 +34,12 @@ use notify::{Event, RecursiveMode, Watcher};
 use rieul_daemon_core::config::{
     client_credentials_path, daemon_agent_workspaces_path, daemon_state_database_path,
     daemon_status_path, load_client_credentials_or_default, load_or_default,
-    load_or_generated_default, save, save_client_credentials, ClientCredentialRecord,
+    load_or_generated_default, save_client_credentials, ClientCredentialRecord,
     ClientCredentials, SystemConfig,
 };
 use rieul_daemon_core::generated::rpc::{
+#[cfg(test)]
+use rieul_daemon_core::config::save;
     AgentProjectsTableEvent, AgentProvidersTableEvent, AgentSessionEvent, AttachAgentSessionReq,
     CreateAgentProjectReq, CreateAgentSessionReq, CreateAgentTurnReq, ListAgentSessionTurnsReq,
     ListAgentSessionsReq, RemoveAgentProjectReq, SetAgentSessionConfigReq,
@@ -613,7 +615,10 @@ fn load_startup_config(
         None => parse_listen_addr(&config)?,
     };
     if should_create || listen_override.is_some() {
-        save(config_path, &config)?;
+        rieul_daemon_core::config::save_listen_addr(config_path, &config)?;
+    }
+    if let Err(error) = rieul_daemon_core::config::import_daemon_name(config_path) {
+        warn!(%error, "could not import the previous daemon name");
     }
     Ok(StartupConfig {
         config,
@@ -814,7 +819,6 @@ async fn reload_certificates(
         let response = (|| -> Result<()> {
             let certificate =
                 prepare_server_certificate(&mut config, addr, &config_path, &provider)?;
-            save(&config_path, &config)?;
             if resolver.replace(certificate.certified_key)? {
                 info!("reloaded WebTransport TLS certificate");
             }
@@ -861,7 +865,6 @@ async fn scheduled_reload_loop(
             }
             let certificate =
                 prepare_server_certificate(&mut config, addr, &config_path, &provider)?;
-            save(&config_path, &config)?;
             resolver.replace(certificate.certified_key)?;
             Ok(())
         })();
@@ -4722,10 +4725,14 @@ impl From<RpcResponse> for UnaryRpcOutcome {
 impl HostRpcHandler {
     async fn get_daemon_info(&mut self, _: ()) -> Result<UnaryRpcOutcome> {
         let mut info = DaemonInfo::current_with_supported_procs(self.rpc_handlers.supported_procs());
-        if authenticated_client_id(&self.session_state).await.is_some() {
-            info.daemon_name = rieul_daemon_core::config::read_daemon_name(&self.config_path)
-                .ok()
-                .flatten();
+        if is_authenticated(&self.session_state).await {
+            let path = self.config_path.clone();
+            info.daemon_name = tokio::task::spawn_blocking(move || {
+                rieul_daemon_core::config::read_daemon_name(&path)
+            })
+            .await?
+            .ok()
+            .flatten();
         }
         Ok(RpcResponse::GetDaemonInfo(info).into())
     }

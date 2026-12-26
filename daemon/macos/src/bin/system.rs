@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 #[cfg(target_os = "macos")]
 use rieul_daemon_core::config::{
     SystemConfig, client_credentials_path, load_or_generated_default, macos_system_config_path,
-    save,
+    save_listen_addr,
 };
 #[cfg(target_os = "macos")]
 use rieul_daemon_host::server::run_system_server_with_readiness;
@@ -183,6 +183,7 @@ async fn main() -> Result<()> {
         } => {
             let config_path = config.unwrap_or_else(macos_system_config_path);
             let mut config = load_or_generated_default(&config_path)?;
+            let listen_override = listen.is_some();
             let listen = match listen {
                 Some(listen) => {
                     config.listen_addr = listen.to_string();
@@ -190,7 +191,9 @@ async fn main() -> Result<()> {
                 }
                 None => config.listen_addr.parse()?,
             };
-            save(&config_path, &config)?;
+            if listen_override || !config_path.try_exists()? {
+                save_listen_addr(&config_path, &config)?;
+            }
             let credentials_path = client_credentials_path(&config_path);
             let daemon_url = url.unwrap_or_else(|| default_pairing_url(&config, listen));
             println!("URL: {daemon_url}");
