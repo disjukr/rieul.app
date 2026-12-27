@@ -353,9 +353,13 @@ test("terminal reveals a sharp tinted scene without clearing its neighbor or pan
     body: composite,
     contentType: "image/png",
   });
-  await glass.evaluate((node) => node.style.setProperty("display", "none"));
+  // Removing the glass from layout makes its ResizeObserver clear the
+  // terminal cutout and restores the pane backdrop during the comparison.
+  await glass.evaluate((node) =>
+    node.style.setProperty("visibility", "hidden"),
+  );
   const bare = await page.screenshot();
-  await glass.evaluate((node) => node.style.removeProperty("display"));
+  await glass.evaluate((node) => node.style.removeProperty("visibility"));
   const pixel = (image: Buffer, x: number, y: number) =>
     sharp(image)
       .extract({ left: Math.floor(x), top: Math.floor(y), width: 1, height: 1 })
