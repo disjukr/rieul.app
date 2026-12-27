@@ -85,11 +85,12 @@ test("daemon cluster topology draws signed primary-to-replica relationships on m
   ).toBe(
     await primary.evaluate((card) => getComputedStyle(card).backgroundColor),
   );
-  expect(
-    await replicaCard.evaluate((card) => getComputedStyle(card).borderTopColor),
-  ).not.toBe(
-    await primary.evaluate((card) => getComputedStyle(card).borderTopColor),
-  );
+  await expect(replicaCard).toHaveAttribute("aria-current", "true");
+  await expect(replicaCard).toContainText("Replica · This daemon");
+  await expect(primary).not.toHaveAttribute("aria-current", "true");
+  for (const card of [primary, replicaCard]) {
+    await expect(card).toHaveCSS("backdrop-filter", /blur/);
+  }
   await expect(
     graph.getByRole("button", { name: /Transfer primary/ }),
   ).toHaveCount(0);

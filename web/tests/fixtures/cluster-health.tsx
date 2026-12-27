@@ -1,6 +1,7 @@
 import { MachineProvider } from "../../src/state/machine.tsx";
 import "../../src/solid/scopes.ts";
 import "../../src/theme.css";
+import { root } from "iu";
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
 import { override } from "bunja";
@@ -166,7 +167,9 @@ render(
       ]}
     >
       <MachineProvider id="health-local">
-        <ClusterSection />
+        <div class={root}>
+          <ClusterSection />
+        </div>
       </MachineProvider>
     </TestBunjaStoreProvider>
   ),

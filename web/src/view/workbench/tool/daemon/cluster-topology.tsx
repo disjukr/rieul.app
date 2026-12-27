@@ -19,7 +19,7 @@ import {
   Unlink,
 } from "../../../../solid/icons.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
-import { Button } from "iu";
+import { Button, Card, StatusDot } from "iu";
 import { MachineIcon } from "../../../machine-icon.tsx";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
 
@@ -118,55 +118,67 @@ export function ClusterTopology(props: ClusterTopologyProps) {
             {transition() ? ` · ${transition()}` : ""}
           </small>
           {!local() && props.health !== "unsupported" ? (
-            <span {...styles.healthChip()} data-health={peerHealth()}>
-              {healthLabel()}
-            </span>
+            <StatusDot
+              showLabel
+              label={healthLabel()}
+              tone={
+                peerHealth() === "reachable"
+                  ? "success"
+                  : peerHealth()
+                    ? "warning"
+                    : "neutral"
+              }
+              pulse={props.health === "checking"}
+            />
           ) : null}
         </span>
       </>
     );
     return (
-      <div
-        {...styles.node()}
+      <Card
+        variant="glass"
+        aria-current={local() ? "true" : undefined}
         data-role={role}
         data-local={local() ? "true" : undefined}
         title={node.origin}
       >
-        {content()}
-        {local() || transfer() ? (
-          <div {...styles.nodeActions()}>
-            {local() ? (
-              <span
-                title={
-                  props.canLeave
-                    ? "Leave cluster"
-                    : "Transfer primary before leaving"
-                }
-              >
+        <div {...styles.node()}>
+          {content()}
+          {local() || transfer() ? (
+            <div {...styles.nodeActions()}>
+              {local() ? (
+                <span
+                  title={
+                    props.canLeave
+                      ? "Leave cluster"
+                      : "Transfer primary before leaving"
+                  }
+                >
+                  <Button
+                    variant="danger"
+                    aria-label="Leave cluster"
+                    disabled={leaveBlocked()}
+                    onClick={props.onLeave}
+                  >
+                    <Unlink size={16} aria-hidden="true" />
+                  </Button>
+                </span>
+              ) : null}
+              {transfer() ? (
                 <Button
                   variant="danger"
-                  aria-label="Leave cluster"
-                  disabled={leaveBlocked()}
-                  onClick={props.onLeave}
+                  aria-label={transfer()!}
+                  title={transfer()}
+                  disabled={props.busy}
+                  onClick={() => props.onTransfer(node.admissionId)}
                 >
-                  <Unlink size={16} aria-hidden="true" />
+                  <ArrowUp size={16} aria-hidden="true" />
                 </Button>
-              </span>
-            ) : null}
-            {transfer() ? (
-              <Button
-                variant="danger"
-                aria-label={transfer()!}
-                title={transfer()}
-                disabled={props.busy}
-                onClick={() => props.onTransfer(node.admissionId)}
-              >
-                <ArrowUp size={16} aria-hidden="true" />
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </Card>
     );
   }
 
@@ -212,25 +224,6 @@ export function ClusterTopology(props: ClusterTopologyProps) {
 }
 
 namespace styles {
-  export const healthChip = style({
-    justifySelf: "start",
-    padding: "1px 5px",
-    marginTop: "2px",
-    borderRadius: theme.radiusSm,
-    background: theme.bgMuted,
-    color: theme.textSecondary,
-    fontSize: "11px",
-    selectors: {
-      '&[data-health="reachable"]': {
-        background: theme.successSoft,
-        color: theme.success,
-      },
-      '&[data-health="unreachable"], &[data-health="unverified"]': {
-        background: theme.warningSoft,
-        color: theme.textStrong,
-      },
-    },
-  });
   export const graph = style({
     display: "grid",
     gap: "10px",
@@ -253,7 +246,6 @@ namespace styles {
     gap: "6px",
   });
   export const nodeActions = style({
-    alignSelf: "flex-start",
     marginLeft: "auto",
     flexShrink: 0,
     display: "flex",
@@ -264,41 +256,25 @@ namespace styles {
     alignItems: "center",
     gap: "8px",
     minWidth: 0,
-    width: "100%",
-    boxSizing: "border-box",
-    padding: "8px",
-    textAlign: "left",
-    color: theme.textPrimary,
-    background: "var(--workspace-card, var(--rieul-bg-primary))",
-    border: `1px solid ${theme.borderLight}`,
-    borderRadius: "0.5rem",
-    selectors: {
-      '&[data-local="true"]': {
-        borderColor: theme.accent,
-        "& > span:first-child": {
-          background: theme.accentSoft,
-          color: "var(--rieul-link)",
-        },
-      },
-    },
   });
   export const icon = style({
     display: "grid",
     placeItems: "center",
     flexShrink: 0,
-    width: "28px",
-    height: "28px",
-    borderRadius: theme.radiusSm,
-    background: theme.bgHoverWeak,
-    color: theme.textSecondary,
   });
   export const labels = style({
     minWidth: 0,
     display: "grid",
-    overflowWrap: "anywhere",
+    gap: "2px",
+    fontSize: "12px",
+    color: theme.textSecondary,
     selectors: {
-      "& > strong": { fontSize: "13px" },
-      "& > small": { fontSize: "11px", color: theme.textSecondary },
+      "& > strong": {
+        fontSize: "13px",
+        fontWeight: 600,
+        color: theme.textPrimary,
+      },
+      "& > small": { fontSize: "inherit" },
     },
   });
   export const branches = style({

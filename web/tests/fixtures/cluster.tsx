@@ -1,5 +1,6 @@
 import { MachineProvider } from "../../src/state/machine.tsx";
 import "../../src/solid/scopes.ts";
+import { root } from "iu";
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
 import { useBunja } from "bunja/solid";
@@ -145,7 +146,9 @@ render(
       ]}
     >
       <MachineProvider id="local">
-        <TopologyFixture />
+        <div class={root}>
+          <TopologyFixture />
+        </div>
         <ClientsFixture />
       </MachineProvider>
     </TestBunjaStoreProvider>
