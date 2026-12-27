@@ -1,5 +1,5 @@
 import { style, theme } from "../../../../../../zyzz.config.ts";
-import { ArrowUpRight, X } from "../../../../../../solid/icons.tsx";
+import { X } from "../../../../../../solid/icons.tsx";
 import type { FsEntry } from "../../../../../../protocol/generated/rpc.ts";
 import {
   displayName,
@@ -10,34 +10,9 @@ import {
 import { Button } from "../../../../../ui/button.tsx";
 import { EntryIcon } from "./entry-icon.tsx";
 
-interface InspectorProps {
-  entry?: FsEntry;
-  currentPath?: string;
-  onOpenEntry: (entry: FsEntry) => void;
-}
 interface EntryPropertiesModalProps {
   entry: FsEntry;
   onClose: () => void;
-}
-interface EntryDetailsProps {
-  entry?: FsEntry;
-  currentPath?: string;
-  onOpenEntry?: (entry: FsEntry) => void;
-}
-export function Inspector(props: InspectorProps) {
-  return (
-    <aside {...styles.inspector({ className: "inspector" })}>
-      <div {...styles.inspectorTitle()}>
-        <span>Selection</span>
-        <span {...styles.inspectorTitleMeta()}>Files</span>
-      </div>
-      <EntryDetails
-        entry={props.entry}
-        currentPath={props.currentPath}
-        onOpenEntry={props.onOpenEntry}
-      />
-    </aside>
-  );
 }
 export function EntryPropertiesModal(props: EntryPropertiesModalProps) {
   return (
@@ -75,62 +50,34 @@ export function EntryPropertiesModal(props: EntryPropertiesModalProps) {
     </div>
   );
 }
-function EntryDetails(props: EntryDetailsProps) {
+function EntryDetails(props: { entry: FsEntry }) {
   return (
-    <>
-      {!props.entry ? (
-        <div {...styles.details()}>
-          <div {...styles.detailsSummary()}>
-            <span {...styles.detailsIcon()} aria-hidden="true" />
-            <div {...styles.div()}>
-              <div {...styles.detailsTitle()}>No selection</div>
-              <div {...styles.detailsMeta()}>
-                {props.currentPath ?? "Files"}
-              </div>
-            </div>
-          </div>
+    <div {...styles.details()}>
+      <div {...styles.detailsSummary()}>
+        <span {...styles.detailsIcon()}>
+          <EntryIcon entry={props.entry} />
+        </span>
+        <div {...styles.summaryText()}>
+          <div {...styles.detailsTitle()}>{displayName(props.entry)}</div>
+          <div {...styles.detailsMeta()}>{summaryLine(props.entry)}</div>
         </div>
-      ) : (
-        <div {...styles.details()}>
-          <div {...styles.detailsSummary()}>
-            <span {...styles.detailsIcon()}>
-              <EntryIcon entry={props.entry} />
-            </span>
-            <div {...styles.div2()}>
-              <div {...styles.detailsTitle()}>{displayName(props.entry)}</div>
-              <div {...styles.detailsMeta()}>{summaryLine(props.entry)}</div>
-            </div>
-            {props.onOpenEntry ? (
-              <button
-                type="button"
-                {...styles.objectActionButton()}
-                onClick={() => {
-                  if (props.entry) props.onOpenEntry?.(props.entry);
-                }}
-              >
-                <ArrowUpRight size={11} />
-                Open
-              </button>
-            ) : null}
-          </div>
-          <div {...styles.detailsSectionTitle()}>Info</div>
-          <dl {...styles.detailsList()}>
-            <DetailRow label="Source" value="Machine" />
-            <DetailRow label="Parent" value={parentName(props.entry.path)} />
-            <DetailRow label="Kind" value={kindLabel(props.entry.kind)} />
-            <DetailRow label="Path" value={props.entry.path} />
-            <DetailRow
-              label="Modified"
-              value={formatDate(props.entry.modifiedAtMs)}
-            />
-            <DetailRow
-              label="Access"
-              value={props.entry.readonly ? "Read only" : "Writable"}
-            />
-          </dl>
-        </div>
-      )}
-    </>
+      </div>
+      <div {...styles.detailsSectionTitle()}>Info</div>
+      <dl {...styles.detailsList()}>
+        <DetailRow label="Source" value="Machine" />
+        <DetailRow label="Parent" value={parentName(props.entry.path)} />
+        <DetailRow label="Kind" value={kindLabel(props.entry.kind)} />
+        <DetailRow label="Path" value={props.entry.path} />
+        <DetailRow
+          label="Modified"
+          value={formatDate(props.entry.modifiedAtMs)}
+        />
+        <DetailRow
+          label="Access"
+          value={props.entry.readonly ? "Read only" : "Writable"}
+        />
+      </dl>
+    </div>
   );
 }
 function summaryLine(entry: FsEntry) {
@@ -158,44 +105,6 @@ function DetailRow(props: { label: string; value: string }) {
 }
 
 namespace styles {
-  export const inspector = style({
-    minWidth: "0",
-    overflow: "auto",
-    borderWidth: "1px",
-    borderColor: "rgb(255 255 255 / 0.52)",
-    borderRadius: "8px",
-    backgroundColor: "rgba(247, 247, 248, 0.72)",
-    padding: "10px",
-    WebkitBackdropFilter: "blur(40px)",
-    backdropFilter: "blur(40px)",
-    "@container workbench-tab-page (max-width:980px)": {
-      display: "none",
-    },
-  });
-  export const inspectorTitle = style({
-    marginBottom: "8px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingLeft: "2px",
-    paddingRight: "2px",
-    fontSize: "11px",
-    color: theme.textTertiary,
-    fontWeight: 700,
-    lineHeight: 1,
-  });
-  export const inspectorTitleMeta = style({
-    borderRadius: "999px",
-    backgroundColor: "rgba(47, 109, 246, 0.08)",
-    paddingLeft: "6px",
-    paddingRight: "6px",
-    paddingTop: "3px",
-    paddingBottom: "3px",
-    fontSize: "10.5px",
-    color: "rgba(35, 84, 168, 0.82)",
-    fontWeight: 660,
-    textTransform: "none",
-  });
   export const details = style({
     display: "grid",
     alignContent: "flex-start",
@@ -203,7 +112,7 @@ namespace styles {
   });
   export const detailsSummary = style({
     display: "grid",
-    gridTemplateColumns: "34px minmax(0,1fr) auto",
+    gridTemplateColumns: "34px minmax(0,1fr)",
     minWidth: "0",
     alignItems: "center",
     gap: "9px",
@@ -252,44 +161,6 @@ namespace styles {
     fontSize: "12px",
     color: theme.textTertiary,
     fontWeight: 560,
-  });
-  export const objectActionButton = style({
-    transition:
-      "background var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),border-color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),box-shadow var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1))",
-    fontFamily: "inherit",
-    height: "24px",
-    minHeight: "24px",
-    display: "inline-flex",
-    cursor: "pointer",
-    WebkitAppearance: "none",
-    appearance: "none",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: "4px",
-    borderWidth: "1px",
-    borderColor: "rgba(47, 109, 246, 0.16)",
-    selectors: {
-      "&:hover": {
-        borderColor: "rgba(47, 109, 246, 0.24)",
-        backgroundColor: "rgba(47, 109, 246, 0.11)",
-        color: "rgba(25, 70, 152, 0.98)",
-      },
-      "&:focus-visible": {
-        outlineWidth: "2px",
-        outlineColor: theme.focus,
-        outlineOffset: "1px",
-        outlineStyle: "solid",
-      },
-    },
-    borderRadius: "6px",
-    backgroundColor: "rgba(47, 109, 246, 0.075)",
-    paddingLeft: "7px",
-    paddingRight: "7px",
-    fontSize: "11.5px",
-    color: "rgba(35, 84, 168, 0.88)",
-    fontWeight: 700,
-    boxShadow:
-      "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), inset 0 1px 0 rgba(255, 255, 255, 0.76)",
   });
   export const detailsSectionTitle = style({
     paddingLeft: "2px",
@@ -418,10 +289,7 @@ namespace styles {
     paddingBottom: "16px",
     paddingTop: "14px",
   });
-  export const div = style({
-    minWidth: "0",
-  });
-  export const div2 = style({
+  export const summaryText = style({
     display: "grid",
     maxWidth: "100%",
     minWidth: "0",

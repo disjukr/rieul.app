@@ -32,6 +32,23 @@ test("selection stays in the directory and opening a file uses the same tab", as
     0,
   );
 
+  await expect(page.locator("[data-files-directory] aside")).toHaveCount(0);
+  const properties = page.getByRole("dialog", { name: "Properties" });
+  await expect(properties).toHaveCount(0);
+  await file.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Properties" }).click();
+  await expect(properties).toContainText(textName);
+  for (const label of [
+    "Source",
+    "Parent",
+    "Kind",
+    "Path",
+    "Modified",
+    "Access",
+  ])
+    await expect(properties.getByText(label, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(properties).toHaveCount(0);
   await file.dblclick();
   await expect(page.getByRole("combobox", { name: "File viewer" })).toHaveValue(
     "text",

@@ -14,7 +14,6 @@ import {
   requireFilesRenameState,
 } from "../../context.tsx";
 import { FileTable } from "./file-table.tsx";
-import { Inspector } from "./entry-details.tsx";
 
 export function DirectoryContent() {
   const actions = requireFilesActions(useContext(FilesActionsContext));
@@ -23,42 +22,34 @@ export function DirectoryContent() {
   );
   const explorer = requireFilesExplorer(useContext(FilesExplorerContext));
   const rename = requireFilesRenameState(useContext(FilesRenameContext));
-  const currentPath = () => explorer().currentPath();
   const rows = () => explorer().visibleRows();
   const selectedEntry = () => explorer().selectedEntry();
   const selectedPath = () => explorer().selectedPath();
   return (
     <div {...styles.directoryContent()} data-files-directory="">
-      <div {...styles.browserLayout({ className: "browser-layout" })}>
-        <FileTable
-          rows={rows()}
-          selectedPath={selectedPath()}
-          onSelect={actions().selectEntry}
-          onOpen={actions().openEntry}
-          onOpenInNewTab={actions().openEntryInNewTab}
-          onContextMenu={actions().openEntryMenu}
-          onFolderContextMenu={actions().openFolderMenu}
-          createDraftName={createFile().draftName}
-          createError={createFile().error}
-          createIsCreating={createFile().isCreating}
-          createIsEditing={createFile().isEditing}
-          onCreateCancel={createFile().cancelCreate}
-          onCreateCommit={createFile().commitCreate}
-          onCreateDraftChange={createFile().updateDraftName}
-          renameDraftName={rename().draftName}
-          renamingPath={rename().entryPath}
-          renameError={rename().error}
-          renameIsSaving={rename().isRenaming}
-          onRenameCancel={rename().cancelRename}
-          onRenameCommit={rename().commitRename}
-          onRenameDraftChange={rename().updateDraftName}
-        />
-        <Inspector
-          entry={selectedEntry()}
-          currentPath={currentPath()}
-          onOpenEntry={actions().openEntry}
-        />
-      </div>
+      <FileTable
+        rows={rows()}
+        selectedPath={selectedPath()}
+        onSelect={actions().selectEntry}
+        onOpen={actions().openEntry}
+        onOpenInNewTab={actions().openEntryInNewTab}
+        onContextMenu={actions().openEntryMenu}
+        onFolderContextMenu={actions().openFolderMenu}
+        createDraftName={createFile().draftName}
+        createError={createFile().error}
+        createIsCreating={createFile().isCreating}
+        createIsEditing={createFile().isEditing}
+        onCreateCancel={createFile().cancelCreate}
+        onCreateCommit={createFile().commitCreate}
+        onCreateDraftChange={createFile().updateDraftName}
+        renameDraftName={rename().draftName}
+        renamingPath={rename().entryPath}
+        renameError={rename().error}
+        renameIsSaving={rename().isRenaming}
+        onRenameCancel={rename().cancelRename}
+        onRenameCommit={rename().commitRename}
+        onRenameDraftChange={rename().updateDraftName}
+      />
       <DirectoryFooter
         rowCount={rows().length}
         selectedEntry={selectedEntry()}
@@ -86,6 +77,7 @@ function DirectoryFooter(props: DirectoryFooterProps) {
 
 namespace styles {
   export const directoryContent = style({
+    gridTemplateColumns: "minmax(0,1fr)",
     gridTemplateRows: "minmax(0,1fr) auto",
     display: "grid",
     height: "100%",
@@ -95,17 +87,6 @@ namespace styles {
     overflow: "hidden",
     backgroundColor: "transparent",
     paddingBottom: "4px",
-  });
-  export const browserLayout = style({
-    gridTemplateColumns: "minmax(0,1fr) minmax(220px,28%)",
-    display: "grid",
-    height: "100%",
-    minHeight: "0",
-    gap: "7px",
-    overflow: "visible",
-    "@container workbench-tab-page (max-width:980px)": {
-      gridTemplateColumns: "minmax(0,1fr)",
-    },
   });
   export const explorerFooter = style({
     boxSizing: "border-box",
