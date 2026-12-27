@@ -769,6 +769,9 @@ for (const hasTouch of [false, true]) {
       const studio = group(page, "A");
       const daemon = button(studio, "Daemon");
       const height = hasTouch ? "40px" : "28px";
+      const shell = page.locator(".app-shell");
+      await expect(shell).toHaveCSS("font-size", "14px");
+      await expect(shell).toHaveCSS("font-weight", "400");
       for (const control of [
         button(studio, "Studio"),
         daemon,

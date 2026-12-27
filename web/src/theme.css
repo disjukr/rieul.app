@@ -109,7 +109,6 @@
   --rieul-accent-overlay: rgb(var(--rieul-accent-rgb) / 16%);
   --rieul-accent-soft-strong: var(--rieul-color-blue-150);
   --rieul-accent-shadow: var(--rieul-color-blue-750);
-  --rieul-accent-shimmer: var(--rieul-color-blue-200);
   --rieul-link: var(--rieul-color-blue-600);
   --rieul-focus: var(--rieul-accent);
   --rieul-danger: var(--rieul-color-red-700);
@@ -210,32 +209,6 @@ body {
   background: var(--rieul-bg-canvas);
   color: var(--rieul-text-primary);
   font-family: var(--rieul-font-native);
-}
-
-.machine-title-button.checking .machine-title-text {
-  background: linear-gradient(
-    100deg,
-    var(--rieul-text-primary) 0%,
-    var(--rieul-text-primary) 42%,
-    var(--rieul-accent-shimmer) 50%,
-    var(--rieul-text-primary) 58%,
-    var(--rieul-text-primary) 100%
-  );
-  background-clip: text;
-  background-size: 320% 100%;
-  color: transparent;
-  -webkit-background-clip: text;
-  animation: machine-title-shimmer 1.8s linear infinite;
-}
-
-@keyframes machine-title-shimmer {
-  from {
-    background-position: 160% 0;
-  }
-
-  to {
-    background-position: -160% 0;
-  }
 }
 
 @keyframes spin {

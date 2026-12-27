@@ -102,7 +102,6 @@ export function TopBarRegion() {
           store().machines().length > 0 && (
             <Button
               variant="ghost"
-              padding="fit"
               aria-label="Back to workspace"
               onClick={revealWorkbench}
             >
@@ -129,7 +128,6 @@ export function TopBarRegion() {
       }
       action={
         <Button
-          padding="custom"
           variant="ghost"
           type="button"
           aria-label="Add machine"

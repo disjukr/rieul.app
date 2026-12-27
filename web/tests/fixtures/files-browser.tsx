@@ -673,7 +673,6 @@ render(
       <MachineIdContext value={() => "fixture"}>
         <main
           class={[root, withGlass && "app-shell"]}
-          data-density="compact"
           data-workspace-wallpaper={withGlass ? "" : undefined}
           style={{
             height: "100dvh",

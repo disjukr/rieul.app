@@ -115,7 +115,6 @@ function Layout() {
 
   return (
     <AppShell
-      density="compact"
       ref={(el) => {
         shell = el;
       }}

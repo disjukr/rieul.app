@@ -147,7 +147,6 @@ export function ToolLaunchers(props: {
     <>
       <nav
         class="rail-tool-switcher"
-        data-density="compact"
         aria-label="Workbench tools"
       >
         {topbarTools.map(({ icon: Icon, label, tool }) => (
@@ -183,7 +182,6 @@ export function ToolLaunchers(props: {
             tool === "terminal" ||
             (tool === "desktop" && props.desktopDisplays.length > 1) ? (
               <Button
-                padding="custom"
                 variant="ghost"
                 aria-label={label + " menu"}
                 title={label + " menu"}
@@ -283,7 +281,7 @@ namespace styles {
     borderColor: "rgb(255 255 255 / 0.42)",
     backgroundColor: theme.materialFloatingBg,
     boxShadow:
-      "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), 0 24px 70px rgb(18 25 38 / 22%),0 4px 16px rgb(18 25 38 / 10%),inset 0 1px 0 rgb(255 255 255 / 82%)",
+      "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), 0 24px 70px rgb(18 25 38 / 22%),0 4px 16px rgb(18 25 38 / 10%)",
     WebkitBackdropFilter: "blur(40px)",
     backdropFilter: "blur(40px)",
     zIndex: 60,

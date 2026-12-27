@@ -1,4 +1,4 @@
-import { Button, root } from "iu";
+import { Button, root, StatusDot } from "iu";
 import { peerActivityBunja } from "../../state/peer-activity.ts";
 import { createMemo, createSignal } from "solid-js";
 import { useBunja } from "bunja/solid";
@@ -73,6 +73,19 @@ export function MachineRow(props: {
     if (recovery) return recovery.attempt >= 6 ? "unavailable" : "recovering";
     return connection.phase;
   };
+  const statusTone = () => {
+    switch (phase()) {
+      case "reachable":
+        return "success";
+      case "offline":
+        return "neutral";
+      case "unavailable":
+      case "pairing":
+        return "danger";
+      default:
+        return "warning";
+    }
+  };
   const menuRef = { current: null as HTMLDivElement | null };
   const [menu, setMenu] = createSignal<{
     kind: MenuKind;
@@ -135,7 +148,8 @@ export function MachineRow(props: {
       <Button
         padding="custom"
         variant="ghost"
-        class={styles.action().class}
+        class={styles.connection().class}
+        data-phase={phase()}
         type="button"
         title={detail()}
         aria-label={"Connection: " + detail() + " · " + name()}
@@ -144,13 +158,13 @@ export function MachineRow(props: {
         onClick={(event) => open("connection", event.currentTarget)}
       >
         {phase() === "recovering" || phase() === "unavailable" ? (
-          <span {...styles.reconnecting()} data-phase={phase()}>
+          <span {...styles.reconnecting()}>
             <Loader2 size={14} aria-hidden="true" />
           </span>
         ) : needsPairing() ? (
           <KeyRound size={14} className={styles.pairing().class} />
         ) : (
-          <span {...styles.dot()} data-phase={phase()} />
+          <StatusDot tone={statusTone()} label={detail()} />
         )}
       </Button>
     );
@@ -158,9 +172,7 @@ export function MachineRow(props: {
   function actions() {
     return (
       <Button
-        padding="custom"
         variant="ghost"
-        class={styles.action().class}
         type="button"
         title={name() + " actions"}
         aria-label="Machine actions"
@@ -218,11 +230,7 @@ export function MachineRow(props: {
         >
           {!props.collapsed && <ChevronRight size={12} />}
           <MachineIcon machine={machine()} size={props.collapsed ? 19 : 16} />
-          {props.collapsed ? (
-            <span {...styles.dot()} data-phase={phase()} data-compact="" />
-          ) : (
-            <span {...styles.name()}>{name()}</span>
-          )}
+          {!props.collapsed && <span {...styles.name()}>{name()}</span>}
         </Button>
         {!props.collapsed ? (
           <>
@@ -231,6 +239,7 @@ export function MachineRow(props: {
           </>
         ) : null}
       </div>
+      {props.collapsed && <StatusDot tone={statusTone()} label={detail()} />}
       {!props.collapsed ? (
         <div
           data-sidebar-collapse=""
@@ -271,12 +280,12 @@ export function MachineRow(props: {
           role="dialog"
           aria-label={name() + " tools"}
         >
-          <div {...styles.row({ className: root })} data-density="compact">
-            <span {...styles.name()}>{name()}</span>
-            {status()}
-            {actions()}
-          </div>
-          <div class={root} data-density="compact">
+          <div class={root}>
+            <div {...styles.row()}>
+              <span {...styles.name()}>{name()}</span>
+              {status()}
+              {actions()}
+            </div>
             <MachineTools machineId={props.id} onLaunch={launch} />
           </div>
         </FloatingMenu>
@@ -508,8 +517,6 @@ function connectionDetail(
 
 namespace styles {
   export const row = style({
-    fontFamily: "inherit",
-    fontSize: "inherit",
     display: "flex",
     alignItems: "center",
     minWidth: "0",
@@ -535,7 +542,7 @@ namespace styles {
     overflow: "hidden",
     textAlign: "left",
   });
-  export const action = style({
+  export const connection = style({
     width: "var(--iu-row-height)",
     height: "var(--iu-row-height)",
     padding: "0",
@@ -544,31 +551,12 @@ namespace styles {
   export const reconnecting = style({
     display: "inline-flex",
     color: theme.warning,
-    selectors: { '&[data-phase="unavailable"]': { color: theme.danger } },
+    selectors: { '[data-phase="unavailable"] &': { color: theme.danger } },
     "@media (prefers-reduced-motion: no-preference)": {
       animation: "spin 1.4s linear infinite",
     },
   });
   export const pairing = style({ color: theme.danger });
-  export const dot = style({
-    height: "7px",
-    width: "7px",
-    borderRadius: "50%",
-    backgroundColor: theme.warning,
-    selectors: {
-      '&[data-phase="reachable"]': { backgroundColor: theme.success },
-      '&[data-phase="offline"]': { backgroundColor: theme.textTertiary },
-      '&[data-phase="unavailable"], &[data-phase="pairing"]': {
-        backgroundColor: theme.danger,
-      },
-      "&[data-compact]": {
-        position: "absolute",
-        bottom: "5px",
-        right: "5px",
-        boxShadow: "0 0 0 1px white",
-      },
-    },
-  });
   export const machineMenu = style({
     borderWidth: "1px",
     borderColor: "rgb(255 255 255 / 0.42)",

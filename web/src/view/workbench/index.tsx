@@ -1,4 +1,4 @@
-import { Button as IuButton, root } from "iu";
+import { Button as IuButton } from "iu";
 import { style, theme } from "../../zyzz.config.ts";
 import type { ParentProps } from "solid-js";
 import { createMemo } from "solid-js";
@@ -55,9 +55,7 @@ function MobileWorkbenchBack() {
   return (
     <IuButton
       variant="ghost"
-      padding="custom"
-      class={[root, styles.mobileBackButton().class]}
-      data-density="compact"
+      class={styles.mobileBackButton().class}
       data-mobile-workbench-back=""
       onClick={(event) => showMobileRail(event.currentTarget, machineId())}
       aria-label="Back to app rail"
@@ -135,21 +133,16 @@ namespace styles {
     height: "100%",
     minHeight: "0",
     minWidth: "0",
-    "--mobile-back-width": "var(--iu-row-height)",
   });
   export const mobileBackButton = style({
     outlineOffset: "-2px",
     display: "none",
-    padding: "0",
-    color: theme.textSecondary,
     "@media (max-width: 680px)": {
       display: "inline-flex",
       position: "absolute",
       top: "0",
       left: "0",
       zIndex: 2,
-      width: "var(--mobile-back-width)",
-      height: "var(--mobile-back-width)",
       touchAction: "pan-y pinch-zoom",
       selectors: {
         "[data-empty-workspace] > &": {

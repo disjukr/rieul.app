@@ -158,7 +158,6 @@ export function WorkbenchPaneLayout() {
         label="Workspace"
         class={styles.dock().class}
         height="100%"
-        density="compact"
         minPaneWidth={136}
         minPaneHeight={120}
         tabs={records().map((t) => t.info)}
@@ -217,7 +216,6 @@ function PaneControls(props: { pane: DockPane }) {
     <div ref={ref} data-dock-actions="">
       <Button
         variant="ghost"
-        padding="custom"
         title="New tab"
         aria-label="New tab"
         aria-expanded={open() ? "true" : "false"}
@@ -243,7 +241,6 @@ function PaneControls(props: { pane: DockPane }) {
         .floating?.some((p) => p.id === props.pane.id) && (
         <Button
           variant="ghost"
-          padding="custom"
           data-duplicate-pane=""
           aria-label={splitLabel()}
           title={splitLabel()}
@@ -304,7 +301,7 @@ namespace styles {
     display: "none",
     "@media (max-width:680px)": {
       display: "block",
-      flex: "0 0 var(--mobile-back-width)",
+      flex: "0 0 var(--iu-row-height)",
     },
   });
 }
