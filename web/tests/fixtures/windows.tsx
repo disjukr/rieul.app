@@ -12,6 +12,11 @@ import {
   encodeClientsTableEventValue,
   encodeTerminalSessionsTableEventValue,
   encodeProcessDetailEventValue,
+  encodeProcessResourcesInUseTableEventValue,
+  encodeProcessSocketsInUseTableEventValue,
+  encodeProcessModulesTableEventValue,
+  ProcessResourceInUseKind,
+  ProcessModuleKind,
   encodeProcessIconsValue,
   encodeProcessesTableEventValue,
   type ProcessInfo,
@@ -56,6 +61,52 @@ const vanishedWindow: WindowInfo = {
 const rows = [windowWithPid, windowWithoutPid, titledWindow, vanishedWindow];
 const options = new URLSearchParams(location.search);
 const daemonPage = options.has("daemon");
+const processPages = options.has("process-pages")
+  ? new Map([
+      [
+        ProcId.SubscribeProcessResourcesInUse,
+        encodeProcessResourcesInUseTableEventValue({
+          type: "snapshot",
+          rows: [
+            {
+              resourceId: "fd-4",
+              name: "Output pipe",
+              kind: ProcessResourceInUseKind.AnonymousPipe,
+              access: { write: true },
+            },
+          ],
+        }),
+      ],
+      [
+        ProcId.SubscribeProcessSocketsInUse,
+        encodeProcessSocketsInUseTableEventValue({
+          type: "snapshot",
+          rows: [
+            {
+              socketId: "tcp-1",
+              kind: { type: "tcp" },
+              localEndpoint: { type: "ip", address: "127.0.0.1", port: 9000 },
+              listening: true,
+            },
+          ],
+        }),
+      ],
+      [
+        ProcId.SubscribeProcessModules,
+        encodeProcessModulesTableEventValue({
+          type: "snapshot",
+          rows: [
+            {
+              moduleId: "lib-1",
+              name: "fixture.dylib",
+              kind: ProcessModuleKind.DynamicLibrary,
+              path: "/lib/fixture.dylib",
+            },
+          ],
+        }),
+      ],
+    ])
+  : undefined;
 const daemonIcons = daemonPage && !options.has("legacy");
 const rpcFixture = options.get("rpc");
 const iconPng = Uint8Array.from(
@@ -244,7 +295,17 @@ function Fixture() {
                     : procId === ProcId.SubscribeProcesses
                       ? encodeProcessesTableEventValue({
                           type: "snapshot",
-                          rows: [process],
+                          rows: processPages
+                            ? [
+                                process,
+                                {
+                                  ...process,
+                                  pid: 4126,
+                                  ppid: process.pid,
+                                  name: "Fixture child",
+                                },
+                              ]
+                            : [process],
                         })
                       : procId === ProcId.SubscribeProcessDetail
                         ? encodeProcessDetailEventValue({
@@ -266,7 +327,7 @@ function Fixture() {
                               },
                             },
                           })
-                        : undefined;
+                        : processPages?.get(procId);
               if (payload === undefined)
                 throw new Error(`Unexpected fixture procedure: ${procId}`);
               send({
@@ -304,6 +365,7 @@ function Fixture() {
                         ? [
                             ProcId.SubscribeProcesses,
                             ProcId.SubscribeProcessDetail,
+                            ...(processPages?.keys() ?? []),
                           ]
                         : []),
                       ...(daemonIcons ? [ProcId.GetProcessIcons] : []),

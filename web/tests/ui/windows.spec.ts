@@ -221,3 +221,53 @@ test("Daemon overview uses equal headings and two independently packed columns",
     })
     .toBe(true);
 });
+
+test("daemon tables retain compact heights and keyboard navigation on a narrow pane", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.goto("/tests/fixtures/windows.html?daemon&process-pages");
+  await page
+    .getByRole("navigation", { name: "Workbench tools" })
+    .getByRole("button", { name: "Daemon", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "Daemon management" })
+    .getByRole("button", { name: "Processes", exact: true })
+    .click();
+  const grid = page.getByRole("grid", { name: "Processes" });
+  const row = grid.getByRole("row").filter({ hasText: "Fixture process" });
+  await expect(row).toBeVisible();
+  const toolbar = page.getByRole("toolbar", { name: "Daemon", exact: true });
+  for (const item of [
+    toolbar,
+    grid.locator("thead"),
+    row,
+    toolbar.locator("..").locator("footer"),
+  ]) {
+    await expect(item).toHaveCSS("height", "28px");
+  }
+  await row.press("Enter");
+  const back = toolbar.getByRole("button", { name: "Back to PID 4125" });
+  for (const [action, label, content] of [
+    ["Process tree", "Child process tree", "Fixture child"],
+    ["Resources in use", "Process resources in use", "Output pipe"],
+    ["Sockets in use", "Process sockets in use", "127.0.0.1:9000"],
+    ["Modules", "Process modules", "fixture.dylib"],
+  ]) {
+    await page.getByRole("button", { name: action, exact: true }).click();
+    const table = page.getByRole("grid", { name: label });
+    await expect(table).toContainText(content);
+    if (action === "Resources in use") {
+      const resource = table.getByRole("row").filter({ hasText: content });
+      await resource.press("Space");
+      await expect(resource).toHaveAttribute("aria-selected", "true");
+      await page.getByRole("button", { name: "Close resource detail" }).click();
+      await expect(resource).toHaveAttribute("aria-selected", "false");
+    }
+    await back.click();
+  }
+  await expect(
+    page.getByRole("button", { name: "Kill process" }),
+  ).toBeDisabled();
+});
