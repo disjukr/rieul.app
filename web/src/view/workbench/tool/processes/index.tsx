@@ -6,6 +6,7 @@ import {
   DataList,
   EmptyState,
   Heading,
+  Separator,
   Spinner,
   Table,
   Toolbar,
@@ -940,6 +941,7 @@ function ProcessDetailSummary(props: { detail: ProcessDetail }) {
                   ]}
                 />
               </section>
+              <Separator />
               <section>
                 <Heading as="h3" size="sm" spacing="none">
                   Resource usage

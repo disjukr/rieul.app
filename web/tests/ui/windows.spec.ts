@@ -342,6 +342,7 @@ test("process detail keeps long code values readable and copies their exact text
   const detail = page
     .getByRole("toolbar", { name: "Daemon", exact: true })
     .locator("..");
+  await expect(detail.getByRole("separator")).toBeVisible();
   for (const [name, count] of [
     ["Process information", 8],
     ["Resource usage", 4],
