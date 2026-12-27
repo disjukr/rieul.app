@@ -1,17 +1,12 @@
 import {
   Button,
   DockLayout,
+  Presence,
   type DockPane,
   type Action,
   type DockTab,
 } from "iu";
-import {
-  createSignal,
-  createMemo,
-  mapArray,
-  createEffect,
-  Show,
-} from "solid-js";
+import { createSignal, createMemo, mapArray, createEffect } from "solid-js";
 import { useBunja } from "bunja/solid";
 import { style } from "../../../zyzz.config.ts";
 import { Columns2, Plus, Rows2 } from "../../../solid/icons.tsx";
@@ -174,11 +169,12 @@ export function WorkbenchPaneLayout() {
       >
         {(id) => byId().get(id)?.page}
       </DockLayout>
-      <Show when={pending()} keyed>
-        {(r) => {
+      <Presence when={pending()}>
+        {(r, dialog) => {
           const dirty = () => closing(r).filter((t) => t.dirty);
           return (
             <UnsavedCloseConfirmModal
+              dialog={dialog}
               kind={r.kind}
               dirtyCount={dirty().length}
               machineNames={[...new Set(dirty().map((t) => name(t.machineId)))]}
@@ -190,7 +186,7 @@ export function WorkbenchPaneLayout() {
             />
           );
         }}
-      </Show>
+      </Presence>
     </div>
   );
 }

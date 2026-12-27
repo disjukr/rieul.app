@@ -1,5 +1,5 @@
 import { style, theme } from "../../../../../../zyzz.config.ts";
-import { X } from "../../../../../../solid/icons.tsx";
+import { Dialog, root, type PresenceBindings } from "iu";
 import type { FsEntry } from "../../../../../../protocol/generated/rpc.ts";
 import {
   displayName,
@@ -7,47 +7,29 @@ import {
   formatSize,
   kindLabel,
 } from "../../../../../../state/explorer.ts";
-import { Button } from "../../../../../ui/button.tsx";
+
 import { EntryIcon } from "./entry-icon.tsx";
 
 interface EntryPropertiesModalProps {
+  dialog: PresenceBindings;
   entry: FsEntry;
   onClose: () => void;
 }
 export function EntryPropertiesModal(props: EntryPropertiesModalProps) {
   return (
-    <div
-      {...styles.modalBackdrop()}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) props.onClose();
+    <Dialog
+      {...props.dialog}
+      class={root}
+      title="Properties"
+      closeLabel="Close properties modal"
+      onOpenChange={(open) => {
+        if (!open) props.onClose();
       }}
     >
-      <section
-        {...styles.machineModal()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="entry-properties-title"
-      >
-        <header {...styles.modalHead()}>
-          <div>
-            <span>File</span>
-            <h2 id="entry-properties-title">Properties</h2>
-          </div>
-          <Button
-            onClick={props.onClose}
-            title="Close"
-            aria-label="Close properties modal"
-            className={styles.iconButton().class}
-          >
-            <X size={16} />
-          </Button>
-        </header>
-
-        <div {...styles.entryPropertiesBody()}>
-          <EntryDetails entry={props.entry} />
-        </div>
-      </section>
-    </div>
+      <div {...styles.entryPropertiesBody()}>
+        <EntryDetails entry={props.entry} />
+      </div>
+    </Dialog>
   );
 }
 function EntryDetails(props: { entry: FsEntry }) {
@@ -208,59 +190,6 @@ namespace styles {
     paddingLeft: "2px",
     paddingRight: "2px",
   });
-  export const modalBackdrop = style({
-    position: "fixed",
-    inset: "0",
-    zIndex: 20,
-    display: "grid",
-    placeItems: "center",
-    backgroundColor: "rgb(32 36 45 / 42%)",
-    padding: "24px",
-  });
-  export const machineModal = style({
-    boxShadow: "0 24px 72px rgb(32 36 45 / 28%)",
-    width: "min(460px,100%)",
-    overflow: "hidden",
-    borderWidth: "1px",
-    borderColor: "rgb(216 221 231 / 1)",
-    borderRadius: "8px",
-    backgroundColor: "rgb(255 255 255 / 1)",
-  });
-  export const modalHead = style({
-    selectors: {
-      "& div": {
-        display: "grid",
-        minWidth: "0",
-        gap: "2px",
-      },
-      "& h2": {
-        margin: "0",
-        fontSize: "18px",
-        color: "rgb(32 36 45 / 1)",
-        letterSpacing: "0",
-      },
-      "& span": {
-        fontSize: "13px",
-        color: "rgb(102 112 133 / 1)",
-        fontWeight: 700,
-      },
-    },
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "12px",
-    borderBottomWidth: "1px",
-    borderBottomColor: "rgb(228 232 239 / 1)",
-    paddingLeft: "16px",
-    paddingRight: "16px",
-    paddingTop: "14px",
-    paddingBottom: "14px",
-  });
-  export const iconButton = style({
-    minWidth: "36px !important",
-    width: "36px !important",
-    padding: "0 !important",
-  });
   export const entryPropertiesBody = style({
     selectors: {
       "& dd": {
@@ -271,7 +200,7 @@ namespace styles {
         marginTop: "0",
         minWidth: "0",
         fontSize: "14px",
-        color: "rgb(48 54 66 / 1)",
+        color: theme.textPrimary,
       },
       "& dl": {
         display: "grid",
@@ -280,14 +209,10 @@ namespace styles {
       },
       "& dt": {
         fontSize: "13px",
-        color: "rgb(102 112 133 / 1)",
+        color: theme.textSecondary,
         fontWeight: 700,
       },
     },
-    paddingLeft: "16px",
-    paddingRight: "16px",
-    paddingBottom: "16px",
-    paddingTop: "14px",
   });
   export const summaryText = style({
     display: "grid",

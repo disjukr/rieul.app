@@ -1,4 +1,4 @@
-import { unroot } from "iu";
+import { unroot, Button, Dialog, type PresenceBindings } from "iu";
 import { style, theme } from "../../../zyzz.config.ts";
 import {
   onCleanup,
@@ -17,8 +17,6 @@ import { recoveryOf } from "../../../state/types.ts";
 import { rpcSessionBunja } from "../../../state/rpc-session.ts";
 import { workbenchBunja, workbenchTabBunja } from "../../../state/workbench.ts";
 import { WorkbenchToolContent } from "../tool/index.tsx";
-import { Button } from "../../ui/button.tsx";
-import { ModalDialog } from "../../ui/dialog.tsx";
 
 export type TerminalClosers = Map<string, (sessionId: string) => Promise<void>>;
 
@@ -122,6 +120,7 @@ export function WorkbenchTabPage(props: {
 }
 
 interface UnsavedCloseConfirmModalProps {
+  dialog: PresenceBindings;
   machineNames: string[];
   dirtyCount: number;
   kind: "pane" | "tab";
@@ -130,13 +129,21 @@ interface UnsavedCloseConfirmModalProps {
 }
 export function UnsavedCloseConfirmModal(props: UnsavedCloseConfirmModalProps) {
   return (
-    <ModalDialog
+    <Dialog
+      {...props.dialog}
       title={props.kind === "pane" ? "Close pane?" : "Close tab?"}
-      titleId="unsaved-close-title"
-      eyebrow="Unsaved changes"
-      onClose={props.onCancel}
-      size="sm"
-      bodyClassName={styles.dialogBody().class}
+      closeLabel="Close dialog"
+      onOpenChange={(open) => {
+        if (!open) props.onCancel();
+      }}
+      actions={() => (
+        <>
+          <Button onClick={props.onCancel}>Cancel</Button>
+          <Button variant="danger" onClick={props.onConfirm}>
+            Discard and close
+          </Button>
+        </>
+      )}
     >
       <p>
         <strong>{props.machineNames.join(", ")}</strong>
@@ -146,21 +153,11 @@ export function UnsavedCloseConfirmModal(props: UnsavedCloseConfirmModalProps) {
           : `${props.dirtyCount} tabs have unsaved changes.`}{" "}
         Closing will discard them.
       </p>
-      <div {...styles.div()}>
-        <Button onClick={props.onCancel}>Cancel</Button>
-        <Button tone="danger" variant="solid" onClick={props.onConfirm}>
-          Discard and close
-        </Button>
-      </div>
-    </ModalDialog>
+    </Dialog>
   );
 }
 
 namespace styles {
-  export const dialogBody = style({
-    padding: "1rem",
-  });
-
   export const body = style({
     fontSize: "13px",
     "@media (pointer: coarse)": { fontSize: "14px" },
@@ -216,10 +213,5 @@ namespace styles {
     minWidth: "0",
     width: "100%",
     overflow: "hidden",
-  });
-  export const div = style({
-    display: "flex",
-    justifyContent: "flex-end",
-    gap: "0.5rem",
   });
 }

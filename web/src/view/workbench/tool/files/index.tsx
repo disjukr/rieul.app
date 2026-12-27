@@ -1,3 +1,10 @@
+import {
+  Button as DialogButton,
+  Dialog,
+  Presence,
+  root,
+  type PresenceBindings,
+} from "iu";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { untrack, createMemo, createSignal, createEffect } from "solid-js";
 
@@ -8,11 +15,9 @@ import {
   HardDrive,
   Info,
   KeyRound,
-  Loader2,
   Pencil,
   SquareTerminal,
   Trash2,
-  X,
 } from "../../../../solid/icons.tsx";
 import {
   createNodes,
@@ -82,6 +87,7 @@ interface CreateFileState {
   isCreating: boolean;
 }
 interface DeleteEntryModalProps {
+  dialog: PresenceBindings;
   machineName?: string;
   state: DeleteEntryState;
   onClose: () => void;
@@ -218,30 +224,6 @@ export function FilesTool() {
         globalThis.removeEventListener("mousedown", closeMenu);
         globalThis.removeEventListener("keydown", closeMenuOnEscape);
       };
-    },
-  );
-  createEffect(
-    () => ({ propertiesEntry: propertiesEntry() }),
-    ({ propertiesEntry: currentPropertiesEntry }) => {
-      if (!currentPropertiesEntry) return;
-      function closeModalOnEscape(event: KeyboardEvent) {
-        if (event.key === "Escape") setPropertiesEntry(undefined);
-      }
-      globalThis.addEventListener("keydown", closeModalOnEscape);
-      return () =>
-        globalThis.removeEventListener("keydown", closeModalOnEscape);
-    },
-  );
-  createEffect(
-    () => ({ deleteEntry: deleteEntry() }),
-    ({ deleteEntry: currentDeleteEntry }) => {
-      if (!currentDeleteEntry || currentDeleteEntry.isDeleting) return;
-      function closeModalOnEscape(event: KeyboardEvent) {
-        if (event.key === "Escape") setDeleteEntry(undefined);
-      }
-      globalThis.addEventListener("keydown", closeModalOnEscape);
-      return () =>
-        globalThis.removeEventListener("keydown", closeModalOnEscape);
     },
   );
   function supersedeInitialHome() {
@@ -661,23 +643,28 @@ export function FilesTool() {
             </FloatingMenu>
           ) : null}
 
-          {propertiesEntry() ? (
-            <EntryPropertiesModal
-              entry={propertiesEntry()!}
-              onClose={() => setPropertiesEntry(undefined)}
-            />
-          ) : null}
-
-          {deleteEntry() ? (
-            <DeleteEntryModal
-              machineName={machine()?.name}
-              state={deleteEntry()!}
-              onClose={() => {
-                if (!deleteEntry()!.isDeleting) setDeleteEntry(undefined);
-              }}
-              onDelete={deleteSelectedEntry}
-            />
-          ) : null}
+          <Presence when={propertiesEntry()}>
+            {(entry, dialog) => (
+              <EntryPropertiesModal
+                dialog={dialog}
+                entry={entry}
+                onClose={() => setPropertiesEntry(undefined)}
+              />
+            )}
+          </Presence>
+          <Presence when={deleteEntry()?.entry}>
+            {(entry, dialog) => (
+              <DeleteEntryModal
+                dialog={dialog}
+                machineName={machine()?.name}
+                state={deleteEntry() ?? { entry, isDeleting: false }}
+                onClose={() => {
+                  if (!deleteEntry()?.isDeleting) setDeleteEntry(undefined);
+                }}
+                onDelete={deleteSelectedEntry}
+              />
+            )}
+          </Presence>
         </section>
       )}
     </>
@@ -704,65 +691,44 @@ function childPath(directory: string, name: string): string {
 }
 function DeleteEntryModal(props: DeleteEntryModalProps) {
   return (
-    <div
-      {...styles.modalBackdrop()}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !props.state.isDeleting) {
-          props.onClose();
-        }
+    <Dialog
+      {...props.dialog}
+      class={root}
+      title="Delete"
+      closeLabel="Close delete dialog"
+      onOpenChange={(open) => {
+        if (!open && !props.state.isDeleting) props.onClose();
       }}
-    >
-      <section
-        {...styles.modal()}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="delete-entry-title"
-      >
-        <header {...styles.modalHead()}>
-          <div>
-            <span>{props.machineName} · File</span>
-            <h2 id="delete-entry-title">Delete</h2>
-          </div>
-          <Button
+      actions={() => (
+        <>
+          <DialogButton
             onClick={props.onClose}
-            title="Close"
-            aria-label="Close delete dialog"
             disabled={props.state.isDeleting}
-            className={styles.iconButton().class}
           >
-            <X size={16} />
-          </Button>
-        </header>
-
-        <div {...styles.deleteDialogBody()}>
-          <div {...styles.entrySummary()}>
-            <strong>{displayName(props.state.entry)}</strong>
-            <span>{props.state.entry.path}</span>
-          </div>
-          <p>This moves the selected item to the system trash.</p>
-          {props.state.error ? (
-            <div {...styles.fieldError()}>{props.state.error}</div>
-          ) : null}
-          <div {...styles.modalActions()}>
-            <Button onClick={props.onClose} disabled={props.state.isDeleting}>
-              Cancel
-            </Button>
-            <Button
-              className={styles.dangerAction().class}
-              onClick={props.onDelete}
-              disabled={props.state.isDeleting}
-            >
-              {props.state.isDeleting ? (
-                <Loader2 size={16} className={styles.loader2().class} />
-              ) : (
-                <Trash2 size={16} />
-              )}
-              Delete
-            </Button>
-          </div>
+            Cancel
+          </DialogButton>
+          <DialogButton
+            variant="danger"
+            onClick={props.onDelete}
+            loading={props.state.isDeleting}
+          >
+            <Trash2 size={16} /> Delete
+          </DialogButton>
+        </>
+      )}
+    >
+      <div {...styles.deleteDialogBody()}>
+        <div {...styles.entrySummary()}>
+          <strong>{displayName(props.state.entry)}</strong>
+          <span>{props.machineName}</span>
+          <span>{props.state.entry.path}</span>
         </div>
-      </section>
-    </div>
+        <p>This moves the selected item to the system trash.</p>
+        {props.state.error ? (
+          <div {...styles.fieldError()}>{props.state.error}</div>
+        ) : null}
+      </div>
+    </Dialog>
   );
 }
 
@@ -797,59 +763,6 @@ namespace styles {
       "&:has(> [data-files-directory])": { rowGap: "0" },
     },
   });
-  export const modalBackdrop = style({
-    position: "fixed",
-    inset: "0",
-    zIndex: 20,
-    display: "grid",
-    placeItems: "center",
-    backgroundColor: theme.bgOverlay,
-    padding: "24px",
-  });
-  export const modal = style({
-    width: "min(460px,100%)",
-    overflow: "hidden",
-    borderWidth: "1px",
-    borderColor: theme.borderLight,
-    borderRadius: theme.radiusXl,
-    backgroundColor: theme.bgPrimary,
-    boxShadow: "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), var(--rieul-shadow-lg)",
-  });
-  export const modalHead = style({
-    selectors: {
-      "& div": {
-        display: "grid",
-        minWidth: "0",
-        gap: "2px",
-      },
-      "& h2": {
-        margin: "0",
-        fontSize: "18px",
-        color: theme.textPrimary,
-        letterSpacing: "0",
-      },
-      "& span": {
-        fontSize: "13px",
-        color: theme.textTertiary,
-        fontWeight: 600,
-      },
-    },
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "12px",
-    borderBottomWidth: "1px",
-    borderBottomColor: theme.borderLight,
-    paddingLeft: "16px",
-    paddingRight: "16px",
-    paddingTop: "14px",
-    paddingBottom: "14px",
-  });
-  export const iconButton = style({
-    minWidth: "36px !important",
-    width: "36px !important",
-    padding: "0 !important",
-  });
   export const deleteDialogBody = style({
     display: "grid",
     selectors: {
@@ -861,7 +774,6 @@ namespace styles {
       },
     },
     gap: "12px",
-    padding: "16px",
   });
   export const entrySummary = style({
     selectors: {
@@ -889,23 +801,6 @@ namespace styles {
     backgroundColor: theme.bgSecondary,
     padding: "10px",
   });
-  export const modalActions = style({
-    display: "flex",
-    justifyContent: "flex-end",
-    gap: "8px",
-  });
-  export const dangerAction = style({
-    borderColor: theme.danger,
-    selectors: {
-      "&:hover": {
-        borderColor: theme.danger,
-        backgroundColor: theme.dangerSoft,
-        color: theme.danger,
-      },
-    },
-    backgroundColor: theme.dangerSoft,
-    color: theme.danger,
-  });
   export const fieldError = style({
     fontSize: "13px",
     color: theme.danger,
@@ -913,9 +808,5 @@ namespace styles {
   export const floatingMenu = style({
     zIndex: 30,
     width: "176px",
-  });
-
-  export const loader2 = style({
-    animation: "spin 1s linear infinite",
   });
 }

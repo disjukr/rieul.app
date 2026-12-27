@@ -1,7 +1,7 @@
 import { createSignal, Show } from "solid-js";
 import { render } from "@solidjs/web";
 import { AppTooltip } from "../../src/view/ui/tooltip.tsx";
-import { ModalDialog } from "../../src/view/ui/dialog.tsx";
+import { Dialog, root } from "iu";
 import {
   FloatingMenu,
   FloatingMenuItem,
@@ -42,16 +42,15 @@ function Fixture() {
         Open menu
       </button>
       <output aria-label="action">{action()}</output>
-      <Show when={dialog()}>
-        <ModalDialog
-          title="Fixture dialog"
-          titleId="fixture-title"
-          onClose={() => setDialog(false)}
-        >
-          <input aria-label="Dialog input" />
-          <button>Last dialog button</button>
-        </ModalDialog>
-      </Show>
+      <Dialog
+        class={root}
+        open={dialog()}
+        onOpenChange={setDialog}
+        title="Fixture dialog"
+      >
+        <input aria-label="Dialog input" />
+        <button>Last dialog button</button>
+      </Dialog>
       <Show when={menu()}>
         <FloatingMenu menuRef={menuRef} anchorRef={anchorRef}>
           <FloatingMenuItem
