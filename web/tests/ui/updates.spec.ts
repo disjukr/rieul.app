@@ -140,6 +140,10 @@ test("software update has its own restorable page in the current daemon tab", as
     exact: true,
   });
   const tabs = await page.getByRole("tab").count();
+  const location = page.getByRole("navigation", { name: "Daemon location" });
+  const current = location.locator('[aria-current="page"]');
+  await expect(current).toHaveText("Overview");
+  const url = page.url();
   await expect(
     overview.getByRole("region", { name: "Daemon updates" }),
   ).toHaveCount(0);
@@ -149,9 +153,9 @@ test("software update has its own restorable page in the current daemon tab", as
   await page.reload();
   await expect(detail).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(tabs);
-  await page
-    .getByRole("navigation", { name: "Daemon location" })
-    .getByRole("button", { name: "Daemon" })
-    .click();
+  await expect(current).toHaveText("Software update");
+  await location.getByRole("link", { name: "Daemon" }).press("Enter");
+  await expect(current).toHaveText("Overview");
+  await expect(page).toHaveURL(url);
   await expect(overview).toBeVisible();
 });

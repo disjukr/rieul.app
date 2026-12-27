@@ -22,7 +22,6 @@ import {
   connectionStageLabel,
   type ConnectionState,
 } from "../../../../state/types.ts";
-import type { BreadcrumbItem } from "../../../ui/breadcrumb.tsx";
 import { createSignal, createMemo, createEffect, For } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -58,8 +57,17 @@ import {
 } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { workbenchTabBunja } from "../../../../state/workbench.ts";
-import { Alert, Badge, Button, CopyButton, root, StatusDot, Toolbar } from "iu";
-import { Breadcrumb } from "../../../ui/breadcrumb.tsx";
+import {
+  Alert,
+  Badge,
+  Breadcrumbs,
+  Button,
+  CopyButton,
+  type Destination,
+  root,
+  StatusDot,
+  Toolbar,
+} from "iu";
 
 interface ClientsState {
   clients: ClientInfo[];
@@ -545,62 +553,47 @@ interface DaemonBreadcrumbProps {
   onOpenRoot: () => void;
 }
 function DaemonBreadcrumb(props: DaemonBreadcrumbProps) {
-  const clientLabel = () => props.clientDetailLabel || "Client detail";
+  // Daemon pages are local to the current dock tab and have no browser route.
+  function page(label: string, navigate?: () => void): Destination {
+    return {
+      label,
+      href: "#",
+      disabled: !navigate,
+      onClick(event) {
+        event.preventDefault();
+        navigate?.();
+      },
+    };
+  }
+  const items = createMemo(() => {
+    const overview =
+      !props.updatesOpen &&
+      !props.rpcSupportPageOpen &&
+      !props.clientsPageOpen &&
+      !props.clientDetailOpen;
+    const path = [page("Daemon", overview ? undefined : props.onOpenRoot)];
+    if (props.updatesOpen) {
+      path.push(page("Software update"));
+    } else if (props.rpcSupportPageOpen) {
+      const category = props.rpcSupportCategoryLabel;
+      path.push(
+        page("RPC support", category ? props.onOpenRpcSupport : undefined),
+      );
+      if (category) path.push(page(category));
+    } else if (props.clientDetailOpen) {
+      path.push(
+        page("Clients", props.onOpenClients),
+        page(props.clientDetailLabel || "Client detail"),
+      );
+    } else {
+      path.push(page(props.clientsPageOpen ? "Clients" : "Overview"));
+    }
+    return path;
+  });
   return (
-    <>
-      {(() => {
-        const items: BreadcrumbItem[] = [
-          {
-            label: "Daemon",
-            onClick:
-              props.clientsPageOpen ||
-              props.rpcSupportPageOpen ||
-              props.updatesOpen
-                ? props.onOpenRoot
-                : undefined,
-          },
-        ];
-        if (props.updatesOpen) {
-          items.push({ label: "Software update" });
-        } else if (props.rpcSupportPageOpen) {
-          items.push({
-            label: "RPC support",
-            onClick: props.rpcSupportCategoryLabel
-              ? props.onOpenRpcSupport
-              : undefined,
-          });
-          if (props.rpcSupportCategoryLabel)
-            items.push({ label: props.rpcSupportCategoryLabel });
-        } else if (props.clientDetailOpen) {
-          items.push(
-            {
-              label: "Clients",
-              onClick: props.onOpenClients,
-            },
-            {
-              label: clientLabel(),
-              title: clientLabel(),
-            },
-          );
-        } else if (props.clientsPageOpen) {
-          items.push({
-            label: "Clients",
-          });
-        } else {
-          items.push({
-            label: "Overview",
-            muted: true,
-          });
-        }
-        return (
-          <Breadcrumb
-            ariaLabel="Daemon location"
-            className={styles.breadcrumb().class}
-            items={items}
-          />
-        );
-      })()}
-    </>
+    <div {...styles.breadcrumb()}>
+      <Breadcrumbs label="Daemon location" items={items()} />
+    </div>
   );
 }
 function applyTerminalSessionsEvent(
