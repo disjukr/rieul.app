@@ -53,19 +53,17 @@ test("replacement daemon invalidates the displayed installation confirmation", a
   await expect(page.getByLabel("Install calls")).toHaveText("0");
 });
 
-test("update details stay inside the daemon version cell at wide and narrow sizes", async ({
+test("software update page fits wide and narrow panes", async ({
   page,
 }, testInfo) => {
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/tests/fixtures/updates.html");
-    const row = page
-      .locator("dl > div")
-      .filter({ has: page.locator("dt", { hasText: "Daemon version" }) });
-    await expect(row.locator("dd > code")).toHaveText("0.6.13");
+    const row = page.getByRole("region", { name: "Software update" });
+    await expect(row.locator("code")).toHaveText("0.6.13");
     await expect(
-      row.locator("dd").getByRole("region", { name: "Daemon updates" }),
-    ).toHaveCount(1);
+      row.getByRole("region", { name: "Daemon updates" }),
+    ).toBeVisible();
     const install = row.getByRole("button", {
       name: "Install update…",
       exact: true,
@@ -103,7 +101,7 @@ test("update details stay inside the daemon version cell at wide and narrow size
   }
 });
 
-test("version cell preserves error feedback and unavailable update gating", async ({
+test("software update page preserves error feedback and unavailable update gating", async ({
   page,
 }) => {
   await page.goto("/tests/fixtures/updates.html");
@@ -126,4 +124,34 @@ test("version cell preserves error feedback and unavailable update gating", asyn
   );
   await expect(region.getByRole("button")).toHaveCount(0);
   await expect(page.getByLabel("Install calls")).toHaveText("0");
+});
+
+test("software update has its own restorable page in the current daemon tab", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/windows.html?daemon");
+  await page
+    .getByRole("navigation", { name: "Workbench tools" })
+    .getByRole("button", { name: "Daemon", exact: true })
+    .click();
+  const overview = page.getByLabel("Daemon overview");
+  const detail = page.getByRole("region", {
+    name: "Software update",
+    exact: true,
+  });
+  const tabs = await page.getByRole("tab").count();
+  await expect(
+    overview.getByRole("region", { name: "Daemon updates" }),
+  ).toHaveCount(0);
+  await overview.getByRole("button", { name: "Software update" }).click();
+  await expect(detail).toBeVisible();
+  await expect(overview).toHaveCount(0);
+  await page.reload();
+  await expect(detail).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(tabs);
+  await page
+    .getByRole("navigation", { name: "Daemon location" })
+    .getByRole("button", { name: "Daemon" })
+    .click();
+  await expect(overview).toBeVisible();
 });

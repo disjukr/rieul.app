@@ -34,6 +34,7 @@ export type WorkbenchProcessPage =
 export type DaemonManagementPage =
   | "windows"
   | "processes"
+  | "updates"
   | "rpcSupport"
   | `rpcSupport:${RpcCategoryId}`;
 

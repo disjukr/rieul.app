@@ -4,7 +4,7 @@ import { hex } from "../../../../cluster/trust.ts";
 import { ClusterSection } from "./cluster.tsx";
 import type { Machine } from "../../../../state/machines.ts";
 import { style, theme } from "../../../../zyzz.config.ts";
-import { DaemonVersionRow } from "./updates.tsx";
+import { DaemonUpdatePage, DaemonVersionRow } from "./updates.tsx";
 import { DaemonAppearance } from "./appearance.tsx";
 import {
   subscribeClientsProc,
@@ -133,11 +133,10 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
       tab()?.daemonManagementPage === "rpcSupport" ||
       rpcSupportCategory() !== undefined,
   );
+  const updatesOpen = () => tab()?.daemonManagementPage === "updates";
   let content: HTMLDivElement | undefined;
   createEffect(
-    () =>
-      rpcSupportCategory()?.id ??
-      (rpcSupportPageOpen() ? "rpcSupport" : undefined),
+    () => tab()?.daemonManagementPage,
     () => {
       if (content) content.scrollTop = 0;
     },
@@ -339,7 +338,7 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
     },
   );
   function openRootPage() {
-    if (rpcSupportPageOpen()) {
+    if (rpcSupportPageOpen() || updatesOpen()) {
       tabState().setDaemonManagementPage(undefined);
       return;
     }
@@ -414,6 +413,7 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
             <Toolbar label="Daemon">
               <DaemonBreadcrumb
                 clientsPageOpen={clientsPageOpen()}
+                updatesOpen={updatesOpen()}
                 rpcSupportPageOpen={rpcSupportPageOpen()}
                 rpcSupportCategoryLabel={rpcSupportCategory()?.label}
                 onOpenRpcSupport={openRpcSupportPage}
@@ -423,7 +423,9 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
                 onOpenRoot={openRootPage}
               />
               {!recovering() &&
-              (clientsPageOpen() || rpcSupportPageOpen()) ? null : (
+              (clientsPageOpen() ||
+                rpcSupportPageOpen() ||
+                updatesOpen()) ? null : (
                 <span
                   role={recovering() ? "status" : undefined}
                   {...styles.connection()}
@@ -458,6 +460,11 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
                   categoryId={rpcSupportCategory()?.id}
                   onOpenCategory={openRpcSupportCategory}
                 />
+              ) : updatesOpen() && readyDaemonInfo() ? (
+                <DaemonUpdatePage
+                  version={readyDaemonInfo()!.version}
+                  recovering={recovering()}
+                />
               ) : readyDaemonInfo() ? (
                 <DaemonInfoView
                   recovering={recovering()}
@@ -481,6 +488,9 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
                   terminalSessionsState={terminalSessionsState()}
                   onOpenClient={openClientDetail}
                   onOpenClients={openClientsPage}
+                  onOpenUpdates={() =>
+                    tabState().setDaemonManagementPage("updates")
+                  }
                   onOpenRpcSupport={openRpcSupportPage}
                   onCloseTerminalSession={closeSelectedTerminalSession}
                   onOpenTerminalSession={openTerminalSession}
@@ -525,6 +535,7 @@ function formatDaemonConnectionLabel(connection: ConnectionState): string {
 }
 interface DaemonBreadcrumbProps {
   clientsPageOpen: boolean;
+  updatesOpen: boolean;
   rpcSupportPageOpen: boolean;
   rpcSupportCategoryLabel?: string;
   onOpenRpcSupport: () => void;
@@ -542,12 +553,16 @@ function DaemonBreadcrumb(props: DaemonBreadcrumbProps) {
           {
             label: "Daemon",
             onClick:
-              props.clientsPageOpen || props.rpcSupportPageOpen
+              props.clientsPageOpen ||
+              props.rpcSupportPageOpen ||
+              props.updatesOpen
                 ? props.onOpenRoot
                 : undefined,
           },
         ];
-        if (props.rpcSupportPageOpen) {
+        if (props.updatesOpen) {
+          items.push({ label: "Software update" });
+        } else if (props.rpcSupportPageOpen) {
           items.push({
             label: "RPC support",
             onClick: props.rpcSupportCategoryLabel
@@ -662,6 +677,7 @@ interface DaemonInfoViewProps {
   supportedProcIds: number[];
   terminalSessionsState: TerminalSessionsState;
   onOpenClients: () => void;
+  onOpenUpdates: () => void;
   onOpenRpcSupport: () => void;
   uptimeSeconds?: number;
   version: string;
@@ -731,6 +747,7 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
                 <h2 {...daemonOverviewHeading()}>Daemon information</h2>
                 <dl {...styles.facts()}>
                   <DaemonVersionRow
+                    onOpen={props.onOpenUpdates}
                     version={props.version}
                     recovering={props.recovering}
                   />

@@ -1,5 +1,5 @@
 import "../../src/theme.css";
-import { PropertyList } from "../../src/view/ui/property-list";
+import { root } from "iu";
 import { rpcSessionBunja } from "../../src/state/rpc-session";
 import { rpcSessionStub } from "../helpers/rpc-session";
 import { render } from "@solidjs/web";
@@ -10,7 +10,7 @@ import { legacyDaemonUpgradeBunja } from "../../src/state/legacy-daemon-upgrade"
 import { daemonUpdatesBunja } from "../../src/state/daemon-updates";
 import { type LegacyUpdateStatus } from "../../src/protocol/legacy-upgrade";
 import { UpdatePhase } from "../../src/protocol/generated/rpc";
-import { DaemonVersionRow } from "../../src/view/workbench/tool/daemon/updates";
+import { DaemonUpdatePage } from "../../src/view/workbench/tool/daemon/updates";
 function Fixture() {
   const [supported, setSupported] = createSignal(true),
     [busy] = createSignal(false);
@@ -88,9 +88,9 @@ function Fixture() {
           override(daemonUpdatesBunja, () => modern),
         ]}
       >
-        <PropertyList>
-          <DaemonVersionRow version="0.6.16" />
-        </PropertyList>
+        <div class={root}>
+          <DaemonUpdatePage version="0.6.16" />
+        </div>
       </TestBunjaStoreProvider>
     </>
   );
@@ -138,9 +138,9 @@ function RealCapabilityFixture() {
           })),
         ]}
       >
-        <PropertyList>
-          <DaemonVersionRow version="0.6.16" />
-        </PropertyList>
+        <div class={root}>
+          <DaemonUpdatePage version="0.6.16" />
+        </div>
       </TestBunjaStoreProvider>
     </>
   );

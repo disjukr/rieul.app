@@ -6,25 +6,66 @@ import {
   updatePhaseLabel,
 } from "../../../../state/daemon-updates.ts";
 import { UpdatePhase } from "../../../../protocol/generated/rpc.ts";
-import { Alert, Button } from "iu";
+import { Alert, Button, Card, Progress } from "iu";
 import { legacyDaemonUpgradeBunja } from "../../../../state/legacy-daemon-upgrade.ts";
 
 export function DaemonVersionRow(props: {
   version: string;
-  recovering?: boolean;
+  recovering: boolean;
+  onOpen: () => void;
 }) {
+  const legacy = useBunja(legacyDaemonUpgradeBunja);
   return (
     <div {...styles.version()}>
       <dt>Daemon version</dt>
       <dd>
-        <code>{props.version}</code>
+        <div>
+          <code>{props.version}</code>
+          {!props.recovering &&
+            (legacy().supported() ? (
+              <small>Legacy update protocol</small>
+            ) : (
+              <UpdateSummary />
+            ))}
+        </div>
+        <Button onClick={props.onOpen} aria-label="Software update">
+          Details
+        </Button>
+      </dd>
+    </div>
+  );
+}
+
+function UpdateSummary() {
+  const updates = useBunja(daemonUpdatesBunja);
+  const summary = () => {
+    const status = updates().status();
+    if (!updates().supported() || !status || status.phase === UpdatePhase.Idle)
+      return;
+    const label = updatePhaseLabel(status.phase);
+    return status.targetVersion ? status.targetVersion + " · " + label : label;
+  };
+  return <>{summary() && <small>{summary()}</small>}</>;
+}
+
+export function DaemonUpdatePage(props: {
+  version: string;
+  recovering?: boolean;
+}) {
+  return (
+    <section aria-label="Software update" {...styles.page()}>
+      <h2>Software update</h2>
+      <Card variant="glass">
+        <div {...styles.installed()}>
+          Daemon version <code>{props.version}</code>
+        </div>
         {props.recovering ? (
-          <span>Update status will refresh when reconnected.</span>
+          <p role="status">Update status will refresh when reconnected.</p>
         ) : (
           <DaemonUpdateSection version={props.version} />
         )}
-      </dd>
-    </div>
+      </Card>
+    </section>
   );
 }
 
@@ -50,7 +91,7 @@ export function LegacyUpgradeSection() {
     confirmation() === upgrade().confirmationToken();
   return (
     <section {...styles.section()} aria-label="Legacy daemon upgrade">
-      <div {...styles.div2()}>
+      <div {...styles.details()}>
         <p>
           This connected daemon uses the older update protocol. Read its
           installed version before upgrading. Status refreshes only when you
@@ -71,7 +112,7 @@ export function LegacyUpgradeSection() {
         {upgrade().message() ? (
           <Alert urgent>{upgrade().message()}</Alert>
         ) : null}
-        <div {...styles.div3()}>
+        <div {...styles.actions()}>
           <Button
             disabled={upgrade().busy()}
             onClick={() => void upgrade().readStatus()}
@@ -101,14 +142,14 @@ export function LegacyUpgradeSection() {
           <div
             role="alertdialog"
             aria-label="Confirm older daemon upgrade"
-            {...styles.div4()}
+            {...styles.confirmation()}
           >
             <p>
               Installing restarts the server and disconnects all clients. Active
               work will postpone installation and will not be forcibly
               terminated.
             </p>
-            <div {...styles.div5()}>
+            <div {...styles.actions()}>
               <Button onClick={() => setConfirmation(undefined)}>Cancel</Button>
               <Button
                 variant="primary"
@@ -154,7 +195,7 @@ function StreamingUpdateSection(props: { version: string }) {
     ].includes(status()?.phase ?? UpdatePhase.Idle);
   return (
     <section {...styles.section()} aria-label="Daemon updates">
-      <div {...styles.div2()}>
+      <div {...styles.details()}>
         <div role="status" aria-live="polite">
           {!supported()
             ? "This daemon does not support update management."
@@ -162,6 +203,7 @@ function StreamingUpdateSection(props: { version: string }) {
               ? updatePhaseLabel(status()!.phase)
               : "Loading update status…"}
         </div>
+        {working() && supported() && <Progress label="Update in progress" />}
         {status()?.currentVersion &&
         status()?.currentVersion !== props.version ? (
           <div>Installed: {status()!.currentVersion}</div>
@@ -172,7 +214,7 @@ function StreamingUpdateSection(props: { version: string }) {
         {status()?.reason ? <p {...styles.p()}>{status()!.reason}</p> : null}
         {supported() && message() ? <Alert urgent>{message()}</Alert> : null}
         {supported() && status()?.phase !== UpdatePhase.Unavailable ? (
-          <div {...styles.div3()}>
+          <div {...styles.actions()}>
             <Button disabled={working()} onClick={() => void updates().check()}>
               Check for updates
             </Button>
@@ -188,7 +230,7 @@ function StreamingUpdateSection(props: { version: string }) {
           <div
             role="alertdialog"
             aria-label="Confirm server update"
-            {...styles.div4()}
+            {...styles.confirmation()}
           >
             <p>
               Installing restarts the server and disconnects all clients. You
@@ -198,7 +240,7 @@ function StreamingUpdateSection(props: { version: string }) {
               Active terminals, commands, file transfers and agent runtimes will
               postpone installation. They will not be forcibly terminated.
             </p>
-            <div {...styles.div5()}>
+            <div {...styles.actions()}>
               <Button onClick={() => setConfirmedToken(undefined)}>
                 Cancel
               </Button>
@@ -221,11 +263,36 @@ function StreamingUpdateSection(props: { version: string }) {
 }
 
 namespace styles {
+  export const page = style({
+    maxWidth: "620px",
+    marginInline: "auto",
+    display: "grid",
+    gap: "16px",
+    selectors: { "& h2": { fontSize: "20px", fontWeight: 650 } },
+  });
+  export const installed = style({
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: "8px",
+    marginBottom: "12px",
+    fontWeight: 600,
+    overflowWrap: "anywhere",
+  });
   export const version = style({
     selectors: {
-      "&&": { alignItems: "baseline" },
-      "& > dd": { display: "grid", gap: "4px", minWidth: 0, fontWeight: 400 },
-      "& > dd > code": { fontWeight: 600 },
+      "&& > dd": {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        flexWrap: "wrap",
+        gap: "6px",
+      },
+      "& small": {
+        display: "block",
+        color: theme.textSecondary,
+        fontSize: "12px",
+      },
     },
   });
   export const section = style({
@@ -233,7 +300,7 @@ namespace styles {
     minWidth: "0",
     overflowWrap: "anywhere",
   });
-  export const div2 = style({
+  export const details = style({
     display: "grid",
     gap: "8px",
     minWidth: "0",
@@ -243,21 +310,16 @@ namespace styles {
   export const p = style({
     color: theme.textSecondary,
   });
-  export const div3 = style({
+  export const actions = style({
     display: "flex",
     flexWrap: "wrap",
     gap: "8px",
   });
-  export const div4 = style({
+  export const confirmation = style({
     display: "grid",
     gap: "8px",
     borderTopWidth: "1px",
     borderColor: theme.borderLight,
     paddingTop: "1rem",
-  });
-  export const div5 = style({
-    display: "flex",
-    flexWrap: "wrap",
-    gap: "8px",
   });
 }

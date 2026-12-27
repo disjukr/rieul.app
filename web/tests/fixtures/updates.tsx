@@ -1,5 +1,5 @@
 import "../../src/theme.css";
-import { PropertyList } from "../../src/view/ui/property-list";
+import { root } from "iu";
 import { TestBunjaStoreProvider } from "./bunja-store.tsx";
 import { override } from "bunja";
 import { createSignal, createMemo } from "solid-js";
@@ -12,7 +12,7 @@ import {
   UpdatePhase,
   type UpdateStatus,
 } from "../../src/protocol/generated/rpc";
-import { DaemonVersionRow } from "../../src/view/workbench/tool/daemon/updates";
+import { DaemonUpdatePage } from "../../src/view/workbench/tool/daemon/updates";
 function Fixture() {
   const [status, setStatus] = createSignal<UpdateStatus>({
     phase: UpdatePhase.Deferred,
@@ -72,9 +72,9 @@ function Fixture() {
           override(rpcSessionBunja, () => rpcSessionStub({})),
         ]}
       >
-        <PropertyList>
-          <DaemonVersionRow version="0.6.13" />
-        </PropertyList>
+        <div class={root}>
+          <DaemonUpdatePage version="0.6.13" />
+        </div>
       </TestBunjaStoreProvider>
     </>
   );
