@@ -1,3 +1,4 @@
+import { Button as IuButton, root } from "iu";
 import { style, theme } from "../../../zyzz.config.ts";
 import type { WorkbenchTab } from "../../../state/workbench.ts";
 import type { TabSplitDropSide, WorkbenchTabDropTarget } from "./tab-drag.ts";
@@ -425,8 +426,9 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
               }}
             >
               <header
+                data-density="compact"
                 {...styles.workbenchPaneHead({
-                  className: "workbench-pane-head",
+                  className: "workbench-pane-head " + root,
                 })}
               >
                 <button
@@ -482,13 +484,10 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                     ref={(element) => (paneCreateMenuRef.current = element)}
                     role="presentation"
                   >
-                    <Button
-                      size="icon"
+                    <IuButton
+                      padding="custom"
                       variant="ghost"
-                      className={className(
-                        styles.compactIconButton().class,
-                        styles.newTabButton().class,
-                      )}
+                      class={styles.compactIconButton().class}
                       onClick={() => {
                         setPaneOverflowMenuOpen(false);
                         setPaneCreateMenuOpen((open) => !open);
@@ -499,7 +498,7 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                       aria-expanded={paneCreateMenuOpen() ? "true" : "false"}
                     >
                       <Plus size={13} />
-                    </Button>
+                    </IuButton>
                     {paneCreateMenuOpen() ? (
                       <NewTabMenu
                         anchorRef={paneCreateMenuRef}
@@ -517,13 +516,10 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                 >
                   <div {...styles.paneActionButtonGroup()}>
                     {props.topRight && props.canSplit ? (
-                      <Button
-                        size="icon"
+                      <IuButton
+                        padding="custom"
                         variant="ghost"
-                        className={className(
-                          styles.compactIconButton().class,
-                          "",
-                        )}
+                        class={styles.compactIconButton().class}
                         onClick={() => splitPane(preferredSplitDirection())}
                         title={splitButtonLabel()}
                         aria-label={splitButtonLabel()}
@@ -533,19 +529,16 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                         ) : (
                           <Rows2 size={12} />
                         )}
-                      </Button>
+                      </IuButton>
                     ) : null}
                     <div
                       {...styles.paneOverflowMenuWrap()}
                       ref={(element) => (paneOverflowMenuRef.current = element)}
                     >
-                      <Button
-                        size="icon"
+                      <IuButton
+                        padding="custom"
                         variant="ghost"
-                        className={className(
-                          styles.compactIconButton().class,
-                          props.topRight ? "" : styles.standaloneButton().class,
-                        )}
+                        class={styles.compactIconButton().class}
                         onClick={() => {
                           setPaneCreateMenuOpen(false);
                           setPaneOverflowMenuOpen((open) => !open);
@@ -558,7 +551,7 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                         }
                       >
                         <MoreHorizontal size={13} />
-                      </Button>
+                      </IuButton>
                       {paneOverflowMenuOpen() ? (
                         <FloatingMenu
                           align="end"
@@ -878,11 +871,13 @@ namespace styles {
     },
   });
   export const workbenchPaneHead = style({
+    fontFamily: "inherit",
+    fontSize: "inherit",
     gridTemplateColumns: "1em minmax(0,1fr) auto",
     display: "grid",
     boxSizing: "border-box",
-    height: "36px",
-    minHeight: "36px",
+    height: "calc(var(--iu-row-height) + 8px)",
+    minHeight: "calc(var(--iu-row-height) + 8px)",
     alignItems: "center",
     overflow: "visible",
     borderTopLeftRadius: "14px",
@@ -893,8 +888,8 @@ namespace styles {
     paddingTop: "0",
     lineHeight: 1,
     "@media (max-width: 680px)": {
-      height: "34px",
-      minHeight: "34px",
+      height: "calc(var(--iu-row-height) + 6px)",
+      minHeight: "calc(var(--iu-row-height) + 6px)",
       borderRadius: "0",
       paddingLeft: "calc(4px + var(--mobile-back-width,0px))",
       paddingRight: "4px",
@@ -902,8 +897,9 @@ namespace styles {
     // Give the selected tab its own row when the controls would cover it.
     "@container workbench-pane (max-width: 216px)": {
       gridTemplateColumns: "minmax(0,1fr) auto auto",
-      gridTemplateRows: "30px 32px",
-      height: "62px",
+      gridTemplateRows:
+        "calc(var(--iu-row-height) + 2px) calc(var(--iu-row-height) + 4px)",
+      height: "calc(2 * var(--iu-row-height) + 6px)",
     },
   });
   export const paneHandle = style({
@@ -951,16 +947,9 @@ namespace styles {
   });
   export const paneAddTabButtonWrap = style({
     position: "relative",
-    height: "28px",
+    height: "var(--iu-row-height)",
     display: "flex",
     flex: "0 0 auto",
-  });
-  export const newTabButton = style({
-    selectors: {
-      '&:hover, &:focus-visible, &[aria-expanded="true"]': {
-        backgroundColor: "rgb(255 255 255 / 0.43) !important",
-      },
-    },
   });
   export const paneActions = style({
     display: "flex",
@@ -968,7 +957,7 @@ namespace styles {
   });
   export const paneActionButtonGroup = style({
     boxSizing: "border-box",
-    height: "28px",
+    height: "var(--iu-row-height)",
     display: "inline-flex",
     alignItems: "center",
     gap: "4px",
@@ -983,31 +972,16 @@ namespace styles {
     display: "flex",
   });
   export const compactIconButton = style({
-    boxSizing: "border-box !important",
-    height: "100% !important",
-    minHeight: "0 !important",
-    minWidth: "28px !important",
-    width: "28px !important",
-    // Share the row with the grip even in a nested, quarter-width column.
-    "@container workbench-pane (max-width: 120px)": {
-      minWidth: "0 !important",
-      width: "calc(25cqi - 2px) !important",
-    },
-    borderColor: "transparent !important",
+    width: "var(--iu-row-height)",
+    height: "100%",
+    padding: "0",
+    color: theme.textSecondary,
     selectors: {
-      "&:hover": {
-        borderColor: "transparent !important",
-        backgroundColor: "rgb(255 255 255 / 0.24) !important",
-        color: "var(--rieul-text-primary) !important",
-      },
+      '&[aria-expanded="true"]': { backgroundColor: "rgba(255,255,255,.55)" },
     },
-    borderRadius: "var(--rieul-radius-sm) !important",
-    backgroundColor: "transparent !important",
-    padding: "0 !important",
-    color: "var(--rieul-text-tertiary) !important",
-  });
-  export const standaloneButton = style({
-    borderRadius: "4px !important",
+    "@container workbench-pane (max-width: 120px)": {
+      width: "calc(25cqi - 2px)",
+    },
   });
   export const paneOverflowMenu = style({
     width: "212px",

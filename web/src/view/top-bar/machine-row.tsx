@@ -1,3 +1,4 @@
+import { Button, glass, root } from "iu";
 import { peerActivityBunja } from "../../state/peer-activity.ts";
 import { createMemo, createSignal } from "solid-js";
 import { useBunja } from "bunja/solid";
@@ -132,8 +133,10 @@ export function MachineRow(props: {
   }
   function status() {
     return (
-      <button
-        {...styles.action()}
+      <Button
+        padding="custom"
+        variant="ghost"
+        class={styles.action().class}
         type="button"
         title={detail()}
         aria-label={"Connection: " + detail() + " · " + name()}
@@ -150,13 +153,15 @@ export function MachineRow(props: {
         ) : (
           <span {...styles.dot()} data-phase={phase()} />
         )}
-      </button>
+      </Button>
     );
   }
   function actions() {
     return (
-      <button
-        {...styles.action()}
+      <Button
+        padding="custom"
+        variant="ghost"
+        class={styles.action().class}
         type="button"
         title={name() + " actions"}
         aria-label="Machine actions"
@@ -165,21 +170,23 @@ export function MachineRow(props: {
         onClick={(event) => open("actions", event.currentTarget)}
       >
         <MoreHorizontal size={14} />
-      </button>
+      </Button>
     );
   }
   return (
     <section
-      {...styles.group()}
+      {...styles.group({ className: glass })}
+      data-expanded={!props.collapsed && expanded() ? "" : undefined}
       data-machine-group={props.id}
       data-compact={props.collapsed ? "" : undefined}
       data-focused={focused() ? "" : undefined}
       aria-label={name()}
     >
       <div {...styles.row()}>
-        <button
-          type="button"
-          {...styles.toggle()}
+        <Button
+          padding="custom"
+          variant="ghost"
+          class={styles.toggle().class}
           data-machine-id={props.id}
           data-machine-dragging={
             props.reorder.preview()?.source === props.id ? "" : undefined
@@ -222,7 +229,7 @@ export function MachineRow(props: {
           ) : (
             <span {...styles.name()}>{name()}</span>
           )}
-        </button>
+        </Button>
         {!props.collapsed ? (
           <>
             {status()}
@@ -262,7 +269,7 @@ export function MachineRow(props: {
           role="dialog"
           aria-label={name() + " tools"}
         >
-          <div {...styles.row()}>
+          <div {...styles.row({ className: root })} data-density="compact">
             <span {...styles.name()}>{name()}</span>
             {status()}
             {actions()}
@@ -499,17 +506,23 @@ namespace styles {
   export const group = style({
     minWidth: "0",
     padding: "4px",
-    borderRadius: "14px",
-    border: "1px solid rgba(255,255,255,.34)",
-    backgroundColor: "rgba(248,248,248,.28)",
-    boxShadow:
-      "inset 0 1px 0 rgba(255,255,255,.55),0 5px 15px rgba(18,25,38,.035)",
-    WebkitBackdropFilter: "blur(30px)",
-    backdropFilter: "blur(30px)",
+    borderRadius: "13px",
+    "@media (prefers-reduced-motion: no-preference)": {
+      transition:
+        "background-color 140ms, border-color 140ms, box-shadow 140ms",
+    },
+    border: "1px solid transparent",
     selectors: {
-      "&[data-focused]": {
-        backgroundColor: "rgba(248,248,248,.45)",
-        borderColor: "rgba(255,255,255,.65)",
+      "&[data-expanded], &[data-focused]": {
+        backgroundColor: "rgba(249,251,255,.41)",
+        borderColor: "rgba(255,255,255,.52)",
+        boxShadow: "0 5px 14px rgba(18,50,91,.06)",
+      },
+      "&:not([data-focused],[data-expanded])": {
+        background: "transparent",
+        boxShadow: "none",
+        backdropFilter: "none",
+        WebkitBackdropFilter: "none",
       },
       "&[data-compact]": { padding: "3px", alignSelf: "center", width: "100%" },
       "&[data-compact][data-focused]": {
@@ -518,38 +531,31 @@ namespace styles {
     },
   });
   export const row = style({
+    fontFamily: "inherit",
+    fontSize: "inherit",
     display: "flex",
     alignItems: "center",
     minWidth: "0",
   });
   export const toggle = style({
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: "5px",
-    minWidth: "0",
+    gap: "6px",
     flex: "1 1 0%",
     border: "0",
-    borderRadius: "9px",
     padding: "0 4px",
-    backgroundColor: "transparent",
-    height: "34px",
-    cursor: "pointer",
+    height: "var(--iu-row-height)",
     color: theme.textSecondary,
     position: "relative",
     userSelect: "none",
     WebkitTouchCallout: "none",
     selectors: {
       "& svg": { flex: "0 0 auto" },
-      "&:only-child": { height: "40px" },
-      "&:hover": { backgroundColor: "rgba(255,255,255,.38)" },
       "&[data-machine-dragging]": { cursor: "grabbing", opacity: 0.55 },
       "&[data-machine-drop-target]": {
         outline: "2px solid",
         outlineColor: theme.accent,
       },
     },
-    "@media (max-width: 680px)": { height: "44px", gap: "8px" },
+    "@media (max-width: 680px)": { gap: "8px" },
   });
   export const name = style({
     minWidth: "0",
@@ -558,31 +564,17 @@ namespace styles {
     textOverflow: "ellipsis",
     overflow: "hidden",
     textAlign: "left",
-    fontSize: "12px",
-    lineHeight: 1.5,
-    fontWeight: 720,
+    fontSize: "13px",
+    lineHeight: 1.35,
+    fontWeight: 630,
     color: theme.textPrimary,
     "@media (max-width: 680px)": { fontSize: "14px" },
   });
   export const action = style({
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    width: "24px",
-    height: "28px",
-    color: theme.textSecondary,
-    backgroundColor: "transparent",
+    width: "var(--iu-row-height)",
+    height: "var(--iu-row-height)",
     padding: "0",
-    border: "0",
-    borderRadius: "8px",
-    cursor: "pointer",
-    selectors: {
-      "&:hover": {
-        backgroundColor: "rgb(255 255 255 / .45)",
-        color: theme.textPrimary,
-      },
-    },
-    "@media (max-width: 680px)": { width: "38px", height: "40px" },
+    color: theme.textSecondary,
   });
   export const reconnecting = style({
     display: "inline-flex",
@@ -617,7 +609,7 @@ namespace styles {
     borderColor: "rgb(255 255 255 / 0.42)",
     backgroundColor: theme.materialFloatingBg,
     boxShadow:
-      "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), 0 24px 70px rgb(18 25 38 / 22%),0 4px 16px rgb(18 25 38 / 10%),inset 0 1px 0 rgb(255 255 255 / 82%)",
+      "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), 0 24px 70px rgb(18 25 38 / 22%),0 4px 16px rgb(18 25 38 / 10%)",
     WebkitBackdropFilter: "blur(40px)",
     backdropFilter: "blur(40px)",
     zIndex: 60,
@@ -664,7 +656,7 @@ namespace styles {
     borderColor: "rgb(255 255 255 / 0.42)",
     backgroundColor: theme.materialFloatingBg,
     boxShadow:
-      "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), 0 24px 70px rgb(18 25 38 / 22%),0 4px 16px rgb(18 25 38 / 10%),inset 0 1px 0 rgb(255 255 255 / 82%)",
+      "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), 0 24px 70px rgb(18 25 38 / 22%),0 4px 16px rgb(18 25 38 / 10%)",
     WebkitBackdropFilter: "blur(40px)",
     backdropFilter: "blur(40px)",
     zIndex: 60,
@@ -738,7 +730,7 @@ namespace styles {
     whiteSpace: "nowrap",
     textAlign: "right",
     color: theme.textSecondary,
-    fontWeight: 720,
+    fontWeight: 630,
   });
   export const checkCircle2 = style({
     color: theme.success,

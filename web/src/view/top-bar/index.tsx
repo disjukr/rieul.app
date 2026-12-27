@@ -1,3 +1,4 @@
+import { Button, root } from "iu";
 import {
   createEffect,
   createMemo,
@@ -78,7 +79,8 @@ export function TopBarRegion() {
   );
   return (
     <header
-      {...styles.globalTopbar({ className: "app-rail" })}
+      {...styles.globalTopbar({ className: "app-rail " + root })}
+      data-density="compact"
       data-collapsed={collapsed() ? "" : undefined}
     >
       <div {...styles.railHeader({ className: "app-rail-section" })}>
@@ -86,8 +88,10 @@ export function TopBarRegion() {
           <img src={projectLogoUrl} alt="" aria-hidden="true" />
           {!collapsed() ? <span>Rieul</span> : null}
         </div>
-        <button
-          {...styles.globalIconButton()}
+        <Button
+          padding="custom"
+          variant="ghost"
+          class={styles.globalIconButton().class}
           type="button"
           title={toggleLabel()}
           aria-label={toggleLabel()}
@@ -99,17 +103,19 @@ export function TopBarRegion() {
           ) : (
             <PanelLeftClose size={15} />
           )}
-        </button>
+        </Button>
         {!collapsed() ? <span {...styles.heading()}>Machines</span> : null}
-        <button
-          {...styles.add()}
+        <Button
+          padding="custom"
+          variant="ghost"
+          class={styles.add().class}
           type="button"
           aria-label="Add machine"
           title="Add machine"
           onClick={add}
         >
           <Plus size={16} />
-        </button>
+        </Button>
       </div>
       <nav
         {...styles.list({ className: "app-rail-section" })}
@@ -141,6 +147,8 @@ export function TopBarRegion() {
 
 namespace styles {
   export const globalTopbar = style({
+    fontFamily: "inherit",
+    fontSize: "inherit",
     gridColumn: "1",
     gridRow: "1",
     position: "relative",
@@ -214,20 +222,11 @@ namespace styles {
   export const globalIconButton = style({
     gridArea: "toggle",
     justifySelf: "end",
-    fontFamily: "inherit",
-    boxSizing: "border-box",
-    height: "28px",
-    minHeight: "28px",
-    minWidth: "28px",
-    width: "28px",
-    display: "inline-flex",
-    cursor: "pointer",
-    WebkitAppearance: "none",
-    appearance: "none",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: "1px",
-    borderColor: "transparent",
+    height: "var(--iu-row-height)",
+    width: "var(--iu-row-height)",
+    padding: "0",
+    color: theme.textTertiary,
+    opacity: 0.72,
     selectors: {
       // rieul.svg has 15% clear space on the right. Include that inset and
       // the unused rail separator, leaving 1px on either side of the button.
@@ -237,26 +236,11 @@ namespace styles {
         marginRight: "calc(1px - var(--rail-separator-width))",
         width: "auto",
         minWidth: "0",
-        height: "26px",
-        minHeight: "26px",
+        maxInlineSize: "none",
         outlineOffset: "-2px",
       },
-      "&:hover": {
-        borderColor: "rgb(255 255 255 / 0.44)",
-        backgroundColor: "rgb(255 255 255 / 0.36)",
-        color: theme.textSecondary,
-        opacity: 1,
-      },
-      "&:active": {
-        backgroundColor: theme.bgActive,
-      },
+      "&:hover": { opacity: 1 },
     },
-    borderRadius: theme.radiusMd,
-    backgroundColor: "transparent",
-    padding: "0",
-    color: theme.textTertiary,
-    lineHeight: 1,
-    opacity: 0.72,
     "@media (hover: hover)": {
       selectors: {
         "[data-collapsed]:not(:hover) &:not(:focus-visible)": { opacity: 0 },
@@ -287,37 +271,19 @@ namespace styles {
   });
   export const heading = style({
     gridArea: "heading",
-    fontSize: "11px",
+    fontSize: "12px",
     fontWeight: 720,
     color: theme.textSecondary,
-    paddingInline: "5px",
+    paddingInline: "10px",
   });
   export const add = style({
     gridArea: "add",
     justifySelf: "end",
-    marginRight: "5px",
-    height: "26px",
-    width: "26px",
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
+    width: "var(--iu-row-height)",
+    height: "var(--iu-row-height)",
     padding: "0",
-    borderRadius: "8px",
-    backgroundColor: "rgba(255,255,255,.32)",
-    color: theme.textSecondary,
-    cursor: "pointer",
-    border: "1px solid rgba(255,255,255,.4)",
     selectors: {
-      "[data-collapsed] &": { justifySelf: "center", marginRight: "0" },
-      "&:hover": {
-        backgroundColor: "rgba(255,255,255,.65)",
-        color: theme.textPrimary,
-      },
-    },
-    "@media (max-width: 680px)": {
-      width: "38px",
-      height: "38px",
-      borderRadius: "12px",
+      "[data-collapsed] &": { justifySelf: "center", maxInlineSize: "none" },
     },
   });
   export const list = style({

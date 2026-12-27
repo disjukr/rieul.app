@@ -1,5 +1,6 @@
 /* Reset stays below authored styles, including CSS loaded from other chunks. */
 @import "@unocss/reset/tailwind.css" layer(reset);
+@import "iu/styles.css" layer(iu);
 :root,
 [data-theme="light"] {
   --rieul-color-white: #ffffff;

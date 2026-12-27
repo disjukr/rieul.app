@@ -1,3 +1,4 @@
+import { Button, root } from "iu";
 import { createEffect, createSignal, untrack } from "solid-js";
 import { useBunja } from "bunja/solid";
 import type {
@@ -145,7 +146,8 @@ export function ToolLaunchers(props: {
   return (
     <>
       <nav
-        {...styles.toolSwitcher({ className: "rail-tool-switcher" })}
+        {...styles.toolSwitcher({ className: "rail-tool-switcher " + root })}
+        data-density="compact"
         aria-label="Workbench tools"
       >
         {topbarTools.map(({ icon: Icon, label, tool }) => (
@@ -154,9 +156,10 @@ export function ToolLaunchers(props: {
               className: props.activeTool === tool ? "active" : "",
             })}
           >
-            <button
-              type="button"
-              {...styles.toolNameButton()}
+            <Button
+              padding="custom"
+              variant="ghost"
+              class={styles.toolNameButton().class}
               aria-label={label}
               aria-current={props.activeTool === tool ? "page" : undefined}
               onClick={() => launchTool(tool)}
@@ -177,13 +180,14 @@ export function ToolLaunchers(props: {
             >
               <Icon size={14} />
               <span>{label}</span>
-            </button>
+            </Button>
             {tool === "files" ||
             tool === "terminal" ||
             (tool === "desktop" && props.desktopDisplays.length > 1) ? (
-              <button
-                type="button"
-                {...styles.toolMenuButton()}
+              <Button
+                padding="custom"
+                variant="ghost"
+                class={styles.toolMenuButton().class}
                 aria-label={label + " menu"}
                 title={label + " menu"}
                 aria-haspopup="menu"
@@ -191,7 +195,7 @@ export function ToolLaunchers(props: {
                 onClick={(event) => open(tool, event.currentTarget)}
               >
                 <MoreHorizontal size={14} />
-              </button>
+              </Button>
             ) : null}
           </div>
         ))}
@@ -278,6 +282,8 @@ export function ToolLaunchers(props: {
 }
 namespace styles {
   export const toolSwitcher = style({
+    fontFamily: "inherit",
+    fontSize: "inherit",
     display: "grid",
     minWidth: "0",
     alignContent: "start",
@@ -286,116 +292,45 @@ namespace styles {
     "@media (max-width: 680px)": { gap: "4px", paddingLeft: "18px" },
   });
   export const toolSplit = style({
-    transition:
-      "background var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),border-color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),box-shadow var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1))",
-    height: "31px",
-    minWidth: "0",
-    width: "100%",
-    display: "inline-flex",
+    display: "flex",
     alignItems: "center",
-    borderWidth: "1px",
+    height: "var(--iu-row-height)",
+    borderRadius: "8px",
+    color: theme.textTertiary,
+    fontSize: "13px",
     selectors: {
       "&.active": {
-        borderColor: "rgb(255 255 255 / 0.74)",
-        backgroundColor: "rgba(255, 255, 255, 0.72)",
+        backgroundColor: "rgba(255,255,255,.72)",
         color: theme.textPrimary,
-        boxShadow:
-          "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), 0 6px 14px rgba(20,30,46,0.095),inset 0 1px 0 rgba(255,255,255,0.86),inset 0 -1px 0 rgba(32,48,70,0.035)",
-      },
-      "&:hover": {
-        backgroundColor: "rgb(255 255 255 / 0.2)",
-        color: theme.textSecondary,
+        boxShadow: "0 2px 6px rgba(20,30,46,.06)",
       },
     },
-    borderColor: "transparent",
-    borderRadius: "10px",
-    fontSize: "12px",
-    color: theme.textTertiary,
-    fontWeight: 650,
-    "@media (max-width: 680px)": {
-      height: "42px",
-      justifyContent: "flex-start",
+    "@media (prefers-reduced-motion: no-preference)": {
+      transition: "background-color 140ms, box-shadow 140ms",
     },
   });
   export const toolNameButton = style({
-    transition:
-      "background var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),border-color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),box-shadow var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1))",
-    fontFamily: "inherit",
+    flex: "1 1 0%",
+    height: "100%",
+    justifyContent: "flex-start",
+    gap: "9px",
+    padding: "0 9px",
+    color: "inherit",
+    fontWeight: 500,
     selectors: {
       "& span": {
-        minWidth: "0",
         overflow: "hidden",
         textOverflow: "ellipsis",
         whiteSpace: "nowrap",
       },
-      "& svg": {
-        flex: "0 0 auto",
-      },
-      "&:hover": {
-        backgroundColor: "rgb(255 255 255 / 0.18)",
-        color: theme.textPrimary,
-      },
-    },
-    minWidth: "0",
-    height: "29px",
-    display: "inline-flex",
-    flex: "1 1 0%",
-    cursor: "pointer",
-    WebkitAppearance: "none",
-    appearance: "none",
-    alignItems: "center",
-    justifyContent: "flex-start",
-    gap: "7px",
-    borderWidth: "0px",
-    borderRadius: "9px",
-    backgroundColor: "transparent",
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    paddingTop: "0",
-    paddingBottom: "0",
-    color: "inherit",
-    "@media (max-width: 680px)": {
-      height: "100%",
-      justifyContent: "flex-start",
-      gap: "8px",
-      paddingLeft: "9px",
-      paddingRight: "9px",
+      "& svg": { flex: "0 0 auto" },
     },
   });
   export const toolMenuButton = style({
-    transition:
-      "background var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),border-color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),box-shadow var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1))",
-    fontFamily: "inherit",
-    height: "29px",
-    minWidth: "28px",
-    width: "28px",
-    display: "inline-flex",
-    cursor: "pointer",
-    WebkitAppearance: "none",
-    appearance: "none",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: "0px",
-    borderRadius: "9px",
-    backgroundColor: "transparent",
-    selectors: {
-      "&:hover": {
-        backgroundColor: "rgb(255 255 255 / 0.18)",
-        color: theme.textPrimary,
-        opacity: 1,
-      },
-      "&:focus-visible": {
-        backgroundColor: "rgb(255 255 255 / 0.18)",
-        color: theme.textPrimary,
-        opacity: 1,
-        outlineWidth: "0px",
-      },
-    },
+    height: "100%",
+    width: "var(--iu-row-height)",
     padding: "0",
     color: "inherit",
-    "@media (max-width: 680px)": {
-      height: "100%",
-    },
   });
   export const topbarMenu = style({
     borderWidth: "1px",

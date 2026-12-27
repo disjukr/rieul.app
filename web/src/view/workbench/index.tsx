@@ -1,3 +1,4 @@
+import { Button as IuButton, root } from "iu";
 import { style, theme } from "../../zyzz.config.ts";
 import type { ParentProps } from "solid-js";
 import { createMemo } from "solid-js";
@@ -52,9 +53,11 @@ function MobileWorkbenchBack() {
   let swipeStart: { pointerId: number; x: number; y: number } | undefined;
 
   return (
-    <button
-      type="button"
-      {...styles.mobileBackButton()}
+    <IuButton
+      variant="ghost"
+      padding="custom"
+      class={[root, styles.mobileBackButton().class]}
+      data-density="compact"
       data-mobile-workbench-back=""
       onClick={(event) => showMobileRail(event.currentTarget, machineId())}
       aria-label="Back to app rail"
@@ -83,7 +86,7 @@ function MobileWorkbenchBack() {
       }}
     >
       <ChevronLeft size={20} strokeWidth={2.2} />
-    </button>
+    </IuButton>
   );
 }
 function showMobileRail(origin: HTMLElement, machineId?: string) {
@@ -141,6 +144,7 @@ namespace styles {
       gridRow: "1",
       gridTemplateRows: "minmax(0,1fr)",
       "--mobile-back-width": "34px",
+      "@media (pointer: coarse)": { "--mobile-back-width": "40px" },
       scrollSnapAlign: "start",
       scrollSnapStop: "always",
       display: "grid",
@@ -150,46 +154,27 @@ namespace styles {
     },
   });
   export const mobileBackButton = style({
-    transition:
-      "background var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),border-color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),box-shadow var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1))",
-    fontFamily: "inherit",
+    outlineOffset: "-2px",
     display: "none",
+    padding: "0",
+    color: theme.textSecondary,
     "@media (max-width: 680px)": {
       display: "inline-flex",
       position: "absolute",
-      top: "0",
+      top: "calc((var(--iu-row-height) + 6px - var(--mobile-back-width)) / 2)",
       left: "0",
       zIndex: 2,
       width: "var(--mobile-back-width)",
-      height: "34px",
+      height: "var(--mobile-back-width)",
       touchAction: "pan-y pinch-zoom",
-    },
-    cursor: "pointer",
-    WebkitAppearance: "none",
-    appearance: "none",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: "1px",
-    borderColor: "transparent",
-    selectors: {
-      "[data-empty-workspace] > &": {
-        top: "var(--workspace-frame-inset)",
-        left: "var(--workspace-frame-inset)",
-        backgroundColor: theme.bgPrimary,
-      },
-      "&:hover": {
-        borderColor: "rgb(255 255 255 / 0.48)",
-        backgroundColor: "rgb(255 255 255 / 0.42)",
-        color: theme.textPrimary,
-      },
-      "&:active": {
-        backgroundColor: theme.bgActive,
+      selectors: {
+        "[data-empty-workspace] > &": {
+          top: "var(--workspace-frame-inset)",
+          left: "var(--workspace-frame-inset)",
+          backgroundColor: theme.bgPrimary,
+        },
       },
     },
-    borderRadius: "12px",
-    backgroundColor: "transparent",
-    padding: "0",
-    color: theme.textSecondary,
   });
   export const inlineMachineSetup = style({
     display: "grid",

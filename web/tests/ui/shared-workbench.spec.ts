@@ -750,3 +750,52 @@ test("keyboard users can launch a tool from the collapsed machine chooser", asyn
     page.getByRole("tab", { name: "Daemon" }),
   ).toHaveAccessibleDescription("Build");
 });
+
+for (const hasTouch of [false, true]) {
+  test.describe(hasTouch ? "touch shell" : "mouse shell", () => {
+    test.use({ hasTouch });
+    test("compact controls align from the machine list to the active pane", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: hasTouch ? 390 : 1190, height: 800 });
+      await page.goto(fixture);
+      const studio = group(page, "A");
+      const daemon = button(studio, "Daemon");
+      const height = hasTouch ? "40px" : "28px";
+      for (const control of [
+        button(studio, "Studio"),
+        daemon,
+        button(studio, "Files menu"),
+        button(page, "Add machine"),
+      ]) {
+        await expect(control).toHaveCSS("height", height);
+      }
+      await daemon.focus();
+      await page.keyboard.press("Enter");
+      const pane = activePane(page);
+      await expect(pane.locator(".workbench-tab.active")).toHaveCSS(
+        "height",
+        height,
+      );
+      await expect(button(pane, "New tab")).toHaveCSS("height", height);
+      await expect(button(pane, "Pane actions")).toHaveCSS("height", height);
+      expect(
+        await pane
+          .locator(".workbench-pane-body")
+          .evaluate((el) =>
+            getComputedStyle(el).getPropertyValue("--iu-row-height"),
+          ),
+      ).toBe("");
+      if (!hasTouch) {
+        await button(page, "Collapse sidebar").click();
+        await button(studio, "Studio").click();
+        const tools = page.getByRole("dialog", { name: "Studio tools" });
+        await expect(button(tools, "Machine actions")).toHaveCSS(
+          "height",
+          height,
+        );
+        await expect(button(tools, "Files")).toHaveCSS("height", height);
+      }
+    });
+  });
+}

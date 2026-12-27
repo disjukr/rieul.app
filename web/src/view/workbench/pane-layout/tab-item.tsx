@@ -1,3 +1,4 @@
+import { focusRing, glass } from "iu";
 import { style, theme } from "../../../zyzz.config.ts";
 import type { Accessor } from "solid-js";
 import type {
@@ -61,6 +62,7 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
     className(
       styles.workbenchTab({ className: "workbench-tab group" }).class,
       active() && "active",
+      active() && glass,
       active() && props.paneActive && styles.activePaneTab().class,
       props.dragging && "dragging",
       props.dropPosition === "before" && "drop-before",
@@ -93,7 +95,7 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
               data-tab-drag
               type="button"
               role="tab"
-              {...styles.workbenchTabButton()}
+              {...styles.workbenchTabButton({ className: focusRing })}
               aria-selected={active() ? "true" : "false"}
               onClick={() => tabState().selectTab()}
               title={machineName() + " · " + label()}
@@ -121,7 +123,9 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
             </button>
             <button
               type="button"
-              {...styles.workbenchTabClose({ className: "tab-close" })}
+              {...styles.workbenchTabClose({
+                className: "tab-close " + focusRing,
+              })}
               draggable={false}
               onMouseDown={(event) => event.stopPropagation()}
               onClick={() => props.onClose()}
@@ -222,10 +226,13 @@ function isCoarsePointer(): boolean {
 
 namespace styles {
   export const workbenchTab = style({
+    "@media (prefers-reduced-motion: no-preference)": {
+      transition:
+        "background-color 140ms, box-shadow 140ms, border-color 140ms",
+    },
     selectors: {
       "&.active": {
-        boxShadow:
-          "0 7px 16px rgba(18,25,38,0.082),inset 0 1px 0 rgba(255,255,255,0.86),inset 0 -1px 0 rgba(18,25,38,0.028)",
+        boxShadow: "0 2px 7px rgba(18,25,38,.09)",
         borderColor: "rgb(255 255 255 / 0.74)",
         backgroundColor: "rgba(255, 255, 255, 0.78)",
       },
@@ -275,7 +282,7 @@ namespace styles {
     },
     position: "relative",
     boxSizing: "border-box",
-    height: "28px",
+    height: "var(--iu-row-height)",
     maxWidth: "206px",
     minWidth: "136px",
     display: "flex",
@@ -320,7 +327,8 @@ namespace styles {
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
     borderWidth: "0px",
-    borderRadius: "0",
+    borderRadius: "999px",
+    outlineOffset: "-2px",
     backgroundColor: "transparent",
     paddingLeft: "11px",
     paddingRight: "8px",
