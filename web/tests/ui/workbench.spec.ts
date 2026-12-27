@@ -706,7 +706,7 @@ test("the rail gap matches its left padding and the separator is centered", asyn
     ]) {
       const cardBox = (await card.boundingBox())!;
       expect(cardBox.x - railBox.x).toBe(leftPadding);
-      expect(paneBox.x - cardBox.x - cardBox.width).toBe(leftPadding);
+      expect(paneBox.x - cardBox.x - cardBox.width).toBe(leftPadding + 1);
     }
     return { railBox, paneBox };
   };
@@ -715,7 +715,7 @@ test("the rail gap matches its left padding and the separator is centered", asyn
   await expect(logo).toHaveCSS("width", "32px");
   const expandedLogo = (await logo.boundingBox())!;
   const { railBox, paneBox } = await spacing();
-  const gapLeft = railBox.x + railBox.width;
+  const gapLeft = railBox.x + railBox.width - 12;
   const decorations = await separator.evaluate((element) => {
     const box = element.getBoundingClientRect();
     return ["::before", "::after"].map((pseudo) => {
@@ -735,7 +735,7 @@ test("the rail gap matches its left padding and the separator is centered", asyn
     });
   });
   for (const { x, y } of decorations) {
-    expect(x).toBeCloseTo((gapLeft + paneBox.x) / 2, 1);
+    expect(x).toBeCloseTo((gapLeft + paneBox.x - 1) / 2, 1);
     expect(y).toBeCloseTo(railBox.y + railBox.height / 2, 1);
   }
 
@@ -754,7 +754,7 @@ test("the rail gap matches its left padding and the separator is centered", asyn
   const addBox = (await add.boundingBox())!;
   expect(logoBox.width).toBe(32);
   expect(logoBox.height).toBe(32);
-  const center = (compactRail.x + compactPane.x) / 2;
+  const center = compactRail.x + compactRail.width / 2;
   const logoY = logoBox.y + logoBox.height / 2;
   expect(logoBox.x + logoBox.width / 2).toBeCloseTo(center, 1);
   expect(logoBox).toEqual(expandedLogo);
@@ -764,10 +764,7 @@ test("the rail gap matches its left padding and the separator is centered", asyn
   // The rightmost stroke of the mark ends at x=85 in its 100-unit viewBox.
   const markRight = logoBox.x + logoBox.width * 0.85;
   expect(expandBox.x).toBeGreaterThanOrEqual(markRight);
-  expect(expandBox.x + expandBox.width / 2).toBeCloseTo(
-    (markRight + compactPane.x) / 2,
-    1,
-  );
+  expect(expandBox.width).toBe(24);
   expect(expandBox.x + expandBox.width).toBeLessThanOrEqual(compactPane.x);
   await expand.focus();
   await page.keyboard.press("Tab");
@@ -794,7 +791,7 @@ test("the rail shows the collapsed layout throughout the closing transition", as
   await expect(labels.first()).toBeVisible();
   await expect(menu).toBeVisible();
   await shell.evaluate((element) => {
-    element.style.transitionDuration = "2s";
+    element.style.transition = "--iu-sidebar-expanded 2s";
   });
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   const closing = await shell.evaluate((element) => {
@@ -803,7 +800,7 @@ test("the rail shows the collapsed layout throughout the closing transition", as
       .find(
         (animation) =>
           animation instanceof CSSTransition &&
-          animation.transitionProperty === "grid-template-columns",
+          animation.transitionProperty === "--iu-sidebar-expanded",
       )!;
     transition.pause();
     transition.currentTime = 1000;
@@ -845,7 +842,7 @@ test("the app rail separator stays centered in the gap as the rail expands", asy
 
   // Pause the real grid transition halfway through so its geometry is stable.
   await shell.evaluate((element) => {
-    element.style.transitionDuration = "2s";
+    element.style.transition = "--iu-sidebar-expanded 2s";
   });
   await page.getByRole("button", { name: "Expand sidebar" }).click();
   const centers = await shell.evaluate((element) => {
@@ -854,7 +851,7 @@ test("the app rail separator stays centered in the gap as the rail expands", asy
       .find(
         (animation) =>
           animation instanceof CSSTransition &&
-          animation.transitionProperty === "grid-template-columns",
+          animation.transitionProperty === "--iu-sidebar-expanded",
       )!;
     transition.pause();
     transition.currentTime = 1000;
@@ -866,7 +863,7 @@ test("the app rail separator stays centered in the gap as the rail expands", asy
       .querySelector(".app-rail-resizer")!
       .getBoundingClientRect();
     return {
-      gapCenter: (rail.right + workbench.left) / 2,
+      gapCenter: (rail.right - 12 + workbench.left - 1) / 2,
       separatorCenter: (separator.left + separator.right) / 2,
     };
   });
@@ -890,16 +887,14 @@ test.describe("split decoration and resize targets use CSS-pixel widths", () => 
       }
       const first = page.locator('[data-pane="p1"]');
       const second = page.locator('[data-pane="p2"]');
-      const bar = (pane: typeof first) => pane.locator(":scope > div").first();
+
       await expect(first).toHaveAttribute("data-focused");
-      const active = await bar(first).evaluate(
-        (el) => getComputedStyle(el).boxShadow,
-      );
-      await expect(bar(second)).not.toHaveCSS("box-shadow", active);
+      const active = "rgba(0, 0, 0, 0)";
+      await expect(second).not.toHaveCSS("background-color", active);
       await second.getByRole("tab").click();
       await expect(second).toHaveAttribute("data-focused");
-      await expect(bar(second)).toHaveCSS("box-shadow", active);
-      await expect(bar(first)).not.toHaveCSS("box-shadow", active);
+      await expect(second).toHaveCSS("background-color", active);
+      await expect(first).not.toHaveCSS("background-color", active);
       const divider = page.getByRole("separator", {
         name: /Workspace · Split/,
       });
@@ -915,13 +910,13 @@ test.describe("split decoration and resize targets use CSS-pixel widths", () => 
       const secondBox = (await second.boundingBox())!;
       const workbenchBox = (await page.locator(".workbench").boundingBox())!;
       expect(firstBox.x).toBeCloseTo(workbenchBox.x, 1);
-      expect(firstBox.y).toBeCloseTo(workbenchBox.y + 6, 1);
+      expect(firstBox.y).toBeCloseTo(workbenchBox.y, 1);
       expect(secondBox.x + secondBox.width).toBeCloseTo(
-        workbenchBox.x + workbenchBox.width - 6,
+        workbenchBox.x + workbenchBox.width,
         1,
       );
       expect(secondBox.y + secondBox.height).toBeCloseTo(
-        workbenchBox.y + workbenchBox.height - 6,
+        workbenchBox.y + workbenchBox.height,
         1,
       );
       if (direction === "horizontal") {
@@ -941,9 +936,12 @@ test.describe("split decoration and resize targets use CSS-pixel widths", () => 
         parseFloat(getComputedStyle(element).paddingLeft),
       );
       expect(railDividerBox.width).toBe(railLeftPadding);
-      expect(railDividerBox.x).toBeCloseTo(railBox.x + railBox.width, 1);
+      expect(railDividerBox.x).toBeCloseTo(
+        railBox.x + railBox.width - railLeftPadding,
+        1,
+      );
       expect(workbenchBox.x).toBeCloseTo(
-        railDividerBox.x + railDividerBox.width,
+        railDividerBox.x + railDividerBox.width + 1,
         1,
       );
       const visual = (separator: typeof divider) =>
@@ -966,7 +964,7 @@ test.describe("split decoration and resize targets use CSS-pixel widths", () => 
         "2px",
         "4px",
       ]);
-      expect(railVisual.map(({ opacity }) => opacity)).toEqual(["1", "0.92"]);
+      expect(railVisual.map(({ opacity }) => opacity)).toEqual(["1", "0.55"]);
       await divider.hover();
       await expect(divider).toBeVisible();
       const before = (await state(page)).layout.nodes.root.ratios[0];

@@ -225,9 +225,9 @@ test("Execute shows the sharp wallpaper inside the Files pane without a banner",
   page,
 }) => {
   await page.goto(fixture + "&glass");
-  const pane = page.locator(".workbench-pane-body");
+  const pane = page.getByRole("tabpanel");
   const glass = page.locator(".app-glass");
-  await expect(pane).toHaveCSS("background-color", "rgb(248, 250, 252)");
+  await expect(pane).toHaveCSS("background-color", "rgba(255, 255, 255, 0.76)");
 
   await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
   const viewer = page.getByRole("region", { name: "Execute viewer" });
@@ -252,7 +252,7 @@ test("Execute shows the sharp wallpaper inside the Files pane without a banner",
   await picker.selectOption("hex");
   await expect(footer).toHaveCSS("background-color", "rgb(251, 252, 254)");
   await expect(viewer).toHaveCount(0);
-  await expect(pane).toHaveCSS("background-color", "rgb(248, 250, 252)");
+  await expect(pane).toHaveCSS("background-color", "rgba(255, 255, 255, 0.76)");
   await expect(glass).toHaveCSS("clip-path", "none");
 });
 

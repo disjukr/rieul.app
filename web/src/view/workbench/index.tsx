@@ -131,27 +131,11 @@ function InlineMachineSetup(props: ParentProps) {
 
 namespace styles {
   export const workbench = style({
-    gridColumn: "2",
-    gridRow: "1",
-    margin: "0",
+    position: "relative",
+    height: "100%",
     minHeight: "0",
     minWidth: "0",
-    overflow: "visible",
-    backgroundColor: "transparent",
-    boxShadow: "0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0), 0 0 rgb(0 0 0 / 0)",
-    "@media (max-width: 680px)": {
-      gridColumn: "2",
-      gridRow: "1",
-      gridTemplateRows: "minmax(0,1fr)",
-      "--mobile-back-width": "28px",
-      "@media (pointer: coarse)": { "--mobile-back-width": "40px" },
-      scrollSnapAlign: "start",
-      scrollSnapStop: "always",
-      display: "grid",
-      margin: "0",
-      overflow: "hidden",
-      backgroundColor: theme.bgCanvas,
-    },
+    "--mobile-back-width": "var(--iu-row-height)",
   });
   export const mobileBackButton = style({
     outlineOffset: "-2px",

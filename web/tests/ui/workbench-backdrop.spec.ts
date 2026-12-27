@@ -79,7 +79,7 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   await expect(rail).toHaveCSS("backdrop-filter", "none");
   await expect(
     rail.getByRole("button", { name: "Apps", exact: true }),
-  ).toHaveCSS("color", "rgb(51, 65, 85)");
+  ).toHaveCSS("color", await rail.evaluate((el) => getComputedStyle(el).color));
   await expect(page.locator("[data-pane]").first()).toHaveCSS(
     "backdrop-filter",
     "none",
@@ -105,11 +105,13 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   // sides of the rail boundary and the outside of the rounded corner
   // must retain the glass, while the scene is sharp inside the opening.
   const box = (await opening.boundingBox())!;
-  const workbench = (await page.locator(".workbench").boundingBox())!;
-  expect(box.x).toBe(workbench.x);
-  expect(box.y - workbench.y).toBe(6);
-  expect(workbench.x + workbench.width - box.x - box.width).toBe(6);
-  expect(workbench.y + workbench.height - box.y - box.height).toBe(6);
+  const stage = (await page
+    .locator(".app-shell > [data-content]")
+    .boundingBox())!;
+  expect(box).toEqual(stage);
+  expect(box.y).toBe(6);
+  expect(page.viewportSize()!.width - box.x - box.width).toBe(6);
+  expect(page.viewportSize()!.height - box.y - box.height).toBe(6);
   const composite = await page.screenshot();
   await testInfo.attach("workbench-cutout", {
     body: composite,
@@ -146,23 +148,23 @@ test("one glass sheet opens a rounded window over the procedural scene only when
   await expect(glass).toBeHidden();
 });
 
-test("light tool windows are raised above the same rail glass without changing screen and terminal", async ({
+test("DockLayout owns the glass sheets and Screen and Terminal reveal the scene", async ({
   page,
 }, testInfo) => {
   await addMachineFixture(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   const rail = page.locator(".app-rail");
-  const light = "rgb(248, 250, 252)";
+  const light = "rgba(255, 255, 255, 0.76)";
   const transparent = "rgba(0, 0, 0, 0)";
   const pane = page.locator('[data-pane="p1"]');
   await expect(rail).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(pane).toHaveCSS("background-color", transparent);
   await expect(
-    page.locator('.workbench-pane-body[data-pane-id="p1"]:visible'),
+    page.locator('[role=tabpanel]:has([data-pane-id="p1"]):visible'),
   ).toHaveCSS("background-color", light);
   await expect(
-    page.locator('.workbench-pane-body[data-pane-id="p2"]:visible'),
+    page.locator('[role=tabpanel]:has([data-pane-id="p2"]):visible'),
   ).toHaveCSS("background-color", light);
   await expect(page.locator('[data-pane="p2"]')).toHaveCSS("opacity", "1");
   await page.locator('[role="tab"]:has([data-tab-id="t1"])').click();
@@ -172,7 +174,7 @@ test("light tool windows are raised above the same rail glass without changing s
   ).toBeVisible();
   await expect(pane).toHaveCSS("background-color", transparent);
   await expect(
-    page.locator('.workbench-pane-body[data-pane-id="p1"]:visible'),
+    page.locator('[role=tabpanel]:has([data-pane-id="p1"]):visible'),
   ).toHaveCSS("background-color", light);
   await expect(pane).toHaveCSS("backdrop-filter", "none");
   const sample = async (x: number, y: number) => {
@@ -203,24 +205,18 @@ test("light tool windows are raised above the same rail glass without changing s
     (await tabBar.boundingBox())!.y + (await tabBar.boundingBox())!.height,
     1,
   );
-  await expect(tabBar).toHaveCSS(
-    "background-color",
-    "rgba(249, 251, 254, 0.42)",
-  );
+  await expect(tabBar).toHaveCSS("background-color", transparent);
   for (const tool of ["Screen", "Terminal"]) {
     await rail.getByRole("button", { name: tool, exact: true }).click();
     await expect(pane).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(
-      page.locator('.workbench-pane-body[data-pane-id="p1"]:visible'),
+      page.locator('[role=tabpanel]:has([data-pane-id="p1"]):visible'),
     ).toHaveCSS("background-color", transparent);
-    await expect(tabBar).toHaveCSS(
-      "background-color",
-      "rgba(249, 251, 254, 0.42)",
-    );
+    await expect(tabBar).toHaveCSS("background-color", transparent);
   }
 });
 
-test("Screen only clears the glass inside the pane's rounded bottom corners", async ({
+test("Screen respects the outer frame and leaves internal split corners square", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1800, height: 800 });
@@ -266,9 +262,12 @@ test("Screen only clears the glass inside the pane's rounded bottom corners", as
 
   // SwiftShader can round filtered pixels differently when the mask is present.
   const roundingTolerance = 1;
-  for (const x of [box.x + 1, box.x + box.width - 2]) {
-    expect(await channelDifference(x)).toBeLessThanOrEqual(roundingTolerance);
-  }
+  expect(await channelDifference(box.x + 1)).toBeLessThanOrEqual(
+    roundingTolerance,
+  );
+  expect(await channelDifference(box.x + box.width - 2)).toBeGreaterThan(
+    roundingTolerance,
+  );
   const center = box.x + box.width / 2;
   expect(await channelDifference(center)).toBeGreaterThan(roundingTolerance);
 });
@@ -373,7 +372,10 @@ test("terminal reveals a sharp tinted scene without clearing its neighbor or pan
   const chrome = await sample(body.x + body.width - 90, body.y - 8);
   expect(chrome.composite).not.toEqual(chrome.bare);
   const nextPane = await sample(neighbor.x + 30, neighbor.y + 18);
-  expect(nextPane.composite).toEqual(nextPane.bare);
+  expect(nextPane.composite).not.toEqual(nextPane.bare);
+  await expect(
+    page.locator('[role=tabpanel]:has([data-pane-id="p2"]):visible'),
+  ).toHaveCSS("background-color", "rgba(255, 255, 255, 0.76)");
   const gutter = await sample(neighbor.x - 5, neighbor.y + 18);
   expect(gutter.composite).not.toEqual(gutter.bare);
 

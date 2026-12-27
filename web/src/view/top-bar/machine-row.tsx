@@ -1,10 +1,9 @@
-import { Button, glass, root } from "iu";
+import { Button, root } from "iu";
 import { peerActivityBunja } from "../../state/peer-activity.ts";
 import { createMemo, createSignal } from "solid-js";
 import { useBunja } from "bunja/solid";
 import {
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   MoreHorizontal,
   KeyRound,
@@ -175,14 +174,15 @@ export function MachineRow(props: {
   }
   return (
     <section
-      {...styles.group({ className: glass })}
+      data-sidebar-group={!props.collapsed ? "" : undefined}
+      data-sidebar-mini={props.collapsed ? "" : undefined}
       data-expanded={!props.collapsed && expanded() ? "" : undefined}
       data-machine-group={props.id}
       data-compact={props.collapsed ? "" : undefined}
       data-focused={focused() ? "" : undefined}
       aria-label={name()}
     >
-      <div {...styles.row()}>
+      <div data-sidebar-trigger="">
         <Button
           padding="custom"
           variant="ghost"
@@ -216,13 +216,7 @@ export function MachineRow(props: {
             open("actions", event.currentTarget);
           }}
         >
-          {!props.collapsed ? (
-            expanded() ? (
-              <ChevronDown size={12} />
-            ) : (
-              <ChevronRight size={12} />
-            )
-          ) : null}
+          {!props.collapsed && <ChevronRight size={12} />}
           <MachineIcon machine={machine()} size={props.collapsed ? 19 : 16} />
           {props.collapsed ? (
             <span {...styles.dot()} data-phase={phase()} data-compact="" />
@@ -237,8 +231,16 @@ export function MachineRow(props: {
           </>
         ) : null}
       </div>
-      {!props.collapsed && expanded() ? (
-        <MachineTools machineId={props.id} onLaunch={launch} />
+      {!props.collapsed ? (
+        <div
+          data-sidebar-collapse=""
+          inert={!expanded()}
+          aria-hidden={expanded() ? undefined : "true"}
+        >
+          <div>
+            <MachineTools machineId={props.id} onLaunch={launch} />
+          </div>
+        </div>
       ) : null}
       {menu()?.kind === "connection" ? (
         <ConnectionPopover
@@ -274,7 +276,9 @@ export function MachineRow(props: {
             {status()}
             {actions()}
           </div>
-          <MachineTools machineId={props.id} onLaunch={launch} />
+          <div class={root} data-density="compact">
+            <MachineTools machineId={props.id} onLaunch={launch} />
+          </div>
         </FloatingMenu>
       ) : null}
       {menu()?.kind === "actions" ? (
@@ -503,35 +507,6 @@ function connectionDetail(
 }
 
 namespace styles {
-  export const group = style({
-    minWidth: "0",
-    padding: "4px",
-    borderRadius: "13px",
-    "@media (prefers-reduced-motion: no-preference)": {
-      transition:
-        "background-color 140ms, border-color 140ms, box-shadow 140ms",
-    },
-    border: "1px solid transparent",
-    selectors: {
-      "&[data-expanded]": {
-        backgroundColor: "rgba(249,251,255,.41)",
-        borderColor: "rgba(255,255,255,.52)",
-        backdropFilter: "blur(23px) saturate(135%)",
-        WebkitBackdropFilter: "blur(23px) saturate(135%)",
-        boxShadow: "0 1px 2px #1428410c, 0 5px 14px #12325b0a",
-      },
-      "&:not([data-expanded])": {
-        background: "transparent",
-        boxShadow: "none",
-        backdropFilter: "none",
-        WebkitBackdropFilter: "none",
-      },
-      "&[data-compact]": { padding: "3px", alignSelf: "center", width: "100%" },
-      "&[data-compact][data-focused]": {
-        backgroundColor: "rgba(255,255,255,.77)",
-      },
-    },
-  });
   export const row = style({
     fontFamily: "inherit",
     fontSize: "inherit",
@@ -540,13 +515,6 @@ namespace styles {
     minWidth: "0",
   });
   export const toggle = style({
-    gap: "6px",
-    flex: "1 1 0%",
-    border: "0",
-    padding: "0 5px 0 3px",
-    borderRadius: "8px",
-    height: "var(--iu-row-height)",
-    color: theme.textSecondary,
     position: "relative",
     userSelect: "none",
     WebkitTouchCallout: "none",
@@ -566,11 +534,6 @@ namespace styles {
     textOverflow: "ellipsis",
     overflow: "hidden",
     textAlign: "left",
-    fontSize: "13px",
-    lineHeight: 1.35,
-    fontWeight: 630,
-    color: "#202634",
-    "@media (pointer: coarse)": { fontSize: "14px" },
   });
   export const action = style({
     width: "var(--iu-row-height)",

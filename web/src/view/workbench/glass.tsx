@@ -20,7 +20,11 @@ function observeOpenings(glass: HTMLDivElement) {
       const rect = node.getBoundingClientRect();
       if (!rect.width || !rect.height) return [];
       const page = node.closest(toolPage)?.getBoundingClientRect() ?? rect;
-      const pane = node.closest(paneBody);
+      // Only the shared stage and floating windows clip the lower corners.
+      const pane =
+        node.closest(
+          '[role="tabpanel"][data-floating], .app-shell > [data-content]',
+        ) ?? node.closest(paneBody);
       const paneRect = pane?.getBoundingClientRect();
       const paneStyle = pane && getComputedStyle(pane);
       const px = (value?: string) => parseFloat(value ?? "") || 0;

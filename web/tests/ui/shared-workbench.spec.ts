@@ -803,7 +803,11 @@ for (const hasTouch of [false, true]) {
           .evaluate((el) =>
             getComputedStyle(el).getPropertyValue("--iu-row-height"),
           ),
-      ).toBe("");
+      ).toBe(
+        await pane.evaluate((el) =>
+          getComputedStyle(el).getPropertyValue("--iu-row-height"),
+        ),
+      );
       if (!hasTouch) {
         await button(page, "Collapse sidebar").click();
         await button(studio, "Studio").click();

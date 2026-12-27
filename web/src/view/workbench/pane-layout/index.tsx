@@ -1,7 +1,6 @@
 import {
   Button,
   DockLayout,
-  root,
   type DockPane,
   type Action,
   type DockTab,
@@ -14,7 +13,7 @@ import {
   Show,
 } from "solid-js";
 import { useBunja } from "bunja/solid";
-import { style, theme } from "../../../zyzz.config.ts";
+import { style } from "../../../zyzz.config.ts";
 import { Columns2, Plus, Rows2 } from "../../../solid/icons.tsx";
 import { machineStoreBunja } from "../../../state/machine-store.ts";
 import { MachineProvider } from "../../../state/machine.tsx";
@@ -157,7 +156,7 @@ export function WorkbenchPaneLayout() {
     <div {...styles.frame({ className: "workbench-pane-root" })}>
       <DockLayout
         label="Workspace"
-        class={[root, styles.dock().class]}
+        class={styles.dock().class}
         height="100%"
         density="compact"
         minPaneWidth={136}
@@ -207,26 +206,25 @@ function PaneControls(props: { pane: DockPane }) {
     const pane = el?.closest("[data-pane]");
     if (!pane) return;
     anchor.current = el!;
-    const observer = new ResizeObserver(([entry]) =>
-      setHorizontal(entry.contentRect.width >= entry.contentRect.height),
-    );
-    observer.observe(pane);
-    return () => observer.disconnect();
+    const mobile = matchMedia("(max-width:680px)");
+    const sync = () => setHorizontal(!mobile.matches);
+    sync();
+    mobile.addEventListener("change", sync);
+    return () => mobile.removeEventListener("change", sync);
   });
   const splitLabel = () => (horizontal() ? "Split right" : "Split down");
   return (
-    <div ref={ref} {...styles.actions()}>
+    <div ref={ref} data-dock-actions="">
       <Button
         variant="ghost"
         padding="custom"
-        class={styles.action().class}
         title="New tab"
         aria-label="New tab"
         aria-expanded={open() ? "true" : "false"}
         aria-haspopup="menu"
         onClick={() => setOpen(!open())}
       >
-        <Plus size={14} />
+        <Plus size={16} />
       </Button>
       {open() && (
         <NewTabMenu
@@ -246,7 +244,6 @@ function PaneControls(props: { pane: DockPane }) {
         <Button
           variant="ghost"
           padding="custom"
-          class={styles.action().class}
           data-duplicate-pane=""
           aria-label={splitLabel()}
           title={splitLabel()}
@@ -258,7 +255,7 @@ function PaneControls(props: { pane: DockPane }) {
             );
           }}
         >
-          {horizontal() ? <Columns2 size={14} /> : <Rows2 size={14} />}
+          {horizontal() ? <Columns2 size={16} /> : <Rows2 size={16} />}
         </Button>
       )}
     </div>
@@ -269,52 +266,28 @@ namespace styles {
     height: "100%",
     minHeight: "0",
     minWidth: "0",
-    paddingBlock: "var(--workbench-edge-inset,0px)",
-    paddingRight: "var(--workbench-edge-inset,0px)",
   });
   export const dock = style({
-    fontSize: "14px",
-    fontFamily: "inherit",
     selectors: {
-      "& > div > [data-pane]": { container: "dock-pane / inline-size" },
-      "& > div > [data-pane] > div:first-child > div:last-child > button": {
-        height: "var(--iu-row-height)",
-        outlineOffset: "-2px",
-      },
-      "& > div > [data-pane]:not([data-floating])": {
-        backgroundColor: "transparent",
-        borderRadius: "14px",
-      },
-      "& > div > [data-pane] > div:first-child": {
-        backgroundColor: "var(--workspace-bar)",
-        position: "relative",
-        zIndex: 1,
-        borderRadius: "14px 14px 0 0",
-      },
-      "& > div > [data-pane][data-focused] > div:first-child": {
-        boxShadow: "inset 0 -1px var(--rieul-focus)",
-      },
       "& > div > [role=tabpanel]": {
         container: "dock-page / inline-size",
-        backgroundColor: "transparent",
         overflow: "hidden",
       },
-      "& > div > [role=tabpanel][data-floating]": {
-        backgroundColor: theme.bgPrimary,
-      },
-      "& [data-pane] [role=tab]": { fontSize: "12.5px", touchAction: "none" },
+      "& [data-pane] [role=tab]": { touchAction: "none" },
     },
     // Keep the tab strip and pane menu reachable even in quarter-width columns.
     // Duplicate right/below remain available from the menu.
-    "@container dock-pane (max-width: 174px)": {
+    "@container pane (max-width: 174px)": {
       selectors: {
         "& [data-back-space] ~ div [data-duplicate-pane]": { display: "none" },
       },
     },
-    "@container dock-pane (max-width: 272px)": {
+    "@container pane (max-width: 272px)": {
       selectors: {
         "& > div > [data-pane] > div:first-child": {
           height: "calc(var(--iu-row-height) * 2)",
+          position: "relative",
+          zIndex: 1,
           flexWrap: "wrap",
           rowGap: "0",
           justifyContent: "flex-end",
@@ -326,19 +299,6 @@ namespace styles {
         },
       },
     },
-    "@media (max-width:680px)": {
-      selectors: {
-        "& > div > [data-pane]:not([data-floating]), & > div > [data-pane]:not([data-floating]) > div:first-child":
-          { borderRadius: "0" },
-      },
-    },
-  });
-  export const actions = style({ display: "flex", alignItems: "center" });
-  export const action = style({
-    width: "var(--iu-row-height)",
-    height: "var(--iu-row-height)",
-    padding: "0",
-    outlineOffset: "-2px",
   });
   export const backSpace = style({
     display: "none",

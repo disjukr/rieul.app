@@ -1,3 +1,4 @@
+import { root } from "iu";
 import { readFileBytes } from "../../src/view/workbench/tool/files/content/file-viewer/read-file-bytes.ts";
 import "../../src/theme.css";
 import "../../src/view/workbench/backdrop.css";
@@ -671,7 +672,8 @@ render(
     <TestBunjaStoreProvider overrides={overrides}>
       <MachineIdContext value={() => "fixture"}>
         <main
-          class={withGlass ? "app-shell" : undefined}
+          class={[root, withGlass && "app-shell"]}
+          data-density="compact"
           data-workspace-wallpaper={withGlass ? "" : undefined}
           style={{
             height: "100dvh",

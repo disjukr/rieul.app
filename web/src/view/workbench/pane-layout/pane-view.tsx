@@ -90,11 +90,11 @@ export function WorkbenchTabPage(props: {
   // can drop their children while the last tab leaves a disappearing pane.
   return (
     <div
-      {...styles.body({ className: "workbench-pane-body " + unroot })}
+      {...styles.body({ className: "workbench-pane-body" })}
       data-pane-id={location()?.pane.id}
     >
       <section
-        {...styles.workbenchTabPage()}
+        {...styles.workbenchTabPage({ className: unroot })}
         data-workbench-tool={location()?.tab.tool}
         data-page-id={props.tabId}
         hidden={location()?.pane.activeTabId !== props.tabId}
@@ -162,21 +162,16 @@ namespace styles {
   });
 
   export const body = style({
-    font: "inherit",
-    fontSize: "12px",
-    fontFamily: "var(--rieul-font-native)",
-    color: theme.textPrimary,
-    lineHeight: 1.5,
+    fontSize: "13px",
+    "@media (pointer: coarse)": { fontSize: "14px" },
     height: "100%",
     position: "relative",
     overflow: "hidden",
-    borderRadius: "0 0 12px 12px",
-    "--iu-row-height": "initial",
+
     "@container dock-page (max-width: 272px)": {
       marginTop: "var(--iu-dock-header)",
       height: "calc(100% - var(--iu-dock-header))",
     },
-    "@media (max-width:680px)": { borderRadius: "0" },
   });
   export const recoveryNotice = style({
     position: "absolute",
@@ -202,6 +197,12 @@ namespace styles {
     },
   });
   export const workbenchTabPage = style({
+    font: "inherit",
+    fontSize: "12px",
+    fontFamily: "var(--rieul-font-native)",
+    color: theme.textPrimary,
+    lineHeight: 1.5,
+
     position: "relative",
     container: "workbench-tab-page / inline-size",
     display: "block",
