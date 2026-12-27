@@ -143,7 +143,7 @@ namespace styles {
       gridColumn: "2",
       gridRow: "1",
       gridTemplateRows: "minmax(0,1fr)",
-      "--mobile-back-width": "34px",
+      "--mobile-back-width": "28px",
       "@media (pointer: coarse)": { "--mobile-back-width": "40px" },
       scrollSnapAlign: "start",
       scrollSnapStop: "always",
@@ -161,7 +161,7 @@ namespace styles {
     "@media (max-width: 680px)": {
       display: "inline-flex",
       position: "absolute",
-      top: "calc((var(--iu-row-height) + 6px - var(--mobile-back-width)) / 2)",
+      top: "0",
       left: "0",
       zIndex: 2,
       width: "var(--mobile-back-width)",

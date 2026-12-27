@@ -777,6 +777,18 @@ for (const hasTouch of [false, true]) {
         "height",
         height,
       );
+      await expect(pane.locator(".workbench-pane-head")).toHaveCSS(
+        "height",
+        height,
+      );
+      await expect(pane.getByRole("tab", { selected: true })).toHaveCSS(
+        "height",
+        height,
+      );
+      await expect(pane.locator(".tab-close")).toHaveCSS(
+        "width",
+        hasTouch ? "32px" : "22px",
+      );
       await expect(button(pane, "New tab")).toHaveCSS("height", height);
       await expect(button(pane, "Pane actions")).toHaveCSS("height", height);
       expect(

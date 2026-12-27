@@ -1,4 +1,4 @@
-import { focusRing, glass } from "iu";
+import { Button, glass } from "iu";
 import { style, theme } from "../../../zyzz.config.ts";
 import type { Accessor } from "solid-js";
 import type {
@@ -62,7 +62,6 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
     className(
       styles.workbenchTab({ className: "workbench-tab group" }).class,
       active() && "active",
-      active() && glass,
       active() && props.paneActive && styles.activePaneTab().class,
       props.dragging && "dragging",
       props.dropPosition === "before" && "drop-before",
@@ -91,11 +90,17 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
             data-tab-id={currentTabId()}
             onContextMenu={handleContextMenu}
           >
-            <button
+            <span
+              aria-hidden="true"
+              class={[styles.tabSurface().class, active() && glass]}
+            />
+            <Button
+              padding="custom"
+              variant="ghost"
               data-tab-drag
               type="button"
               role="tab"
-              {...styles.workbenchTabButton({ className: focusRing })}
+              class={styles.workbenchTabButton().class}
               aria-selected={active() ? "true" : "false"}
               onClick={() => tabState().selectTab()}
               title={machineName() + " · " + label()}
@@ -120,12 +125,11 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
                   )}
                 </span>
               ) : null}
-            </button>
-            <button
-              type="button"
-              {...styles.workbenchTabClose({
-                className: "tab-close " + focusRing,
-              })}
+            </Button>
+            <Button
+              padding="custom"
+              variant="ghost"
+              class={styles.workbenchTabClose({ className: "tab-close" }).class}
               draggable={false}
               onMouseDown={(event) => event.stopPropagation()}
               onClick={() => props.onClose()}
@@ -146,9 +150,9 @@ export function WorkbenchTabItem(props: WorkbenchTabItemProps) {
               {dirty() ? (
                 <span {...styles.span()} aria-hidden="true" />
               ) : (
-                <X size={11} />
+                <X size={13} />
               )}
-            </button>
+            </Button>
           </div>
         );
       })()}
@@ -226,152 +230,85 @@ function isCoarsePointer(): boolean {
 
 namespace styles {
   export const workbenchTab = style({
-    "@media (prefers-reduced-motion: no-preference)": {
-      transition:
-        "background-color 140ms, box-shadow 140ms, border-color 140ms",
-    },
-    selectors: {
-      "&.active": {
-        boxShadow: "0 2px 7px rgba(18,25,38,.09)",
-        borderColor: "rgb(255 255 255 / 0.74)",
-        backgroundColor: "rgba(255, 255, 255, 0.78)",
-      },
-      "&::before": {
-        pointerEvents: "none",
-        position: "absolute",
-        bottom: "4px",
-        left: "0",
-        top: "4px",
-        zIndex: 2,
-        width: "2px",
-        borderRadius: "9999px",
-        backgroundColor: "transparent",
-        content: "''",
-      },
-      "&::after": {
-        pointerEvents: "none",
-        position: "absolute",
-        bottom: "4px",
-        right: "0",
-        top: "4px",
-        zIndex: 2,
-        width: "2px",
-        borderRadius: "9999px",
-        backgroundColor: "transparent",
-        content: "''",
-      },
-      "&:not(.active):hover": {
-        borderColor: "rgb(255 255 255 / 0.42)",
-        backgroundColor: "rgb(255 255 255 / 0.24)",
-      },
-      "&.drop-after::after": {
-        backgroundColor: theme.accent,
-      },
-      "&.drop-before::before": {
-        backgroundColor: theme.accent,
-      },
-      "&:not(.active)": {
-        color: theme.textTertiary,
-      },
-      "&.active>button": {
-        color: theme.textPrimary,
-      },
-      "&.dragging": {
-        opacity: 0.48,
-      },
-    },
     position: "relative",
-    boxSizing: "border-box",
-    height: "var(--iu-row-height)",
-    maxWidth: "206px",
-    minWidth: "136px",
+    isolation: "isolate",
     display: "flex",
     flex: "0 0 auto",
     alignItems: "center",
-    borderWidth: "1px",
-    borderColor: "transparent",
+    height: "var(--iu-row-height)",
+    maxWidth: "min(15em,100%)",
     borderRadius: "999px",
-    backgroundColor: "transparent",
-    lineHeight: 1,
-    "@media (max-width: 680px)": {
-      maxWidth: "min(100%,148px)",
-      minWidth: "min(100%,72px)",
+    color: theme.textSecondary,
+    selectors: {
+      "&.active": { color: theme.textPrimary },
+      "&.dragging": { opacity: 0.5 },
+      "&.drop-before::before, &.drop-after::before": {
+        content: "''",
+        position: "absolute",
+        top: "2px",
+        bottom: "2px",
+        left: "0",
+        width: "2px",
+        backgroundColor: theme.accent,
+        pointerEvents: "none",
+      },
+      "&.drop-after::before": { left: "auto", right: "0" },
+    },
+  });
+  export const tabSurface = style({
+    position: "absolute",
+    inset: "2px 0",
+    borderRadius: "inherit",
+    pointerEvents: "none",
+    zIndex: -1,
+    selectors: {
+      ".group.active &": {
+        boxShadow: "0 1px 3px rgba(18,25,38,.12)",
+        border: "none",
+      },
+      ".group:not(.active):hover &": { backgroundColor: "rgba(38,54,74,.08)" },
+    },
+    "@media (prefers-reduced-motion: no-preference)": {
+      transition: "background-color 140ms,box-shadow 140ms",
     },
   });
   export const workbenchTabButton = style({
-    WebkitTouchCallout: "none",
-    WebkitUserSelect: "none",
-    fontFamily: "inherit",
-    touchAction: "manipulation",
-    height: "100%",
-    minHeight: "0",
-    minWidth: "0",
-    display: "inline-flex",
     flex: "1 1 auto",
-    cursor: "grab",
-    selectors: {
-      "&:active": {
-        cursor: "grabbing",
-      },
-      "&:hover": {
-        backgroundColor: "transparent",
-      },
-    },
-    userSelect: "none",
-    WebkitAppearance: "none",
-    appearance: "none",
-    alignItems: "center",
-    justifyContent: "flex-start",
-    gap: "8px",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    borderWidth: "0px",
-    borderRadius: "999px",
+    height: "100%",
+    gap: ".475em",
+    padding: "0 .375em 0 .875em",
+    color: "inherit",
+    fontSize: "12.5px",
+    fontWeight: 525,
+    lineHeight: 1.35,
+    borderRadius: "inherit",
+    border: "none",
     outlineOffset: "-2px",
-    backgroundColor: "transparent",
-    paddingLeft: "11px",
-    paddingRight: "8px",
-    color: theme.textSecondary,
-    fontWeight: 640,
-    lineHeight: 1,
-    "@media (max-width: 680px)": {
-      gap: "5px",
-      paddingLeft: "8px",
-      paddingRight: "4px",
+    overflow: "hidden",
+    cursor: "grab",
+    touchAction: "pan-x",
+    WebkitTouchCallout: "none",
+    userSelect: "none",
+    selectors: {
+      "&:hover": { backgroundColor: "transparent" },
+      "&:active": { cursor: "grabbing" },
+      "& > :not(span), & > :first-child": { flexShrink: 0 },
     },
+    "@media (max-width:680px)": { paddingLeft: "8px", gap: "4px" },
   });
   export const workbenchTabClose = style({
-    marginLeft: "auto",
-    marginRight: "6px",
-    height: "18px",
-    minHeight: "18px",
-    minWidth: "18px",
-    width: "18px",
-    display: "inline-flex",
-    flex: "0 0 auto",
-    WebkitAppearance: "none",
-    appearance: "none",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: "0px",
-    borderRadius: "9999px",
-    backgroundColor: "transparent",
-    selectors: {
-      "&:hover": {
-        backgroundColor: "rgba(58, 74, 96, 0.12)",
-        color: theme.textPrimary,
-      },
-      ".group.active &": {
-        opacity: 0.78,
-      },
-      ".group:hover &": {
-        opacity: 1,
-      },
-    },
+    flex: "none",
+    width: "22px",
+    height: "22px",
+    marginRight: ".2em",
     padding: "0",
-    color: theme.textSecondary,
-    opacity: 0.48,
+    borderRadius: "inherit",
+    border: "none",
+    color: "inherit",
+    opacity: 0.64,
+    outlineOffset: "-2px",
+    selectors: { "&:hover, &:focus-visible": { opacity: 1 } },
+    "@media (pointer: coarse)": { width: "32px", height: "100%" },
   });
   export const retrying = style({
     color: theme.warning,

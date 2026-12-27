@@ -431,14 +431,15 @@ export function WorkbenchPaneView(props: WorkbenchPaneViewProps) {
                   className: "workbench-pane-head " + root,
                 })}
               >
-                <button
-                  type="button"
+                <IuButton
+                  variant="ghost"
+                  padding="custom"
                   data-pane-drag
                   aria-label="Move pane"
-                  {...styles.paneHandle()}
+                  class={styles.paneHandle().class}
                 >
-                  <GripVertical size={13} strokeWidth={1.8} />
-                </button>
+                  <GripVertical size={15} strokeWidth={1.8} />
+                </IuButton>
                 <div
                   {...styles.workbenchTabStrip()}
                   data-tab-strip
@@ -802,7 +803,7 @@ namespace styles {
     selectors: {
       "&.active .workbench-pane-surface::after": {
         borderWidth: "2px",
-        borderColor: theme.focus,
+        borderColor: "color-mix(in srgb, var(--rieul-focus) 50%, transparent)",
       },
       "&:not(.active) .file-row.selected": {
         backgroundColor: "rgba(62, 84, 116, 0.09)",
@@ -872,12 +873,13 @@ namespace styles {
   });
   export const workbenchPaneHead = style({
     fontFamily: "inherit",
-    fontSize: "inherit",
-    gridTemplateColumns: "1em minmax(0,1fr) auto",
+    fontSize: "14px",
+    gridTemplateColumns: "1.875em minmax(0,1fr) auto",
+    boxShadow: "inset 0 -1px rgba(24,41,58,.14)",
     display: "grid",
     boxSizing: "border-box",
-    height: "calc(var(--iu-row-height) + 8px)",
-    minHeight: "calc(var(--iu-row-height) + 8px)",
+    height: "var(--iu-row-height)",
+    minHeight: "var(--iu-row-height)",
     alignItems: "center",
     overflow: "visible",
     borderTopLeftRadius: "14px",
@@ -888,28 +890,26 @@ namespace styles {
     paddingTop: "0",
     lineHeight: 1,
     "@media (max-width: 680px)": {
-      height: "calc(var(--iu-row-height) + 6px)",
-      minHeight: "calc(var(--iu-row-height) + 6px)",
       borderRadius: "0",
       paddingLeft: "calc(4px + var(--mobile-back-width,0px))",
       paddingRight: "4px",
     },
-    // Give the selected tab its own row when the controls would cover it.
-    "@container workbench-pane (max-width: 216px)": {
+    // Leave space for the tab label beside the 40px touch controls.
+    "@container workbench-pane (max-width: 272px)": {
       gridTemplateColumns: "minmax(0,1fr) auto auto",
-      gridTemplateRows:
-        "calc(var(--iu-row-height) + 2px) calc(var(--iu-row-height) + 4px)",
-      height: "calc(2 * var(--iu-row-height) + 6px)",
+      gridTemplateRows: "repeat(2,var(--iu-row-height))",
+      height: "calc(2 * var(--iu-row-height))",
     },
   });
   export const paneHandle = style({
-    display: "flex",
+    padding: "0",
+    outlineOffset: "-2px",
     cursor: "grab",
     alignItems: "center",
     alignSelf: "stretch",
     justifyContent: "center",
-    color: theme.textDisabled,
-    "@container workbench-pane (max-width: 216px)": {
+    color: theme.textSecondary,
+    "@container workbench-pane (max-width: 272px)": {
       justifySelf: "start",
       width: "min(100%,24px)",
     },
@@ -920,7 +920,7 @@ namespace styles {
     gap: "4px",
     minWidth: "0",
     height: "100%",
-    "@container workbench-pane (max-width: 216px)": {
+    "@container workbench-pane (max-width: 272px)": {
       display: "contents",
     },
   });
@@ -935,12 +935,12 @@ namespace styles {
     minWidth: "0",
     display: "flex",
     position: "relative",
-    flex: "0 1 auto",
+    flex: "1 1 auto",
     alignItems: "center",
-    gap: "4px",
+    gap: "2px",
     overflowX: "auto",
     overflowY: "visible",
-    "@container workbench-pane (max-width: 216px)": {
+    "@container workbench-pane (max-width: 272px)": {
       gridRow: "2",
       gridColumn: "1 / -1",
     },
@@ -972,6 +972,7 @@ namespace styles {
     display: "flex",
   });
   export const compactIconButton = style({
+    outlineOffset: "-2px",
     width: "var(--iu-row-height)",
     height: "100%",
     padding: "0",
