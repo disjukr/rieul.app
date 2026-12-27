@@ -49,6 +49,8 @@ interface Node {
 }
 
 export function ClusterTopology(props: ClusterTopologyProps) {
+  // Polling replaces the membership snapshot even when this ID stays the same.
+  const localId = createMemo(() => props.localAdmissionId);
   const nodes = createMemo(() => {
     const clusterId = hex(props.history.head.clusterId);
     const configured = new Map<string, Machine>();
@@ -58,7 +60,7 @@ export function ClusterTopology(props: ClusterTopologyProps) {
     return [...props.history.members].map(([admissionId, member]): Node => {
       const origin = endpoint(member.endpoint);
       const machine =
-        admissionId === props.localAdmissionId
+        admissionId === localId()
           ? (props.localMachine ?? configured.get(admissionId))
           : configured.get(admissionId);
       return {
@@ -76,7 +78,7 @@ export function ClusterTopology(props: ClusterTopologyProps) {
     nodes().filter((node) => node.admissionId !== primaryId());
 
   function renderNode(node: Node, role: "Primary" | "Replica") {
-    const local = () => node.admissionId === props.localAdmissionId;
+    const local = () => node.admissionId === localId();
     const leaveBlocked = () => !props.canLeave || props.busy;
     const transfer = () => props.transferLabel(node.admissionId);
     const transition = () =>
