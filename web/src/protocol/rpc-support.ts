@@ -32,6 +32,7 @@ export const rpcCategoryById: Record<ProcId, RpcCategoryId> = {
   [ProcId.FinalizeClusterClientPromotion]: "daemon",
   [ProcId.RenewClusterClientGrant]: "daemon",
   [ProcId.GetClusterHealth]: "daemon",
+  [ProcId.SubscribeClusterPeerActivity]: "daemon",
   [ProcId.SetClusterClientLabel]: "daemon",
   [ProcId.AuthenticateDetachedClient]: "daemon",
   [ProcId.GetDetachedClientChallenge]: "daemon",

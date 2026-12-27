@@ -146,6 +146,7 @@ import {
   subscribeDaemonImageInfoProc,
   getDaemonImageProc,
   setDaemonImageProc,
+  subscribeClusterPeerActivityProc,
 } from "./rpc.ts";
 import type {
   ActivateClusterPrimaryReq,
@@ -187,6 +188,7 @@ import type {
   ClusterHistory,
   ClusterJoinConsent,
   ClusterJournalEntry,
+  ClusterPeerActivityEvent,
   ClusterPeerChallenge,
   ClusterPeerRequest,
   ClusterPeerResponse,
@@ -305,6 +307,7 @@ import type {
   StartPairingRes,
   SubscribeAgentSessionCatalogReq,
   SubscribeAgentSessionReq,
+  SubscribeClusterPeerActivityReq,
   SubscribeDirectoryReq,
   SubscribeJobOutputReq,
   SubscribeJobsReq,
@@ -884,4 +887,8 @@ export function getDaemonImage(transport: WebTransport, request: GetDaemonImageR
 
 export function setDaemonImage(transport: WebTransport, request: SetDaemonImageReq): Promise<undefined> {
   return callUnary(transport, setDaemonImageProc, request);
+}
+
+export function subscribeClusterPeerActivity(transport: WebTransport, request: SubscribeClusterPeerActivityReq): AsyncGenerator<ClusterPeerActivityEvent> {
+  return callServerStream(transport, subscribeClusterPeerActivityProc, request);
 }

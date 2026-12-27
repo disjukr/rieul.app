@@ -605,3 +605,36 @@ struct SetClusterClientLabelReq {
   @ id - 1
   label: string,
 }
+
+// Authenticated retry hints only. Never use activity as a reachability or
+// identity proof. Sequence numbers are local to the observing daemon instance.
+@ id - 140
+@ stream - server
+proc SubscribeClusterPeerActivity = SubscribeClusterPeerActivityReq -> ClusterPeerActivityEvent throws ClusterError
+
+struct SubscribeClusterPeerActivityReq {
+  @ id - 1
+  clusterId: bytes,
+}
+
+struct ClusterPeerActivity {
+  @ id - 1
+  admissionId: bytes,
+  @ id - 2
+  sequence: i53,
+  @ id - 3
+  observedAgoMs: i53,
+}
+
+union ClusterPeerActivityEvent {
+  @ id - 1
+  Snapshot(
+    @ id - 1
+    peers: ClusterPeerActivity[],
+  ),
+  @ id - 2
+  Observed(
+    @ id - 1
+    peer: ClusterPeerActivity,
+  ),
+}

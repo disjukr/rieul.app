@@ -114,7 +114,8 @@ const rustBaseline = {
   // Optional volume number at request tag 3 and reply tag 6 on ID 133.
   // Optional read revision at request tag 4 and reply tag 7 on ID 133.
   // Per-daemon icon and photo procedures at IDs 137 through 139.
-  rpc: "dc12a89a96e4bf8aa2a492c7f0aeeed7c9a76b63b8c7cb1dc32441d2cc1e747c",
+  // Authenticated cluster peer activity stream at ID 140.
+  rpc: "05043721cdd35b0132c7a5ed24d984bc2eed8de42db3a2024c7743ce097040b3",
   // Additive user-session Recycle Bin and Apps procedures at IDs 16 and 17.
   // Additive active-user Windows registry operation at ID 18.
   // User-session registry key queries and mutations.

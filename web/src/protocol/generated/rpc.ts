@@ -140,6 +140,7 @@ export enum ProcId {
   SubscribeDaemonImageInfo = 137,
   GetDaemonImage = 138,
   SetDaemonImage = 139,
+  SubscribeClusterPeerActivity = 140,
 }
 
 export enum WindowsRegistryHive {
@@ -2135,6 +2136,21 @@ export type ClusterPeerHealthStatus =
 export interface SetClusterClientLabelReq {
   label: string;
 }
+
+export interface SubscribeClusterPeerActivityReq {
+  clusterId: Uint8Array;
+}
+
+export interface ClusterPeerActivity {
+  admissionId: Uint8Array;
+  sequence: number;
+  observedAgoMs: number;
+}
+
+export type ClusterPeerActivityEvent =
+  | { type: "snapshot"; peers: ClusterPeerActivity[] }
+  | { type: "observed"; peer: ClusterPeerActivity }
+;
 
 export interface ResolveAppLaunchReq {
   appId: string;
@@ -4449,6 +4465,18 @@ export const setDaemonImageProc: ProcCodec<SetDaemonImageReq, undefined, DaemonI
   decodeError: decodeDaemonImageErrorValue,
 };
 
+export const subscribeClusterPeerActivityProc: ProcCodec<SubscribeClusterPeerActivityReq, ClusterPeerActivityEvent, ClusterError> = {
+  id: ProcId.SubscribeClusterPeerActivity,
+  name: "SubscribeClusterPeerActivity",
+  stream: "server",
+  requestType: "SubscribeClusterPeerActivityReq",
+  responseType: "ClusterPeerActivityEvent",
+  errorType: "ClusterError",
+  encodeRequest: encodeSubscribeClusterPeerActivityReqValue,
+  decodeResponse: decodeClusterPeerActivityEventValue,
+  decodeError: decodeClusterErrorValue,
+};
+
 export const procs = {
   [ProcId.GetDaemonInfo]: getDaemonInfoProc,
   [ProcId.StartPairing]: startPairingProc,
@@ -4587,6 +4615,7 @@ export const procs = {
   [ProcId.SubscribeDaemonImageInfo]: subscribeDaemonImageInfoProc,
   [ProcId.GetDaemonImage]: getDaemonImageProc,
   [ProcId.SetDaemonImage]: setDaemonImageProc,
+  [ProcId.SubscribeClusterPeerActivity]: subscribeClusterPeerActivityProc,
 } as const;
 
 export function encodeWindowsRegistryHiveValue(value: WindowsRegistryHive): CborValue {
@@ -13255,6 +13284,68 @@ export function decodeSetClusterClientLabelReqValue(value: CborValue): SetCluste
   };
 }
 
+export function encodeSubscribeClusterPeerActivityReqValue(value: SubscribeClusterPeerActivityReq): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, bytes(required(value.clusterId, "SubscribeClusterPeerActivityReq.clusterId")));
+  return fields;
+}
+
+export function decodeSubscribeClusterPeerActivityReqValue(value: CborValue): SubscribeClusterPeerActivityReq {
+  const fields = expectMap(value);
+  return {
+    clusterId: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+  };
+}
+
+export function encodeClusterPeerActivityValue(value: ClusterPeerActivity): CborValue {
+  const fields = new Map<number, CborValue>();
+  fields.set(1, bytes(required(value.admissionId, "ClusterPeerActivity.admissionId")));
+  fields.set(2, i53(required(value.sequence, "ClusterPeerActivity.sequence")));
+  fields.set(3, i53(required(value.observedAgoMs, "ClusterPeerActivity.observedAgoMs")));
+  return fields;
+}
+
+export function decodeClusterPeerActivityValue(value: CborValue): ClusterPeerActivity {
+  const fields = expectMap(value);
+  return {
+    admissionId: fieldOrDefault(fields.get(1), (value) => bytesValue(value), () => new Uint8Array()),
+    sequence: fieldOrDefault(fields.get(2), (value) => integer(value), () => 0),
+    observedAgoMs: fieldOrDefault(fields.get(3), (value) => integer(value), () => 0),
+  };
+}
+
+export function encodeClusterPeerActivityEventValue(value: ClusterPeerActivityEvent): CborValue {
+  switch (value.type) {
+    case "snapshot": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, required(value.peers, "ClusterPeerActivityEvent.Snapshot.peers").map((item) => encodeClusterPeerActivityValue(item)));
+      return [1, fields];
+    }
+    case "observed": {
+      const fields = new Map<number, CborValue>();
+      fields.set(1, encodeClusterPeerActivityValue(required(value.peer, "ClusterPeerActivityEvent.Observed.peer")));
+      return [2, fields];
+    }
+  }
+}
+
+export function decodeClusterPeerActivityEventValue(value: CborValue): ClusterPeerActivityEvent {
+  const [variantId, fields] = expectUnion(value);
+  switch (variantId) {
+    case 1:
+      return {
+        type: "snapshot",
+        peers: fieldOrDefault(fields.get(1), (value) => array(value).map((item) => decodeClusterPeerActivityValue(item)), () => []),
+      };
+    case 2:
+      return {
+        type: "observed",
+        peer: fieldOrDefault(fields.get(1), (value) => decodeClusterPeerActivityValue(value), () => defaultClusterPeerActivity()),
+      };
+  }
+  throw new Error(`unknown ClusterPeerActivityEvent variant ${variantId}`);
+}
+
 export function encodeResolveAppLaunchReqValue(value: ResolveAppLaunchReq): CborValue {
   const fields = new Map<number, CborValue>();
   fields.set(1, text(required(value.appId, "ResolveAppLaunchReq.appId")));
@@ -18156,6 +18247,27 @@ function defaultClusterPeerHealthStatus(): ClusterPeerHealthStatus {
 function defaultSetClusterClientLabelReq(): SetClusterClientLabelReq {
   return {
     label: "",
+  };
+}
+
+function defaultSubscribeClusterPeerActivityReq(): SubscribeClusterPeerActivityReq {
+  return {
+    clusterId: new Uint8Array(),
+  };
+}
+
+function defaultClusterPeerActivity(): ClusterPeerActivity {
+  return {
+    admissionId: new Uint8Array(),
+    sequence: 0,
+    observedAgoMs: 0,
+  };
+}
+
+function defaultClusterPeerActivityEvent(): ClusterPeerActivityEvent {
+  return {
+    type: "snapshot",
+    peers: [],
   };
 }
 
