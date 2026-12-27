@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("production CSS chunks preserve default button variants above the reset", async ({
+test("production pairing dialog preserves IU glass and button hover above the reset", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -24,10 +24,18 @@ test("production CSS chunks preserve default button variants above the reset", a
     .fill("fixture.invalid");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   const button = page.getByRole("button", { name: "Skip", exact: true });
-  await expect(button).toHaveCSS("background-color", "rgb(255, 255, 255)");
-  await expect(button).toHaveCSS("min-height", "34px");
+  const dialog = page.getByRole("dialog", { name: "Pair machine" });
+  await expect(dialog).toBeVisible();
+  await expect(button).toHaveCSS("height", "28px");
+  await expect(button).toHaveCSS("backdrop-filter", /blur\(/);
+  const background = () =>
+    button.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const normal = await background();
+  expect(normal).not.toBe("rgba(0, 0, 0, 0)");
   await button.hover();
-  await expect(button).toHaveCSS("background-color", "rgb(247, 250, 255)");
+  await expect.poll(background).not.toBe(normal);
+  await page.mouse.click(3, 3);
+  await expect(dialog).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

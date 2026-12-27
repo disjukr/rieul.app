@@ -1,10 +1,5 @@
-import {
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  untrack,
-} from "solid-js";
+import { Presence } from "iu";
+import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 
 import { useBunja } from "bunja/solid";
 
@@ -191,26 +186,6 @@ export function MachineModalHost() {
   );
 
   createEffect(
-    () => ({
-      machineModalModeSnapshot: machineModalMode(),
-      machinesSnapshot: machines(),
-      machineModalSnapshot: machineModal(),
-    }),
-    ({ machineModalModeSnapshot, machinesSnapshot, machineModalSnapshot }) => {
-      if (!machineModalModeSnapshot || machinesSnapshot.length === 0) return;
-
-      function closeOnEscape(event: KeyboardEvent) {
-        if (event.key === "Escape") {
-          machineModalSnapshot.closeMachineModal();
-        }
-      }
-
-      globalThis.addEventListener("keydown", closeOnEscape);
-      return () => globalThis.removeEventListener("keydown", closeOnEscape);
-    },
-  );
-
-  createEffect(
     () => ({ machineModalModeSnapshot: machineModalMode() }),
     ({ machineModalModeSnapshot }) => {
       if (machineModalModeSnapshot !== "pair") return;
@@ -283,49 +258,70 @@ export function MachineModalHost() {
   );
 
   return (
-    <Show when={machineModalMode()}>
-      {(mode) => (
-        <MachineModal
-          isAddingMachine={machineModal().isAddingMachine()}
-          baseUrl={baseUrl()}
-          configNameDraft={configNameDraft()}
-          configNameInputRef={configNameInputRef}
-          configUrlDraft={configUrlDraft()}
-          isRequestingPairingCode={isRequestingPairingCode()}
-          isPairing={isPairing()}
-          machineCount={machines().length}
-          machineFormError={machineFormError()}
-          machineName={machineName()}
-          machineNameInputRef={machineNameInputRef}
-          mode={mode()}
-          modalTitle={modalTitle()}
-          pairingCode={pairingCode()}
-          pairingConfirmationCode={pairingConfirmationCode()}
-          pairingCodeExpiresInSeconds={pairingCodeExpiresInSeconds()}
-          pairingCodeInputRef={pairingCodeInputRef}
-          selected={selected()}
-          onAddMachine={addMachine}
-          onBaseUrlChange={(event) => machineModal().updateBaseUrlDraft(event)}
-          onClose={() => machineModal().closeMachineModal()}
-          onConfigNameChange={setConfigNameDraft}
-          onConfigUrlChange={setConfigUrlDraft}
-          targetTabCount={targetTabs().length}
-          dirtyTabCount={targetTabs().filter((tab) => tab.dirty).length}
-          onDeleteSelectedMachine={() => {
-            const removed = machineModal().deleteTargetMachine();
-            if (removed) workbench().removeMachineTabs(removed.id);
-          }}
-          onMachineNameChange={(event) =>
-            machineModal().updateMachineNameDraft(event)
-          }
-          onPairingCodeChange={setPairingCode}
-          onPairSelected={pairSelected}
-          onRequestPairingCode={() =>
-            machineModal().requestPairingCode(pairingRpc())
-          }
-          onSaveMachineConfig={saveMachineConfig}
-        />
-      )}
-    </Show>
+    <Presence when={machineModalMode()}>
+      {(mode, dialog) => {
+        // Closing clears the store immediately. Keep the visible draft until the dialog exits.
+        const readDraft = () => ({
+          selected: selected(),
+          title: modalTitle(),
+          machineName: machineName(),
+          baseUrl: baseUrl(),
+          configName: configNameDraft(),
+          configUrl: configUrlDraft(),
+          error: machineFormError(),
+          pairingCode: pairingCode(),
+          confirmation: pairingConfirmationCode(),
+          expires: pairingCodeExpiresInSeconds(),
+        });
+        const draft = createMemo(
+          (previous: ReturnType<typeof readDraft> | undefined) =>
+            dialog.open || !previous ? readDraft() : previous,
+        );
+        return (
+          <MachineModal
+            dialog={dialog}
+            isAddingMachine={machineModal().isAddingMachine()}
+            baseUrl={draft().baseUrl}
+            configNameDraft={draft().configName}
+            configNameInputRef={configNameInputRef}
+            configUrlDraft={draft().configUrl}
+            isRequestingPairingCode={isRequestingPairingCode()}
+            isPairing={isPairing()}
+            machineFormError={draft().error}
+            machineName={draft().machineName}
+            machineNameInputRef={machineNameInputRef}
+            mode={mode}
+            modalTitle={draft().title}
+            pairingCode={draft().pairingCode}
+            pairingConfirmationCode={draft().confirmation}
+            pairingCodeExpiresInSeconds={draft().expires}
+            pairingCodeInputRef={pairingCodeInputRef}
+            selected={draft().selected}
+            onAddMachine={addMachine}
+            onBaseUrlChange={(event) =>
+              machineModal().updateBaseUrlDraft(event)
+            }
+            onClose={() => machineModal().closeMachineModal()}
+            onConfigNameChange={setConfigNameDraft}
+            onConfigUrlChange={setConfigUrlDraft}
+            targetTabCount={targetTabs().length}
+            dirtyTabCount={targetTabs().filter((tab) => tab.dirty).length}
+            onDeleteSelectedMachine={() => {
+              const removed = machineModal().deleteTargetMachine();
+              if (removed) workbench().removeMachineTabs(removed.id);
+            }}
+            onMachineNameChange={(event) =>
+              machineModal().updateMachineNameDraft(event)
+            }
+            onPairingCodeChange={setPairingCode}
+            onPairSelected={pairSelected}
+            onRequestPairingCode={() =>
+              machineModal().requestPairingCode(pairingRpc())
+            }
+            onSaveMachineConfig={saveMachineConfig}
+          />
+        );
+      }}
+    </Presence>
   );
 }

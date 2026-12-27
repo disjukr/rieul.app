@@ -10,8 +10,8 @@ import {
 } from "../../solid/icons.tsx";
 import type { Machine } from "../../state/machines.ts";
 import type { MachineModalMode } from "../../state/types.ts";
-import { Button } from "../ui/button.tsx";
-import { ModalDialog } from "../ui/dialog.tsx";
+import { Button, Input, Dialog, root, type PresenceBindings } from "iu";
+
 import { AddMachineForm } from "./add-machine-form.tsx";
 
 interface MachineModalProps {
@@ -22,7 +22,7 @@ interface MachineModalProps {
   isRequestingPairingCode: boolean;
   isPairing: boolean;
   isAddingMachine: boolean;
-  machineCount: number;
+  dialog: PresenceBindings;
   targetTabCount: number;
   dirtyTabCount: number;
   machineFormError: string;
@@ -108,14 +108,14 @@ interface DeleteMachineFormProps {
 
 export function MachineModal(componentProps: MachineModalProps) {
   return (
-    <ModalDialog
-      eyebrow="Machine"
-      showClose={
-        componentProps.machineCount > 0 || componentProps.mode === "add"
-      }
+    <Dialog
+      {...componentProps.dialog}
+      class={root}
       title={componentProps.modalTitle}
-      titleId="machine-modal-title"
-      onClose={() => componentProps.onClose()}
+      closeLabel="Close dialog"
+      onOpenChange={(open) => {
+        if (!open) componentProps.onClose();
+      }}
     >
       {componentProps.mode === "pair" && componentProps.selected ? (
         <PairMachineForm
@@ -159,6 +159,7 @@ export function MachineModal(componentProps: MachineModalProps) {
         />
       ) : (
         <AddMachineForm
+          inDialog
           adding={componentProps.isAddingMachine}
           baseUrl={componentProps.baseUrl}
           error={componentProps.machineFormError}
@@ -173,7 +174,7 @@ export function MachineModal(componentProps: MachineModalProps) {
           onSubmit={(event) => componentProps.onAddMachine(event)}
         />
       )}
-    </ModalDialog>
+    </Dialog>
   );
 }
 
@@ -213,6 +214,7 @@ function PairMachineForm(componentProps: PairMachineFormProps) {
         {hasPairingCode() ? (
           <Button
             type="submit"
+            variant="primary"
             disabled={
               componentProps.isPairing ||
               componentProps.isRequestingPairingCode ||
@@ -240,7 +242,7 @@ function PairingRestartControl(componentProps: PairingRestartControlProps) {
         <strong {...styles.strong()}>{componentProps.machineName}</strong>
       </span>
       <Button
-        className={styles.button().class}
+        variant="ghost"
         disabled={componentProps.disabled}
         onClick={() => componentProps.onRequestPairingCode()}
         title="Restart pairing"
@@ -277,25 +279,24 @@ function PairingConfirmationStep(componentProps: PairingConfirmationStepProps) {
 function PairingCodeStep(componentProps: PairingCodeStepProps) {
   return (
     <section {...styles.pairingStep()}>
-      <label {...styles.label()}>
-        <span>Pairing code</span>
-        <input
-          ref={(el) => {
-            componentProps.pairingCodeInputRef.current = el;
-          }}
-          value={componentProps.pairingCode}
-          onInput={(event) =>
-            componentProps.onPairingCodeChange(
-              event.target.value.replace(/\D/g, "").slice(0, 6),
-            )
-          }
-          inputmode="numeric"
-          autocomplete="one-time-code"
-          maxlength={6}
-          placeholder="000000"
-          aria-label="Pairing code"
-        />
-      </label>
+      <Input
+        label="Pairing code"
+        ref={(el) => {
+          componentProps.pairingCodeInputRef.current = el;
+        }}
+        value={componentProps.pairingCode}
+        onInput={(event) =>
+          componentProps.onPairingCodeChange(
+            event.target.value.replace(/\D/g, "").slice(0, 6),
+          )
+        }
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        maxlength={6}
+        placeholder="000000"
+        aria-label="Pairing code"
+      />
+
       {componentProps.pairingCodeExpiresInSeconds !== undefined ? (
         componentProps.pairingCodeExpiresInSeconds <= 0 ? (
           <p {...styles.p2()}>Pairing code expired. Restart pairing.</p>
@@ -329,37 +330,35 @@ function MachineConfigForm(componentProps: MachineConfigFormProps) {
         <strong>{componentProps.selected.name}</strong>
         <span>{componentProps.selected.baseUrl}</span>
       </div>
-      <label>
-        <span>Name</span>
-        <input
-          ref={(el) => {
-            componentProps.configNameInputRef.current = el;
-          }}
-          value={componentProps.configNameDraft}
-          onInput={(event) =>
-            componentProps.onConfigNameChange(event.target.value)
-          }
-          placeholder="Machine name"
-          aria-label="Machine name"
-        />
-      </label>
-      <label>
-        <span>URL</span>
-        <input
-          value={componentProps.configUrlDraft}
-          onInput={(event) =>
-            componentProps.onConfigUrlChange(event.target.value)
-          }
-          placeholder="https://host:9012"
-          aria-label="Machine URL"
-        />
-      </label>
+      <Input
+        label="Name"
+        ref={(el) => {
+          componentProps.configNameInputRef.current = el;
+        }}
+        value={componentProps.configNameDraft}
+        onInput={(event) =>
+          componentProps.onConfigNameChange(event.target.value)
+        }
+        placeholder="Machine name"
+        aria-label="Machine name"
+      />
+
+      <Input
+        label="URL"
+        value={componentProps.configUrlDraft}
+        onInput={(event) =>
+          componentProps.onConfigUrlChange(event.target.value)
+        }
+        placeholder="https://host:9012"
+        aria-label="Machine URL"
+      />
+
       {componentProps.error ? (
         <div {...styles.fieldError()}>{componentProps.error}</div>
       ) : null}
       <div {...styles.modalActions()}>
         <Button onClick={() => componentProps.onClose()}>Cancel</Button>
-        <Button type="submit">
+        <Button type="submit" variant="primary">
           <Settings size={16} />
           Save
         </Button>
@@ -386,10 +385,7 @@ function DeleteMachineForm(componentProps: DeleteMachineFormProps) {
       </p>
       <div {...styles.modalActions()}>
         <Button onClick={() => componentProps.onClose()}>Cancel</Button>
-        <Button
-          className={styles.dangerAction().class}
-          onClick={() => componentProps.onDelete()}
-        >
+        <Button variant="danger" onClick={() => componentProps.onDelete()}>
           <Trash2 size={16} />
           Delete
         </Button>
@@ -400,39 +396,8 @@ function DeleteMachineForm(componentProps: DeleteMachineFormProps) {
 
 namespace styles {
   export const machineModalForm = style({
-    selectors: {
-      "& input": {
-        font: "inherit",
-        minHeight: "34px",
-        minWidth: "0",
-        borderWidth: "1px",
-        borderColor: theme.borderMedium,
-        borderRadius: theme.radiusMd,
-        backgroundColor: theme.bgPrimary,
-        paddingLeft: "10px",
-        paddingRight: "10px",
-        color: theme.textPrimary,
-      },
-      "& label": {
-        display: "grid",
-        minWidth: "0",
-        gap: "0.5rem",
-      },
-      "& label span": {
-        fontSize: "13px",
-        color: theme.textSecondary,
-        fontWeight: 600,
-      },
-      "& input:focus": {
-        outlineWidth: "2px",
-        outlineColor: theme.accent,
-        outlineOffset: "1px",
-        outlineStyle: "solid",
-      },
-    },
     display: "grid",
     gap: "0.5rem",
-    padding: "16px",
   });
   export const modalMachineSummary = style({
     display: "grid",
@@ -475,18 +440,6 @@ namespace styles {
     margin: "0",
     fontSize: "13px",
     color: theme.textSecondary,
-  });
-  export const dangerAction = style({
-    borderColor: theme.danger,
-    selectors: {
-      "&:hover": {
-        borderColor: theme.danger,
-        backgroundColor: theme.dangerSoft,
-        color: theme.danger,
-      },
-    },
-    backgroundColor: theme.dangerSoft,
-    color: theme.danger,
   });
   export const pairingControl = style({
     display: "flex",
@@ -556,11 +509,6 @@ namespace styles {
     color: theme.textPrimary,
     fontWeight: 700,
   });
-  export const button = style({
-    minWidth: "36px",
-    paddingLeft: "10px",
-    paddingRight: "10px",
-  });
   export const div = style({
     display: "grid",
     justifyItems: "center",
@@ -586,9 +534,6 @@ namespace styles {
     color: theme.textSecondary,
   });
 
-  export const label = style({
-    width: "100%",
-  });
   export const p2 = style({
     margin: "0",
     fontSize: "13px",
