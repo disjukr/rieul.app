@@ -337,6 +337,7 @@ export function ClusterSection() {
                   : undefined
               }
               machines={machines().machines()}
+              localMachine={owner().machine()}
               busy={busy()}
               canLeave={canLeave()}
               transferLabel={transferLabel}

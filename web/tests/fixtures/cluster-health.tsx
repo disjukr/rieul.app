@@ -127,8 +127,16 @@ localStorage.setItem(
     {
       id: "health-local",
       name: "Mac Studio",
+      iconSlot: 2,
       baseUrl: "https://root.test",
       cluster: { id: clusterId, admissionId: hex(id(2)) },
+    },
+    {
+      id: "health-peer",
+      name: "Replica server",
+      baseUrl: "https://replica.test",
+      iconSlot: 5,
+      cluster: { id: clusterId, admissionId: hex(id(3)) },
     },
   ]),
 );

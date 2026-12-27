@@ -16,6 +16,8 @@ test("cluster health refresh reports outbound peer status from the selected daem
   const replica = graph.getByRole("list", { name: "Replicas" });
   const refresh = graph.getByRole("button", { name: "Refresh cluster status" });
   await expect(replica).toBeVisible();
+  await expect(graph.locator('[data-icon-slot="2"]')).toHaveCount(1);
+  await expect(replica.locator('[data-icon-slot="5"]')).toHaveCount(1);
   await expect(
     graph.getByText(
       /^(Unsupported|Unknown|Checking|Reachable|Unreachable|Identity not verified)$/,

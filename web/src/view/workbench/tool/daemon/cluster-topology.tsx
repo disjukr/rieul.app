@@ -20,6 +20,7 @@ import {
 } from "../../../../solid/icons.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { Button } from "iu";
+import { MachineIcon } from "../../../machine-icon.tsx";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
 
 interface ClusterTopologyProps {
@@ -27,6 +28,7 @@ interface ClusterTopologyProps {
   localAdmissionId: string;
   transition: ClusterPrimaryTransition["type"] | undefined;
   machines: Machine[];
+  localMachine?: Machine;
   busy: boolean;
   canLeave: boolean;
   transferLabel: (admissionId: string) => string | undefined;
@@ -40,6 +42,7 @@ interface ClusterTopologyProps {
 }
 
 interface Node {
+  machine?: Machine;
   admissionId: string;
   name: string;
   origin: string;
@@ -54,9 +57,13 @@ export function ClusterTopology(props: ClusterTopologyProps) {
         configured.set(machine.cluster.admissionId, machine);
     return [...props.history.members].map(([admissionId, member]): Node => {
       const origin = endpoint(member.endpoint);
-      const machine = configured.get(admissionId);
+      const machine =
+        admissionId === props.localAdmissionId
+          ? (props.localMachine ?? configured.get(admissionId))
+          : configured.get(admissionId);
       return {
         admissionId,
+        machine,
         name: machine?.name ?? inferMachineNameFromUrl(origin),
         origin,
       };
@@ -95,7 +102,11 @@ export function ClusterTopology(props: ClusterTopologyProps) {
     const content = () => (
       <>
         <span {...styles.icon()}>
-          <Server size={18} aria-hidden="true" />
+          {node.machine ? (
+            <MachineIcon machine={node.machine} size={22} />
+          ) : (
+            <Server size={18} aria-hidden="true" />
+          )}
         </span>
         <span {...styles.labels()}>
           <strong>{node.name}</strong>
