@@ -1,10 +1,13 @@
 packages:
   - web
 
+autoInstallPeers: false
+
 onlyBuiltDependencies:
   - esbuild
   - "@resvg/resvg-js"
   - "@napi-rs/canvas"
   - sharp
 
-autoInstallPeers: false
+patchedDependencies:
+  iu@0.1.0: patches/iu@0.1.0.patch
