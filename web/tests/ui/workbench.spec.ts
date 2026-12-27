@@ -621,7 +621,14 @@ for (const mode of ["valid", "bad-key", "different-port"] as const) {
       await expect(
         page.getByRole("button", { name: /Connection: Daemon unavailable/ }),
       ).toBeVisible();
-      await page.clock.fastForward(500);
+      // New shortcuts have no open tab. Their first retry is in 1.5–3s.
+      await page.clock.fastForward(1499);
+      expect(
+        await page.evaluate(
+          () => window.clusterFixture.recoveryMetrics()?.challenges,
+        ),
+      ).toBe(1);
+      await page.clock.fastForward(1501);
       await expect
         .poll(() =>
           page.evaluate(() => window.clusterFixture.recoveryMetrics()),

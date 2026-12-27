@@ -41,6 +41,7 @@ try {
     headless: true,
   });
   const context = await browser.newContext();
+  context.setDefaultTimeout(15000);
   await context.addInitScript(
     ({ urls, hashes }) => {
       const Native = window.WebTransport;
@@ -289,6 +290,15 @@ try {
     panes.first().getByRole("status").filter({ hasText: "Reconnecting…" }),
   ).toBeVisible();
   await page.waitForFunction(() => window.fixtureNetwork.failures[1] >= 2);
+  // B remains reachable from A via signed history sync, even though this
+  // browser cannot open B. A hint must never mark the browser session ready.
+  await replica.getByRole("button", { name: /Reconnecting/ }).click();
+  const details = page.getByRole("dialog", { name: / connection$/ });
+  await expect(details.getByText("Seen by", { exact: true })).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(details).toContainText("s ago");
+  await page.keyboard.press("Escape");
   await expect(ready).toHaveCount(1);
   await expect(panes.first().locator(localNode)).toContainText("Replica");
   await expect(panes.first()).toContainText(
@@ -329,6 +339,13 @@ try {
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await expectBothMachines();
+  // On mobile the rail and workspace occupy adjacent snap pages. Viewing
+  // connection details above left focus on the rail.
+  await page
+    .locator(".workbench")
+    .evaluate((node) =>
+      node.scrollIntoView({ inline: "start", behavior: "instant" }),
+    );
   await expect(panes.first()).toBeInViewport({ ratio: 0.99 });
   await expect(panes.last()).toBeInViewport({ ratio: 0.99 });
   await expect(page.getByRole("combobox", { name: "Switch pane" })).toHaveCount(
