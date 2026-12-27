@@ -23,7 +23,7 @@ import {
   type ConnectionState,
 } from "../../../../state/types.ts";
 import { createSignal, createMemo, createEffect, For } from "solid-js";
-import type { JSX } from "@solidjs/web";
+import { DaemonManagementLinks } from "./management-links.tsx";
 
 import { useBunja } from "bunja/solid";
 import { nowBunja } from "../../../../state/now.ts";
@@ -79,7 +79,7 @@ interface TerminalSessionsState {
   phase: "idle" | "loading" | "ready" | "error";
   sessions: TerminalSessionInfo[];
 }
-export function DaemonTool(props: { managementLinks?: JSX.Element }) {
+export function DaemonTool() {
   const machines = useBunja(machineStoreBunja);
   const modal = useBunja(machineModalBunja);
   const owner = useBunja(machineBunja);
@@ -476,7 +476,6 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
               ) : readyDaemonInfo() ? (
                 <DaemonInfoView
                   recovering={recovering()}
-                  managementLinks={props.managementLinks}
                   endpoint={machine()?.baseUrl}
                   daemonName={readyDaemonInfo()!.daemonName}
                   active={tabState().active()}
@@ -654,7 +653,6 @@ interface DaemonInfoViewProps {
   cluster: ClusterClientRows;
   clientsState: ClientsState;
   currentClientId?: string;
-  managementLinks?: JSX.Element;
   endpoint?: string;
   daemonName?: string;
   active: boolean;
@@ -792,7 +790,11 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
               />
             </DaemonOverviewEntry>
 
-            <DaemonOverviewEntry>{props.managementLinks}</DaemonOverviewEntry>
+            <DaemonOverviewEntry>
+              <DaemonManagementLinks
+                supportedProcIds={props.supportedProcIds}
+              />
+            </DaemonOverviewEntry>
             <DaemonOverviewEntry>
               <RpcSupportOverview
                 supportedProcIds={props.supportedProcIds}

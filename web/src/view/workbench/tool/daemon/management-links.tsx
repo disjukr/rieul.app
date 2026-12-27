@@ -32,17 +32,13 @@ interface ManagementLinkProps {
   onOpen: () => void;
 }
 
-export function DaemonManagementLinks() {
-  const session = useBunja(rpcSessionBunja);
+export function DaemonManagementLinks(props: {
+  supportedProcIds: readonly number[];
+}) {
   const machines = useBunja(machineBunja);
   const tab = useBunja(workbenchTabBunja);
   const icons = useProcessIcons();
-  const supports = (proc: ProcId) => {
-    const info = session().daemonInfo();
-    return (
-      info.phase === "ready" && info.daemonInfo.supportedProcIds.includes(proc)
-    );
-  };
+  const supports = (proc: ProcId) => props.supportedProcIds.includes(proc);
   return (
     <>
       {(() => {

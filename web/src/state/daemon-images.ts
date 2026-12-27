@@ -136,11 +136,16 @@ export function createDaemonImages(
     subscription = undefined;
     connection = undefined;
     icon.cancel();
-    photo.select();
+    // A reconnect can reuse the same revision. Drop cached artwork only
+    // when the machine changes, access ends or the server stops supporting it.
+    photo.cancel();
     setInfo(undefined);
     setReady(false);
     setError(undefined);
-    if (purge) icon.select();
+    if (purge) {
+      icon.select();
+      photo.select();
+    }
   }
   function revoke() {
     stop(true);

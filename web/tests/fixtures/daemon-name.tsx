@@ -28,6 +28,7 @@ import {
   encodeReqResMessageSequence,
   type ReqResMessage,
 } from "../../src/protocol/wire.ts";
+import type { ConnectionState } from "../../src/state/types.ts";
 import { MachineIdScope } from "../../src/state/machine-scopes.ts";
 import {
   rpcSessionBunja,
@@ -94,6 +95,9 @@ const sessions = override(rpcSessionBunja, () => {
         ProcId.SubscribeDaemonImageInfo,
         ProcId.GetDaemonImage,
         ProcId.SetDaemonImage,
+        ...(params.has("management")
+          ? [ProcId.SubscribeWindows, ProcId.SubscribeProcesses]
+          : []),
       ];
   function ready(): DaemonInfoState {
     return {
@@ -114,6 +118,9 @@ const sessions = override(rpcSessionBunja, () => {
       },
     };
   }
+  const [connection, setConnection] = createSignal<ConnectionState>({
+    phase: "reachable",
+  });
   const [daemonInfo, setInfo] = createSignal<DaemonInfoState>(ready());
   const initial: DaemonImage = {
     type: "svg",
@@ -149,7 +156,17 @@ const sessions = override(rpcSessionBunja, () => {
       if (detail.action === "offline") setInfo({ phase: "idle" });
       if (detail.action === "revoked")
         setInfo({ phase: "error", message: "revoked", needsPairing: true });
-      if (detail.action === "online") setInfo(ready());
+      if (detail.action === "recovering") {
+        setConnection({
+          phase: "offline",
+          recovery: { since: Date.now(), attempt: 1, error: "disconnected" },
+        });
+        setInfo({ phase: "idle" });
+      }
+      if (detail.action === "online") {
+        setInfo(ready());
+        setConnection({ phase: "reachable" });
+      }
       if (detail.action === "end") {
         for (const stream of streams) stream.close();
         streams.clear();
@@ -294,7 +311,7 @@ const sessions = override(rpcSessionBunja, () => {
   return rpcSessionStub({
     daemonInfo,
     webTransport: async () => transport,
-    connection: createSignal({ phase: "reachable" as const })[0],
+    connection,
     refreshDaemonInfo: async () => {
       setInfo(ready());
     },

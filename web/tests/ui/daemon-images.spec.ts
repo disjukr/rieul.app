@@ -374,3 +374,40 @@ test("the appearance draft stays mounted during exit and is discarded when reope
   await edit.click();
   await expect(input).not.toHaveValue("unsaved draft");
 });
+
+test("daemon photo and management cards survive navigation and connection recovery", async ({
+  page,
+}) => {
+  await page.goto(fixture + "?management");
+  await expect(button(page, "Add photo")).toBeVisible();
+  await notify(page, "studio", "photo", await photo(page));
+  const overview = page.locator('[aria-label="Daemon overview"]:visible');
+  const picture = overview.locator("header[data-photo] img");
+  const cards = overview.locator('nav[aria-label="Daemon management"]');
+  await expect(picture).toBeVisible();
+  await expect(cards).toContainText("Windows");
+  await expect(cards).toContainText("Processes");
+  const src = await picture.getAttribute("src");
+  await button(page, "Software update").click();
+  await page
+    .getByRole("navigation", { name: "Daemon location" })
+    .getByRole("link", { name: "Daemon" })
+    .click();
+  await expect(picture).toHaveAttribute("src", src!);
+  await expect(cards).toBeVisible();
+  await notify(page, "studio", "recovering");
+  await expect(overview).toBeVisible();
+  await expect(picture).toHaveAttribute("src", src!);
+  await expect(cards).toBeVisible();
+  await notify(page, "studio", "online");
+  await expect(picture).toHaveAttribute("src", src!);
+  await expect(
+    cards.getByRole("button", { name: "Windows", exact: true }),
+  ).toBeVisible();
+  await expect(
+    cards.getByRole("button", { name: "Processes", exact: true }),
+  ).toBeVisible();
+  await notify(page, "studio", "revoked");
+  await expect(picture).toHaveCount(0);
+  await expect(cards).toHaveCount(0);
+});

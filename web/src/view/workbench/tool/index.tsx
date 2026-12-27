@@ -8,7 +8,6 @@ import { workbenchBunja, workbenchTabBunja } from "../../../state/workbench.ts";
 import { AppsTool } from "./apps/index.tsx";
 import { DesktopTool } from "./desktop/index.tsx";
 import { DaemonTool } from "./daemon/index.tsx";
-import { DaemonManagementLinks } from "./daemon/management-links.tsx";
 import { FilesTool } from "./files/index.tsx";
 import { ProcessesTool } from "./processes/index.tsx";
 import { TerminalTool } from "./terminal/index.tsx";
@@ -94,7 +93,7 @@ export function WorkbenchToolContent() {
           if (managementPage() === "windows") {
             return <WindowsTool onOpenDaemon={openDaemon} />;
           }
-          return <DaemonTool managementLinks={<DaemonManagementLinks />} />;
+          return <DaemonTool />;
         }
         if (tool() === "execute") {
           const request = launch();
