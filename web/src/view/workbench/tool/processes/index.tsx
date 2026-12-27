@@ -1,4 +1,17 @@
-import { root, Toolbar } from "iu";
+import {
+  Alert,
+  Button,
+  DataList,
+  EmptyState,
+  Spinner,
+  Table,
+  Toolbar,
+} from "iu";
+import {
+  SystemTool,
+  rowAction,
+  styles as layout,
+} from "../daemon/system-layout.tsx";
 import { DaemonTrail, type DaemonPage } from "../daemon/trail.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
 import type {
@@ -22,7 +35,6 @@ import {
   ExternalLink,
   HardDrive,
   KeyRound,
-  Loader2,
   X,
 } from "../../../../solid/icons.tsx";
 import {
@@ -54,14 +66,7 @@ import {
   writeExplorerFileNavigationState,
 } from "../../../../state/explorer.ts";
 import { workbenchTabBunja } from "../../../../state/workbench.ts";
-import { Button } from "../../../ui/button.tsx";
-import { Breadcrumb } from "../../../ui/breadcrumb.tsx";
 import { ProcessIcon, useProcessIcons } from "../process-icons.tsx";
-import {
-  PropertyList,
-  PropertyListItem,
-  PropertyValue,
-} from "../../../ui/property-list.tsx";
 interface ProcessesRpcSession extends SubscriptionSession {
   webTransport: () => Promise<WebTransport>;
 }
@@ -173,36 +178,40 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
       {(() => {
         if (!machine()) {
           return (
-            <section {...styles.processesTool()}>
+            <SystemTool>
               {props.onOpenDaemon ? breadcrumb() : null}
-              <section {...styles.emptyWorkspace()}>
-                <HardDrive size={28} />
-                <h2>Machine unavailable</h2>
-              </section>
-            </section>
+              <EmptyState
+                class={layout.empty().class}
+                icon={<HardDrive size={28} />}
+                title="Machine unavailable"
+              />
+            </SystemTool>
           );
         }
         if (!isPaired()) {
           return (
-            <section {...styles.processesTool()}>
+            <SystemTool>
               {props.onOpenDaemon ? breadcrumb() : null}
-              <section {...styles.emptyWorkspace()}>
-                <KeyRound size={28} />
-                <h2>Pairing required</h2>
-                <Button
-                  onClick={() =>
-                    machineModal().openPairMachineModal(machine()!.id)
-                  }
-                >
-                  <KeyRound size={16} />
-                  Pair
-                </Button>
-              </section>
-            </section>
+              <EmptyState
+                class={layout.empty().class}
+                icon={<KeyRound size={28} />}
+                title="Pairing required"
+                actions={
+                  <Button
+                    onClick={() =>
+                      machineModal().openPairMachineModal(machine()!.id)
+                    }
+                  >
+                    <KeyRound size={16} />
+                    Pair
+                  </Button>
+                }
+              />
+            </SystemTool>
           );
         }
         return (
-          <section {...styles.processesTool()}>
+          <SystemTool>
             {breadcrumb()}
             {selectedPid() === undefined ? (
               <ProcessListView onOpenProcess={openProcess} />
@@ -276,7 +285,7 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
                 supported={processDetailSupported()}
               />
             )}
-          </section>
+          </SystemTool>
         );
       })()}
     </>
@@ -293,7 +302,7 @@ function ProcessesBreadcrumb(props: ProcessesBreadcrumbProps) {
   return (
     <>
       {(() => {
-        const items: (DaemonPage & { muted?: boolean })[] = [];
+        const items: DaemonPage[] = [];
         if (props.onOpenDaemon)
           items.push({ label: "Daemon", onClick: props.onOpenDaemon });
         items.push({
@@ -332,26 +341,31 @@ function ProcessesBreadcrumb(props: ProcessesBreadcrumbProps) {
             });
           }
         }
-        if (props.onOpenDaemon)
-          return (
-            <div class={root}>
-              <Toolbar label="Daemon">
-                <DaemonTrail label="Process location" items={items} />
-              </Toolbar>
-            </div>
-          );
         return (
-          <Breadcrumb
-            ariaLabel="Process location"
-            className={styles.breadcrumb().class}
-            items={items.map((item, index) => ({
-              ...item,
-              muted: index === items.length - 1,
-            }))}
-          />
+          <Toolbar label="Daemon">
+            <DaemonTrail label="Process location" items={items} />
+          </Toolbar>
         );
       })()}
     </>
+  );
+}
+function ProcessTableHead() {
+  return (
+    <thead>
+      <tr>
+        <th scope="col">Name</th>
+        <th scope="col" style={{ width: "64px" }}>
+          PID
+        </th>
+        <th scope="col" style={{ width: "64px" }}>
+          PPID
+        </th>
+        <th scope="col" style={{ width: "85px" }}>
+          Status
+        </th>
+      </tr>
+    </thead>
   );
 }
 interface ProcessListViewProps {
@@ -366,84 +380,68 @@ function ProcessListView(props: ProcessListViewProps) {
       {(() => {
         if (state().phase === "loading") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Loader2 size={24} className={styles.loader2().class} />
-              <h2>Loading processes</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Spinner />}
+              title="Loading processes"
+            />
           );
         }
         if (state().phase === "unsupported" || state().phase === "error") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Activity size={28} />
-              <h2>
-                {state().phase === "unsupported"
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Activity size={28} />}
+              title={
+                state().phase === "unsupported"
                   ? "Processes unavailable"
-                  : "Failed to load processes"}
-              </h2>
+                  : "Failed to load processes"
+              }
+            >
               {state().message ? <p>{state().message}</p> : null}
-            </section>
+            </EmptyState>
           );
         }
         return (
-          <div {...styles.processesContent()}>
-            <div {...styles.processTable()} role="grid" aria-label="Processes">
-              <div
-                class={`${styles.processHead().class} ${styles.processFirstColumn().class}`}
-                role="columnheader"
-              >
-                PID
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                PPID
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Name
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Status
-              </div>
-              {state().rows.length === 0 ? (
-                <div
-                  class={`${styles.processCell().class} ${styles.fullRow().class}`}
-                >
-                  No processes
-                </div>
-              ) : (
-                state().rows.map((process) => (
-                  <div
-                    class={`${styles.processRow().class} ${styles.interactiveRow().class} `}
-                    role="row"
-                    onDblClick={() =>
-                      state().phase === "ready" && props.onOpenProcess(process)
-                    }
-                  >
-                    <span
-                      class={`${`${styles.processCell().class} ${styles.monospaceCell().class} `} ${styles.processFirstColumn().class}`}
+          <div {...layout.content()}>
+            <Table
+              interactive
+              role="grid"
+              aria-label="Processes"
+              style={{ "min-width": "360px" }}
+            >
+              <ProcessTableHead />
+              <tbody>
+                {state().rows.length === 0 ? (
+                  <tr>
+                    <td colspan={4}>
+                      <div {...layout.emptyRow()}>No processes</div>
+                    </td>
+                  </tr>
+                ) : (
+                  state().rows.map((process) => (
+                    <tr
+                      {...rowAction(
+                        () =>
+                          state().phase === "ready" &&
+                          props.onOpenProcess(process),
+                      )}
                     >
-                      {process.pid}
-                    </span>
-                    <span
-                      class={`${styles.processCell().class} ${styles.monospaceCell().class} `}
-                    >
-                      {process.ppid ?? ""}
-                    </span>
-                    <span {...styles.processCell()}>
-                      <span {...styles.processName()}>
-                        <ProcessIcon icons={icons} pid={process.pid} />
-                        {process.name || "(unnamed)"}
-                      </span>
-                    </span>
-                    <span
-                      class={`${styles.processCell().class} ${styles.mutedCell().class} `}
-                    >
-                      {processStatusLabel(process.status)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-            <footer {...styles.processesFooter()}>
+                      <td title={process.name}>
+                        <span {...layout.name()}>
+                          <ProcessIcon icons={icons} pid={process.pid} />
+                          {process.name || "(unnamed)"}
+                        </span>
+                      </td>
+                      <td>{process.pid}</td>
+                      <td>{process.ppid ?? ""}</td>
+                      <td>{processStatusLabel(process.status)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </Table>
+            <footer {...layout.footer()}>
               {state().phase === "stale"
                 ? "Reconnecting · Last snapshot · "
                 : ""}
@@ -470,93 +468,73 @@ function ProcessChildrenView(props: ProcessChildrenViewProps) {
       {(() => {
         if (state().phase === "loading") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Loader2 size={24} className={styles.loader2().class} />
-              <h2>Loading child processes</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Spinner />}
+              title="Loading child processes"
+            />
           );
         }
         if (state().phase === "unsupported" || state().phase === "error") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Activity size={28} />
-              <h2>
-                {state().phase === "unsupported"
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Activity size={28} />}
+              title={
+                state().phase === "unsupported"
                   ? "Process tree unavailable"
-                  : "Failed to load process tree"}
-              </h2>
+                  : "Failed to load process tree"
+              }
+            >
               {state().message ? <p>{state().message}</p> : null}
-            </section>
+            </EmptyState>
           );
         }
         return (
-          <div {...styles.processesContent()}>
-            <div
-              {...styles.processTreeTable()}
+          <div {...layout.content()}>
+            <Table
+              interactive
               role="grid"
               aria-label="Child process tree"
+              style={{ "min-width": "360px" }}
             >
-              <div
-                class={`${styles.processHead().class} ${styles.processFirstColumn().class}`}
-                role="columnheader"
-              >
-                Name
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                PID
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                PPID
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Status
-              </div>
-              {tree().length === 0 ? (
-                <div
-                  class={`${styles.processCell().class} ${styles.fullRow().class}`}
-                >
-                  No child processes
-                </div>
-              ) : (
-                tree().map(({ depth, process }) => (
-                  <div
-                    class={`${styles.processRow().class} ${styles.interactiveRow().class} `}
-                    role="row"
-                    onDblClick={() =>
-                      state().phase === "ready" && props.onOpenProcess(process)
-                    }
-                  >
-                    <span
-                      {...styles.processCell()}
-                      style={{
-                        "padding-left": `calc(1rem + ${depth * 1.25}rem)`,
-                      }}
+              <ProcessTableHead />
+              <tbody>
+                {tree().length === 0 ? (
+                  <tr>
+                    <td colspan={4}>
+                      <div {...layout.emptyRow()}>No child processes</div>
+                    </td>
+                  </tr>
+                ) : (
+                  tree().map(({ depth, process }) => (
+                    <tr
+                      {...rowAction(
+                        () =>
+                          state().phase === "ready" &&
+                          props.onOpenProcess(process),
+                      )}
                     >
-                      <span {...styles.processName()}>
-                        <ProcessIcon icons={icons} pid={process.pid} />
-                        {process.name || "(unnamed)"}
-                      </span>
-                    </span>
-                    <span
-                      class={`${styles.processCell().class} ${styles.monospaceCell().class} `}
-                    >
-                      {process.pid}
-                    </span>
-                    <span
-                      class={`${styles.processCell().class} ${styles.monospaceCell().class} `}
-                    >
-                      {process.ppid ?? ""}
-                    </span>
-                    <span
-                      class={`${styles.processCell().class} ${styles.mutedCell().class} `}
-                    >
-                      {processStatusLabel(process.status)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-            <footer {...styles.processesFooter()}>
+                      <td
+                        title={process.name}
+                        style={{
+                          "padding-left": `calc(1rem + ${depth * 1.25}rem)`,
+                        }}
+                      >
+                        <span {...layout.name()}>
+                          <ProcessIcon icons={icons} pid={process.pid} />
+                          {process.name || "(unnamed)"}
+                        </span>
+                      </td>
+                      <td>{process.pid}</td>
+                      <td>{process.ppid ?? ""}</td>
+                      <td>{processStatusLabel(process.status)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </Table>
+            <footer {...layout.footer()}>
               {tree().length} {tree().length === 1 ? "process" : "processes"}
             </footer>
           </div>
@@ -695,35 +673,39 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
       {(() => {
         if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Loader2 size={24} className={styles.loader2().class} />
-              <h2>Loading process</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Spinner />}
+              title="Loading process"
+            />
           );
         }
         if (state().phase === "unsupported" || state().phase === "error") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Activity size={28} />
-              <h2>
-                {state().phase === "unsupported"
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Activity size={28} />}
+              title={
+                state().phase === "unsupported"
                   ? "Process detail unavailable"
-                  : "Failed to load process"}
-              </h2>
+                  : "Failed to load process"
+              }
+            >
               {state().message ? <p>{state().message}</p> : null}
-            </section>
+            </EmptyState>
           );
         }
         if (!state().detail) {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Activity size={28} />
-              <h2>No process detail</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Activity size={28} />}
+              title="No process detail"
+            />
           );
         }
         return (
-          <div {...styles.processesContent()}>
+          <div {...layout.content()}>
             <ProcessDetailSummary
               detail={state().detail!}
               exited={state().phase === "exited"}
@@ -741,7 +723,7 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
               resourcesSupported={props.resourcesSupported}
               socketsSupported={props.socketsSupported}
             />
-            <footer {...styles.processesFooter()}>
+            <footer {...layout.footer()}>
               {state().phase === "exited"
                 ? "Process exited"
                 : `PID ${state().detail!.info.pid}`}
@@ -778,51 +760,71 @@ function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
     <>
       {(() => {
         return (
-          <div {...styles.processDetailScroll()}>
-            <div {...styles.processDetailBody()}>
-              <PropertyList>
-                <ProcessDetailItem
-                  label="Name"
-                  value={_value().info.name || "(unnamed)"}
-                />
-                <ProcessDetailItem
-                  label="PID"
-                  value={String(_value().info.pid)}
-                />
-                <ProcessDetailItem
-                  label="PPID"
-                  value={
-                    _value().info.ppid === undefined
-                      ? "None"
-                      : String(_value().info.ppid)
-                  }
-                />
-                <ProcessDetailItem
-                  label="Status"
-                  value={processStatusLabel(_value().info.status)}
-                />
-                <ProcessDetailItem
-                  label="Started"
-                  note={`Uptime ${formatProcessUptime(_value().metadata.startTimeUnix, nowMs())}`}
-                  value={formatUnixTimestamp(_value().metadata.startTimeUnix)}
-                />
-                <ProcessDetailItem
-                  label="Command"
-                  value={
-                    _value().metadata.command.length === 0
-                      ? "Unknown"
-                      : _value().metadata.command.join(" ")
-                  }
-                />
-                <ProcessDetailItem
-                  label="Executable"
-                  value={_value().metadata.executablePath ?? "Unknown"}
-                />
-                <ProcessDetailItem
-                  label="CWD"
-                  value={_value().metadata.cwd ?? "Unknown"}
-                />
-              </PropertyList>
+          <div {...layout.scroll()}>
+            <div {...layout.body()}>
+              <DataList
+                items={[
+                  {
+                    label: "Name",
+                    get value() {
+                      return _value().info.name || "(unnamed)";
+                    },
+                  },
+                  {
+                    label: "PID",
+                    get value() {
+                      return String(_value().info.pid);
+                    },
+                  },
+                  {
+                    label: "PPID",
+                    get value() {
+                      return _value().info.ppid === undefined
+                        ? "None"
+                        : String(_value().info.ppid);
+                    },
+                  },
+                  {
+                    label: "Status",
+                    get value() {
+                      return processStatusLabel(_value().info.status);
+                    },
+                  },
+                  {
+                    label: "Started",
+                    get value() {
+                      return (
+                        <>
+                          {formatUnixTimestamp(_value().metadata.startTimeUnix)}
+                          <span
+                            {...styles.note()}
+                          >{`Uptime ${formatProcessUptime(_value().metadata.startTimeUnix, nowMs())}`}</span>
+                        </>
+                      );
+                    },
+                  },
+                  {
+                    label: "Command",
+                    get value() {
+                      return _value().metadata.command.length === 0
+                        ? "Unknown"
+                        : _value().metadata.command.join(" ");
+                    },
+                  },
+                  {
+                    label: "Executable",
+                    get value() {
+                      return _value().metadata.executablePath ?? "Unknown";
+                    },
+                  },
+                  {
+                    label: "CWD",
+                    get value() {
+                      return _value().metadata.cwd ?? "Unknown";
+                    },
+                  },
+                ]}
+              />
               <div {...styles.processDetailActions()}>
                 <Button
                   onClick={props.onShowChildren}
@@ -879,8 +881,7 @@ function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
                       ? "Forcefully terminate this process"
                       : "This daemon does not support process termination"
                   }
-                  tone="danger"
-                  variant="outline"
+                  variant="danger"
                 >
                   <CircleStop size={14} />
                   Kill process
@@ -896,7 +897,6 @@ function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
                   <Button
                     disabled={props.killPhase === "killing"}
                     onClick={props.onCancelKill}
-                    size="sm"
                     variant="ghost"
                   >
                     Cancel
@@ -904,16 +904,14 @@ function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
                   <Button
                     disabled={props.killPhase === "killing"}
                     onClick={props.onConfirmKill}
-                    size="sm"
-                    tone="danger"
-                    variant="solid"
+                    variant="danger"
                   >
                     <CircleStop size={14} />
                     {props.killPhase === "killing" ? "Killing" : "Kill process"}
                   </Button>
                 </div>
               ) : props.killPhase === "error" ? (
-                <span {...styles.processKillError()}>{props.killError}</span>
+                <Alert urgent>{props.killError}</Alert>
               ) : null}
               <ProcessResourceUsageTable usage={_value().usage} />
             </div>
@@ -1066,109 +1064,100 @@ function ProcessResourcesInUseView(props: ProcessResourcesInUseViewProps) {
       {(() => {
         if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Loader2 size={24} className={styles.loader2().class} />
-              <h2>Loading resources in use</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Spinner />}
+              title="Loading resources in use"
+            />
           );
         }
         if (state().phase === "unsupported" || state().phase === "error") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Activity size={28} />
-              <h2>
-                {state().phase === "unsupported"
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Activity size={28} />}
+              title={
+                state().phase === "unsupported"
                   ? "Resources in use unavailable"
-                  : "Failed to load resources in use"}
-              </h2>
+                  : "Failed to load resources in use"
+              }
+            >
               {state().message ? <p>{state().message}</p> : null}
-            </section>
+            </EmptyState>
           );
         }
         return (
-          <div {...styles.processesContent()}>
-            <div
-              {...styles.processResourceTable()}
+          <div {...layout.content()}>
+            <Table
+              interactive
               role="grid"
               aria-label="Process resources in use"
+              style={{ "min-width": "530px" }}
             >
-              <div
-                class={`${styles.processHead().class} ${styles.processFirstColumn().class}`}
-                role="columnheader"
-              >
-                Name
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Kind
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Access
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                ID
-              </div>
-              {state().rows.length === 0 ? (
-                <div
-                  class={`${styles.processCell().class} ${styles.fullRow().class}`}
-                >
-                  No resources in use
-                </div>
-              ) : (
-                state().rows.map((resource) => {
-                  const canOpen = isPathProcessResource(resource);
-                  const selected = resource.resourceId === selectedResourceId();
-                  return (
-                    <div
-                      class={`${styles.processRow().class} ${canOpen ? styles.interactiveRow().class : ""} ${selected ? styles.selectedRow().class : ""}`}
-                      role="row"
-                      title={resource.name ?? resource.resourceId}
-                      onClick={() =>
-                        setSelectedResourceId((current) =>
-                          current === resource.resourceId
-                            ? undefined
-                            : resource.resourceId,
-                        )
-                      }
-                      onDblClick={
-                        canOpen
-                          ? () => props.onOpenPathResource(resource)
-                          : undefined
-                      }
-                    >
-                      <span
-                        class={`${styles.processCell().class} ${styles.processFirstColumn().class}`}
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col" style={{ width: "115px" }}>
+                    Kind
+                  </th>
+                  <th scope="col" style={{ width: "105px" }}>
+                    Access
+                  </th>
+                  <th scope="col" style={{ width: "130px" }}>
+                    ID
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {state().rows.length === 0 ? (
+                  <tr>
+                    <td colspan={4}>
+                      <div {...layout.emptyRow()}>No resources in use</div>
+                    </td>
+                  </tr>
+                ) : (
+                  state().rows.map((resource) => {
+                    const canOpen = isPathProcessResource(resource);
+                    const selected =
+                      resource.resourceId === selectedResourceId();
+                    return (
+                      <tr
+                        data-selected={selected ? "" : undefined}
+                        aria-selected={selected ? "true" : "false"}
+                        title={resource.name ?? resource.resourceId}
+                        {...rowAction(
+                          canOpen
+                            ? () => props.onOpenPathResource(resource)
+                            : undefined,
+                          () =>
+                            setSelectedResourceId((current) =>
+                              current === resource.resourceId
+                                ? undefined
+                                : resource.resourceId,
+                            ),
+                        )}
                       >
-                        <span {...styles.processName()}>
-                          {resource.name ?? resource.resourceId}
-                        </span>
-                      </span>
-                      <span
-                        class={`${styles.processCell().class} ${styles.mutedCell().class} `}
-                      >
-                        {processResourceInUseKindLabel(resource.kind)}
-                      </span>
-                      <span
-                        class={`${styles.processCell().class} ${styles.mutedCell().class} `}
-                      >
-                        {processResourceInUseAccessLabel(resource)}
-                      </span>
-                      <span
-                        class={`${styles.processCell().class} ${styles.mutedCell().class} `}
-                      >
-                        {resource.resourceId}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                        <td>
+                          <span {...layout.name()}>
+                            {resource.name ?? resource.resourceId}
+                          </span>
+                        </td>
+                        <td>{processResourceInUseKindLabel(resource.kind)}</td>
+                        <td>{processResourceInUseAccessLabel(resource)}</td>
+                        <td>{resource.resourceId}</td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </Table>
             {selectedResource() ? (
               <ProcessResourceInUseDetail
                 resource={selectedResource()!}
                 onClose={() => setSelectedResourceId(undefined)}
               />
             ) : null}
-            <footer {...styles.processesFooter()}>
+            <footer {...layout.footer()}>
               {state().phase === "exited"
                 ? "Process exited"
                 : `${state().rows.length} ${state().rows.length === 1 ? "resource" : "resources"}`}
@@ -1292,91 +1281,81 @@ function ProcessSocketsInUseView(props: ProcessSocketsInUseViewProps) {
       {(() => {
         if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Loader2 size={24} className={styles.loader2().class} />
-              <h2>Loading sockets in use</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Spinner />}
+              title="Loading sockets in use"
+            />
           );
         }
         if (state().phase === "unsupported" || state().phase === "error") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Activity size={28} />
-              <h2>
-                {state().phase === "unsupported"
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Activity size={28} />}
+              title={
+                state().phase === "unsupported"
                   ? "Sockets in use unavailable"
-                  : "Failed to load sockets in use"}
-              </h2>
+                  : "Failed to load sockets in use"
+              }
+            >
               {state().message ? <p>{state().message}</p> : null}
-            </section>
+            </EmptyState>
           );
         }
         return (
-          <div {...styles.processesContent()}>
-            <div
-              class={
-                state().rows.length === 0
-                  ? styles.processSocketTableEmpty().class
-                  : styles.processSocketTable().class
-              }
+          <div {...layout.content()}>
+            <Table
               role="grid"
               aria-label="Process sockets in use"
+              style={{ "min-width": "540px" }}
             >
-              <div
-                class={`${styles.processHead().class} ${styles.processFirstColumn().class}`}
-                role="columnheader"
-              >
-                Kind
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Local
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Remote
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Listening
-              </div>
-              {state().rows.length === 0 ? (
-                <div {...styles.processSocketEmptyCell()}>
-                  <span>No sockets in use by PID {props.pid}</span>
-                  <span {...styles.span()}>
-                    Multi-process apps may keep sockets in a separate network
-                    service process.
-                  </span>
-                </div>
-              ) : (
-                state().rows.map((socket) => (
-                  <div
-                    {...styles.processRow()}
-                    role="row"
-                    title={socket.socketId}
-                  >
-                    <span
-                      class={`${`${styles.processCell().class} ${styles.mutedCell().class} `} ${styles.processFirstColumn().class}`}
-                    >
-                      {processSocketInUseKindLabel(socket.kind)}
-                    </span>
-                    <span {...styles.processCell()}>
-                      <span {...styles.processName()}>
-                        {socketEndpointLabel(socket.localEndpoint)}
-                      </span>
-                    </span>
-                    <span {...styles.processCell()}>
-                      <span {...styles.processName()}>
-                        {socketEndpointLabel(socket.remoteEndpoint)}
-                      </span>
-                    </span>
-                    <span
-                      class={`${styles.processCell().class} ${styles.mutedCell().class} `}
-                    >
-                      {socketListeningLabel(socket.listening)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-            <footer {...styles.processesFooter()}>
+              <thead>
+                <tr>
+                  <th scope="col" style={{ width: "108px" }}>
+                    Kind
+                  </th>
+                  <th scope="col">Local</th>
+                  <th scope="col">Remote</th>
+                  <th scope="col" style={{ width: "90px" }}>
+                    Listening
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {state().rows.length === 0 ? (
+                  <tr>
+                    <td colspan={4}>
+                      <div {...layout.emptyRow()}>
+                        <span>No sockets in use by PID {props.pid}</span>
+                        <span>
+                          Multi-process apps may keep sockets in a separate
+                          network service process.
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  state().rows.map((socket) => (
+                    <tr title={socket.socketId}>
+                      <td>{processSocketInUseKindLabel(socket.kind)}</td>
+                      <td>
+                        <span {...layout.name()}>
+                          {socketEndpointLabel(socket.localEndpoint)}
+                        </span>
+                      </td>
+                      <td>
+                        <span {...layout.name()}>
+                          {socketEndpointLabel(socket.remoteEndpoint)}
+                        </span>
+                      </td>
+                      <td>{socketListeningLabel(socket.listening)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </Table>
+            <footer {...layout.footer()}>
               {state().phase === "exited"
                 ? "Process exited"
                 : `${state().rows.length} ${state().rows.length === 1 ? "socket" : "sockets"}`}
@@ -1500,104 +1479,91 @@ function ProcessModulesView(props: ProcessModulesViewProps) {
       {(() => {
         if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Loader2 size={24} className={styles.loader2().class} />
-              <h2>Loading modules</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Spinner />}
+              title="Loading modules"
+            />
           );
         }
         if (state().phase === "unsupported" || state().phase === "error") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Activity size={28} />
-              <h2>
-                {state().phase === "unsupported"
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Activity size={28} />}
+              title={
+                state().phase === "unsupported"
                   ? "Modules unavailable"
-                  : "Failed to load modules"}
-              </h2>
+                  : "Failed to load modules"
+              }
+            >
               {state().message ? <p>{state().message}</p> : null}
-            </section>
+            </EmptyState>
           );
         }
         return (
-          <div {...styles.processesContent()}>
-            <div
-              {...styles.processModuleTable()}
+          <div {...layout.content()}>
+            <Table
+              interactive
               role="grid"
               aria-label="Process modules"
+              style={{ "min-width": "700px" }}
             >
-              <div
-                class={`${styles.processHead().class} ${styles.processFirstColumn().class}`}
-                role="columnheader"
-              >
-                Name
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Kind
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Base address
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Size
-              </div>
-              <div {...styles.processHead()} role="columnheader">
-                Path
-              </div>
-              {state().rows.length === 0 ? (
-                <div
-                  class={`${styles.processCell().class} ${styles.fullRow().class}`}
-                >
-                  No modules
-                </div>
-              ) : (
-                state().rows.map((module) => {
-                  const canOpen =
-                    module.path !== undefined && module.path.length > 0;
-                  return (
-                    <div
-                      class={`${styles.processRow().class} ${canOpen ? styles.interactiveRow().class : ""}`}
-                      role="row"
-                      title={module.path ?? module.name}
-                      onDblClick={
-                        canOpen
-                          ? () => props.onOpenModulePath(module)
-                          : undefined
-                      }
-                    >
-                      <span
-                        class={`${styles.processCell().class} ${styles.processFirstColumn().class}`}
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col" style={{ width: "122px" }}>
+                    Kind
+                  </th>
+                  <th scope="col" style={{ width: "145px" }}>
+                    Base address
+                  </th>
+                  <th scope="col" style={{ width: "90px" }}>
+                    Size
+                  </th>
+                  <th scope="col">Path</th>
+                </tr>
+              </thead>
+              <tbody>
+                {state().rows.length === 0 ? (
+                  <tr>
+                    <td colspan={5}>
+                      <div {...layout.emptyRow()}>No modules</div>
+                    </td>
+                  </tr>
+                ) : (
+                  state().rows.map((module) => {
+                    const canOpen =
+                      module.path !== undefined && module.path.length > 0;
+                    return (
+                      <tr
+                        title={module.path ?? module.name}
+                        {...rowAction(
+                          canOpen
+                            ? () => props.onOpenModulePath(module)
+                            : undefined,
+                        )}
                       >
-                        <span {...styles.processName()}>{module.name}</span>
-                      </span>
-                      <span
-                        class={`${styles.processCell().class} ${styles.mutedCell().class} `}
-                      >
-                        {processModuleKindLabel(module.kind)}
-                      </span>
-                      <span
-                        class={`${styles.processCell().class} ${styles.mutedCell().class} `}
-                      >
-                        {module.baseAddress ?? ""}
-                      </span>
-                      <span
-                        class={`${styles.processCell().class} ${styles.mutedCell().class} `}
-                      >
-                        {module.sizeBytes === undefined
-                          ? ""
-                          : formatBytes(module.sizeBytes)}
-                      </span>
-                      <span {...styles.processCell()}>
-                        <span {...styles.processName()}>
-                          {module.path ?? ""}
-                        </span>
-                      </span>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            <footer {...styles.processesFooter()}>
+                        <td>
+                          <span {...layout.name()}>{module.name}</span>
+                        </td>
+                        <td>{processModuleKindLabel(module.kind)}</td>
+                        <td>{module.baseAddress ?? ""}</td>
+                        <td>
+                          {module.sizeBytes === undefined
+                            ? ""
+                            : formatBytes(module.sizeBytes)}
+                        </td>
+                        <td>
+                          <span {...layout.name()}>{module.path ?? ""}</span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </Table>
+            <footer {...layout.footer()}>
               {state().phase === "exited"
                 ? "Process exited"
                 : `${state().rows.length} ${state().rows.length === 1 ? "module" : "modules"}`}
@@ -1617,39 +1583,53 @@ function ProcessResourceInUseDetail(props: ProcessResourceInUseDetailProps) {
     <>
       {(() => {
         return (
-          <div {...styles.processResourceDetailPanel()}>
-            <button
-              type="button"
-              {...styles.processResourceDetailCloseButton()}
+          <div {...styles.resourcePanel()}>
+            <Button
+              variant="ghost"
+              aria-label="Close resource detail"
+              class={styles.close().class}
               onClick={props.onClose}
               title="Close resource detail"
             >
               <X size={14} />
-            </button>
-            <PropertyList>
-              <ProcessDetailItem
-                label="Name"
-                value={props.resource.name ?? "Unknown"}
-              />
-              <ProcessDetailItem
-                label="Kind"
-                value={processResourceInUseKindLabel(props.resource.kind)}
-              />
-              <ProcessDetailItem
-                label="Access"
-                value={
-                  processResourceInUseAccessLabel(props.resource) || "Unknown"
-                }
-              />
-              <ProcessDetailItem
-                label="State"
-                value={props.resource.deleted ? "Deleted" : "Active"}
-              />
-              <ProcessDetailItem
-                label="Resource ID"
-                value={props.resource.resourceId}
-              />
-            </PropertyList>
+            </Button>
+            <DataList
+              items={[
+                {
+                  label: "Name",
+                  get value() {
+                    return props.resource.name ?? "Unknown";
+                  },
+                },
+                {
+                  label: "Kind",
+                  get value() {
+                    return processResourceInUseKindLabel(props.resource.kind);
+                  },
+                },
+                {
+                  label: "Access",
+                  get value() {
+                    return (
+                      processResourceInUseAccessLabel(props.resource) ||
+                      "Unknown"
+                    );
+                  },
+                },
+                {
+                  label: "State",
+                  get value() {
+                    return props.resource.deleted ? "Deleted" : "Active";
+                  },
+                },
+                {
+                  label: "Resource ID",
+                  get value() {
+                    return props.resource.resourceId;
+                  },
+                },
+              ]}
+            />
           </div>
         );
       })()}
@@ -1664,49 +1644,62 @@ function ProcessResourceUsageTable(props: ProcessResourceUsageTableProps) {
     <>
       {(() => {
         return (
-          <PropertyList>
-            <ProcessDetailItem
-              label="CPU"
-              note={`Accumulated CPU time ${formatDurationMs(props.usage.accumulatedCpuTimeMs)}`}
-              value={formatCpuUsagePercent(props.usage.cpuUsagePercent)}
-            />
-            <ProcessDetailItem
-              label="Memory"
-              note={`Virtual ${formatBytes(props.usage.virtualMemoryBytes)}`}
-              value={formatBytes(props.usage.memoryBytes)}
-            />
-            <ProcessDetailItem
-              label="IO read"
-              note={`Total ${formatBytes(props.usage.ioUsage.totalReadBytes)}`}
-              value={`${formatBytes(props.usage.ioUsage.readBytes)}/s`}
-            />
-            <ProcessDetailItem
-              label="IO written"
-              note={`Total ${formatBytes(props.usage.ioUsage.totalWrittenBytes)}`}
-              value={`${formatBytes(props.usage.ioUsage.writtenBytes)}/s`}
-            />
-          </PropertyList>
-        );
-      })()}
-    </>
-  );
-}
-interface ProcessDetailItemProps {
-  label: string;
-  note?: string;
-  value: string;
-}
-function ProcessDetailItem(props: ProcessDetailItemProps) {
-  return (
-    <>
-      {(() => {
-        return (
-          <PropertyListItem label={props.label}>
-            <PropertyValue>{props.value}</PropertyValue>
-            {props.note ? (
-              <span {...styles.processDetailNote()}>{props.note}</span>
-            ) : null}
-          </PropertyListItem>
+          <DataList
+            items={[
+              {
+                label: "CPU",
+                get value() {
+                  return (
+                    <>
+                      {formatCpuUsagePercent(props.usage.cpuUsagePercent)}
+                      <span
+                        {...styles.note()}
+                      >{`Accumulated CPU time ${formatDurationMs(props.usage.accumulatedCpuTimeMs)}`}</span>
+                    </>
+                  );
+                },
+              },
+              {
+                label: "Memory",
+                get value() {
+                  return (
+                    <>
+                      {formatBytes(props.usage.memoryBytes)}
+                      <span
+                        {...styles.note()}
+                      >{`Virtual ${formatBytes(props.usage.virtualMemoryBytes)}`}</span>
+                    </>
+                  );
+                },
+              },
+              {
+                label: "IO read",
+                get value() {
+                  return (
+                    <>
+                      {`${formatBytes(props.usage.ioUsage.readBytes)}/s`}
+                      <span
+                        {...styles.note()}
+                      >{`Total ${formatBytes(props.usage.ioUsage.totalReadBytes)}`}</span>
+                    </>
+                  );
+                },
+              },
+              {
+                label: "IO written",
+                get value() {
+                  return (
+                    <>
+                      {`${formatBytes(props.usage.ioUsage.writtenBytes)}/s`}
+                      <span
+                        {...styles.note()}
+                      >{`Total ${formatBytes(props.usage.ioUsage.totalWrittenBytes)}`}</span>
+                    </>
+                  );
+                },
+              },
+            ]}
+          />
         );
       })()}
     </>
@@ -2112,333 +2105,41 @@ function formatDurationSeconds(totalSeconds: number): string {
 }
 
 namespace styles {
-  export const interactiveRow = style({
-    cursor: "pointer !important",
+  export const note = style({
+    display: "block",
+    fontSize: "12px",
+    fontWeight: 400,
+    color: theme.textSecondary,
   });
-  export const monospaceCell = style({
-    color: "rgb(71 84 103 / 1)",
-    fontFamily:
-      'ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace',
-  });
-
-  export const mutedCell = style({
-    color: "rgb(102 112 133 / 1)",
-  });
-
-  export const fullRow = style({
-    gridColumn: "1/-1",
-  });
-
-  export const selectedRow = style({
-    backgroundColor: "rgb(238 244 255 / 1 ) !important",
-    selectors: {
-      "&:hover": {
-        backgroundColor: "rgb(231 240 255 / 1 ) !important",
-      },
-    },
-  });
-
-  export const processesTool = style({
-    height: "100%",
-    minHeight: "0",
-    width: "100%",
-    display: "flex",
-    flexDirection: "column",
-    overflow: "hidden",
-    backgroundColor: "rgb(255 255 255 / 1)",
-    color: "rgb(32 36 45 / 1)",
-  });
-  export const processesContent = style({
-    minHeight: "0",
-    minWidth: "0",
-    display: "flex",
-    flex: "1 1 0%",
-    flexDirection: "column",
-    overflow: "hidden",
-  });
-  export const emptyWorkspace = style({
-    display: "grid",
-    selectors: {
-      "& h2": {
-        margin: "0",
-        fontSize: "18px",
-        color: "rgb(48 54 66 / 1)",
-        letterSpacing: "0",
-      },
-      "& p": {
-        margin: "0",
-        maxWidth: "360px",
-        textAlign: "center",
-        lineHeight: 1.45,
-      },
-    },
-    height: "100%",
-    minHeight: "0",
-    width: "100%",
-    alignContent: "center",
-    justifyItems: "center",
-    gap: "10px",
-    backgroundColor: "rgb(255 255 255 / 1)",
-    color: "rgb(102 112 133 / 1)",
-  });
-  export const processTable = style({
-    gridTemplateColumns:
-      "minmax(72px,96px) minmax(72px,96px) minmax(180px,1fr) minmax(104px,132px)",
-    display: "grid",
-    gridAutoRows: "2rem",
-    minHeight: "0",
-    minWidth: "0",
-    flex: "1 1 0%",
-    overflow: "auto",
-    backgroundColor: "rgb(255 255 255 / 1)",
-    lineHeight: 1.6,
-  });
-  export const processTreeTable = style({
-    gridTemplateColumns:
-      "minmax(240px,1fr) minmax(72px,96px) minmax(72px,96px) minmax(104px,132px)",
-    display: "grid",
-    gridAutoRows: "2rem",
-    minHeight: "0",
-    minWidth: "0",
-    flex: "1 1 0%",
-    overflow: "auto",
-    backgroundColor: "rgb(255 255 255 / 1)",
-    lineHeight: 1.6,
-  });
-  export const processResourceTable = style({
-    gridTemplateColumns:
-      "minmax(180px,1fr) minmax(136px,168px) minmax(96px,120px) minmax(120px,168px)",
-    display: "grid",
-    gridAutoRows: "2rem",
-    minHeight: "0",
-    minWidth: "0",
-    flex: "1 1 0%",
-    overflow: "auto",
-    backgroundColor: "rgb(255 255 255 / 1)",
-    lineHeight: 1.6,
-  });
-  export const processSocketTable = style({
-    gridTemplateColumns:
-      "minmax(96px,120px) minmax(180px,1fr) minmax(180px,1fr) minmax(96px,120px)",
-    display: "grid",
-    gridAutoRows: "2rem",
-    minHeight: "0",
-    minWidth: "0",
-    flex: "1 1 0%",
-    overflow: "auto",
-    backgroundColor: "rgb(255 255 255 / 1)",
-    lineHeight: 1.6,
-  });
-  export const processSocketTableEmpty = style({
-    gridTemplateColumns:
-      "minmax(96px,120px) minmax(180px,1fr) minmax(180px,1fr) minmax(96px,120px)",
-    gridTemplateRows: "2rem minmax(0,1fr)",
-    display: "grid",
-    minHeight: "0",
-    minWidth: "0",
-    flex: "1 1 0%",
-    overflow: "auto",
-    backgroundColor: "rgb(255 255 255 / 1)",
-    lineHeight: 1.6,
-  });
-  export const processModuleTable = style({
-    gridTemplateColumns:
-      "minmax(180px,1fr) minmax(120px,148px) minmax(136px,168px) minmax(96px,120px) minmax(240px,2fr)",
-    display: "grid",
-    gridAutoRows: "2rem",
-    minHeight: "0",
-    minWidth: "0",
-    flex: "1 1 0%",
-    overflow: "auto",
-    backgroundColor: "rgb(255 255 255 / 1)",
-    lineHeight: 1.6,
-  });
-  export const processHead = style({
-    position: "sticky",
-    top: "0",
-    zIndex: 1,
-    boxSizing: "border-box",
-    height: "2rem",
-    display: "flex",
-    alignItems: "center",
-    borderBottomWidth: "1px",
-    borderBottomColor: "rgb(216 221 231 / 1)",
-    backgroundColor: "rgb(246 248 251 / 1)",
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    color: "rgb(102 112 133 / 1)",
-    fontWeight: 700,
-  });
-  export const processRow = style({
-    gridColumn: "1/-1",
-    gridTemplateColumns: "subgrid",
-    display: "grid",
-    boxSizing: "border-box",
-    height: "2rem",
-    minHeight: "2rem",
-    cursor: "default",
-    borderWidth: "0px",
-    borderBottomWidth: "1px",
-    borderBottomColor: "rgb(238 241 245 / 1)",
-    backgroundColor: "rgb(255 255 255 / 1)",
-    selectors: {
-      "&:hover": {
-        backgroundColor: "rgb(247 249 252 / 1)",
-      },
-    },
-  });
-  export const processCell = style({
-    minWidth: "0",
-    display: "flex",
-    alignItems: "center",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    color: "rgb(48 54 66 / 1)",
-  });
-  export const processFirstColumn = style({
-    paddingLeft: "1rem",
-  });
-  export const processName = style({
-    minWidth: "0",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  });
-  export const processSocketEmptyCell = style({
-    gridColumnStart: "1",
-    gridColumnEnd: "-1",
-    minHeight: "0",
-    minWidth: "0",
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: "0.25rem",
-    paddingLeft: "1rem",
-    paddingRight: "1rem",
-    paddingTop: "0.5rem",
-    paddingBottom: "0.5rem",
-    textAlign: "center",
-    color: "rgb(48 54 66 / 1)",
-  });
-  export const processesFooter = style({
-    height: "2rem",
-    minHeight: "2rem",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    borderTopWidth: "1px",
-    borderTopColor: "rgb(216 221 231 / 1)",
-    backgroundColor: "rgb(251 252 254 / 1)",
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    color: "rgb(102 112 133 / 1)",
-    lineHeight: 1.6,
-  });
-  export const processDetailScroll = style({
-    minHeight: "0",
-    flex: "1 1 0%",
-    overflow: "auto",
-  });
-  export const processDetailBody = style({
-    display: "grid",
-    minWidth: "0",
-    alignContent: "flex-start",
-    gap: "14px",
-    paddingLeft: "18px",
-    paddingRight: "18px",
-    paddingTop: "16px",
-    paddingBottom: "16px",
-  });
-  export const processDetailNote = style({
-    fontSize: "13px",
-    color: "rgb(102 112 133 / 1)",
-  });
-
   export const processDetailActions = style({
-    minWidth: "0",
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
-    justifyContent: "flex-start",
-    gap: "0.5rem",
+    gap: "6px",
   });
   export const processKillConfirm = style({
-    minWidth: "0",
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
-    gap: "0.5rem",
-    borderWidth: "1px",
-    borderColor: theme.dangerBorder,
-    borderRadius: "6px",
-    backgroundColor: theme.dangerSoft,
-    paddingLeft: "0.75rem",
-    paddingRight: "0.75rem",
-    paddingTop: "0.5rem",
-    paddingBottom: "0.5rem",
+    gap: "8px",
+    paddingBlock: "8px",
   });
   export const processKillMessage = style({
     marginRight: "auto",
-    fontSize: "1rem",
     color: theme.danger,
   });
-  export const processKillError = style({
-    fontSize: "1rem",
-    color: theme.danger,
-  });
-  export const processResourceDetailPanel = style({
+  export const resourcePanel = style({
     position: "relative",
     maxHeight: "40%",
     minHeight: "9rem",
     overflow: "auto",
-    borderTopWidth: "1px",
-    borderTopColor: "rgb(216 221 231 / 1)",
-    backgroundColor: "rgb(251 252 254 / 1)",
-    paddingLeft: "18px",
-    paddingRight: "3rem",
-    paddingTop: "16px",
-    paddingBottom: "16px",
+    borderTop: `1px solid ${theme.borderLight}`,
+    padding: "1rem 3rem 1rem 1rem",
+    userSelect: "text",
   });
-  export const processResourceDetailCloseButton = style({
-    fontFamily: "inherit",
+  export const close = style({
     position: "absolute",
-    right: "0.75rem",
-    top: "0.75rem",
-    display: "grid",
-    height: "1.6rem",
-    width: "1.6rem",
-    cursor: "pointer",
-    placeItems: "center",
-    borderWidth: "1px",
-    borderColor: "transparent",
-    borderRadius: "0.25rem",
-    backgroundColor: "transparent",
-    selectors: {
-      "&:hover": {
-        backgroundColor: "rgb(238 243 251 / 1)",
-        color: "rgb(52 64 84 / 1)",
-      },
-    },
-    padding: "0",
-    color: "rgb(102 112 133 / 1)",
-  });
-  export const breadcrumb = style({
-    flex: "0 0 auto",
-    borderBottomWidth: "1px",
-    borderBottomColor: "rgb(216 221 231 / 1)",
-    backgroundColor: "rgb(251 252 254 / 1)",
-    paddingLeft: "0.5rem",
-    paddingRight: "0.5rem",
-  });
-  export const loader2 = style({
-    animation: "spin 1s linear infinite",
-  });
-
-  export const span = style({
-    color: "rgb(100 116 139 / 1)",
+    right: "8px",
+    top: "8px",
   });
 }

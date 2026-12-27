@@ -1,6 +1,11 @@
-import { root, Toolbar } from "iu";
+import { Button, DataList, EmptyState, Spinner, Table, Toolbar } from "iu";
+import {
+  SystemTool,
+  rowAction,
+  styles as layout,
+} from "../daemon/system-layout.tsx";
 import { DaemonTrail, type DaemonPage } from "../daemon/trail.tsx";
-import { style, theme } from "../../../../zyzz.config.ts";
+import { style } from "../../../../zyzz.config.ts";
 import type {
   WindowDetail,
   WindowDetailEvent,
@@ -9,12 +14,7 @@ import type {
 import { createSignal, createMemo, createEffect } from "solid-js";
 
 import { useBunja } from "bunja/solid";
-import {
-  AppWindow,
-  HardDrive,
-  KeyRound,
-  Loader2,
-} from "../../../../solid/icons.tsx";
+import { AppWindow, HardDrive, KeyRound } from "../../../../solid/icons.tsx";
 import { recoveryOf, type ConnectionState } from "../../../../state/types.ts";
 import {
   subscribeRpc,
@@ -31,14 +31,7 @@ import { machineModalBunja } from "../../../../state/machine-modal.ts";
 import { machineBunja } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { workbenchTabBunja } from "../../../../state/workbench.ts";
-import { Button } from "../../../ui/button.tsx";
-import { Breadcrumb } from "../../../ui/breadcrumb.tsx";
 import { ProcessIcon, useProcessIcons } from "../process-icons.tsx";
-import {
-  PropertyList,
-  PropertyListItem,
-  PropertyValue,
-} from "../../../ui/property-list.tsx";
 interface WindowsState {
   message?: string;
   phase: "idle" | "loading" | "stale" | "ready" | "error" | "unavailable";
@@ -91,36 +84,40 @@ export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
       {(() => {
         if (!machine()) {
           return (
-            <section {...styles.windowsTool()}>
+            <SystemTool>
               {props.onOpenDaemon ? breadcrumb() : null}
-              <section {...styles.emptyWorkspace()}>
-                <HardDrive size={28} />
-                <h2>Machine unavailable</h2>
-              </section>
-            </section>
+              <EmptyState
+                class={layout.empty().class}
+                icon={<HardDrive size={28} />}
+                title="Machine unavailable"
+              />
+            </SystemTool>
           );
         }
         if (!isPaired()) {
           return (
-            <section {...styles.windowsTool()}>
+            <SystemTool>
               {props.onOpenDaemon ? breadcrumb() : null}
-              <section {...styles.emptyWorkspace()}>
-                <KeyRound size={28} />
-                <h2>Pairing required</h2>
-                <Button
-                  onClick={() =>
-                    machineModal().openPairMachineModal(machine()!.id)
-                  }
-                >
-                  <KeyRound size={16} />
-                  Pair
-                </Button>
-              </section>
-            </section>
+              <EmptyState
+                class={layout.empty().class}
+                icon={<KeyRound size={28} />}
+                title="Pairing required"
+                actions={
+                  <Button
+                    onClick={() =>
+                      machineModal().openPairMachineModal(machine()!.id)
+                    }
+                  >
+                    <KeyRound size={16} />
+                    Pair
+                  </Button>
+                }
+              />
+            </SystemTool>
           );
         }
         return (
-          <section {...styles.windowsTool()}>
+          <SystemTool>
             {breadcrumb()}
             {selectedWindowId() === undefined ? (
               <WindowListView
@@ -158,7 +155,7 @@ export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
                 windowId={selectedWindowId()!}
               />
             )}
-          </section>
+          </SystemTool>
         );
       })()}
     </>
@@ -173,7 +170,7 @@ function WindowsBreadcrumb(props: WindowsBreadcrumbProps) {
   return (
     <>
       {(() => {
-        const items: (DaemonPage & { muted?: boolean })[] = [];
+        const items: DaemonPage[] = [];
         if (props.onOpenDaemon)
           items.push({ label: "Daemon", onClick: props.onOpenDaemon });
         items.push({
@@ -183,22 +180,11 @@ function WindowsBreadcrumb(props: WindowsBreadcrumbProps) {
         });
         if (props.selectedWindowId !== undefined)
           items.push({ label: "Details" });
-        else if (!props.onOpenDaemon)
-          items.push({ label: "Overview", muted: true });
-        if (props.onOpenDaemon)
-          return (
-            <div class={root}>
-              <Toolbar label="Daemon">
-                <DaemonTrail label="Window location" items={items} />
-              </Toolbar>
-            </div>
-          );
+        else if (!props.onOpenDaemon) items.push({ label: "Overview" });
         return (
-          <Breadcrumb
-            ariaLabel="Window location"
-            className={styles.breadcrumb().class}
-            items={items}
-          />
+          <Toolbar label="Daemon">
+            <DaemonTrail label="Window location" items={items} />
+          </Toolbar>
         );
       })()}
     </>
@@ -312,79 +298,77 @@ function WindowListView(props: WindowListViewProps) {
       {(() => {
         if (state().phase === "loading" || state().phase === "idle") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Loader2 size={24} className={styles.loader2().class} />
-              <h2>Loading windows</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Spinner />}
+              title="Loading windows"
+            />
           );
         }
         if (state().phase === "unavailable" || state().phase === "error") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <AppWindow size={28} />
-              <h2>
-                {state().phase === "unavailable"
+            <EmptyState
+              class={layout.empty().class}
+              icon={<AppWindow size={28} />}
+              title={
+                state().phase === "unavailable"
                   ? "Windows unavailable"
-                  : "Failed to load windows"}
-              </h2>
+                  : "Failed to load windows"
+              }
+            >
               {state().message ? <p>{state().message}</p> : null}
-            </section>
+            </EmptyState>
           );
         }
         return (
-          <div {...styles.windowsContent()}>
-            <div {...styles.windowTable()} role="grid" aria-label="Windows">
-              <div
-                class={`${styles.windowHead().class} ${styles.windowFirstColumn().class}`}
-                role="columnheader"
-              >
-                Title
-              </div>
-              <div {...styles.windowHead()} role="columnheader">
-                PID
-              </div>
-              <div {...styles.windowHead()} role="columnheader">
-                State
-              </div>
-              {state().rows.length === 0 ? (
-                <div
-                  class={`${styles.windowCell().class} ${styles.fullRow().class}`}
-                >
-                  No windows
-                </div>
-              ) : (
-                state().rows.map((window) => (
-                  <div
-                    class={`${styles.windowRow().class} ${styles.interactiveRow().class}`}
-                    role="row"
-                    onDblClick={() =>
-                      state().phase === "ready" && props.onOpenWindow(window)
-                    }
-                  >
-                    <span
-                      class={`${styles.windowCell().class} ${styles.windowFirstColumn().class}`}
-                      title={windowTitle(window)}
+          <div {...layout.content()}>
+            <Table
+              interactive
+              role="grid"
+              aria-label="Windows"
+              style={{ "min-width": "340px" }}
+            >
+              <thead>
+                <tr>
+                  <th scope="col">Title</th>
+                  <th scope="col" style={{ width: "78px" }}>
+                    PID
+                  </th>
+                  <th scope="col" style={{ width: "86px" }}>
+                    State
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {state().rows.length === 0 ? (
+                  <tr>
+                    <td colspan={3}>
+                      <div {...layout.emptyRow()}>No windows</div>
+                    </td>
+                  </tr>
+                ) : (
+                  state().rows.map((window) => (
+                    <tr
+                      {...rowAction(
+                        () =>
+                          state().phase === "ready" &&
+                          props.onOpenWindow(window),
+                      )}
                     >
-                      <span {...styles.windowTitle()}>
-                        <ProcessIcon icons={icons} pid={window.processId} />
-                        {windowTitle(window)}
-                      </span>
-                    </span>
-                    <span
-                      class={`${styles.windowCell().class} ${styles.monospaceCell().class} `}
-                    >
-                      {window.processId ?? ""}
-                    </span>
-                    <span
-                      class={`${styles.windowCell().class} ${styles.mutedCell().class} `}
-                    >
-                      {window.focused ? "Focused" : ""}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-            <footer {...styles.windowsFooter()}>
+                      <td title={windowTitle(window)}>
+                        <span {...layout.name()}>
+                          <ProcessIcon icons={icons} pid={window.processId} />
+                          {windowTitle(window)}
+                        </span>
+                      </td>
+                      <td>{window.processId ?? ""}</td>
+                      <td>{window.focused ? "Focused" : ""}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </Table>
+            <footer {...layout.footer()}>
               {state().phase === "stale"
                 ? "Reconnecting · Last snapshot · "
                 : ""}
@@ -493,40 +477,44 @@ function WindowDetailView(props: WindowDetailViewProps) {
       {(() => {
         if (state().phase === "loading" || state().phase === "idle") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <Loader2 size={24} className={styles.loader2().class} />
-              <h2>Loading window</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<Spinner />}
+              title="Loading window"
+            />
           );
         }
         if (state().phase === "unavailable" || state().phase === "error") {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <AppWindow size={28} />
-              <h2>
-                {state().phase === "unavailable"
+            <EmptyState
+              class={layout.empty().class}
+              icon={<AppWindow size={28} />}
+              title={
+                state().phase === "unavailable"
                   ? "Window detail unavailable"
-                  : "Failed to load window"}
-              </h2>
+                  : "Failed to load window"
+              }
+            >
               {state().message ? <p>{state().message}</p> : null}
-            </section>
+            </EmptyState>
           );
         }
         if (!state().detail) {
           return (
-            <section {...styles.emptyWorkspace()}>
-              <AppWindow size={28} />
-              <h2>No window detail</h2>
-            </section>
+            <EmptyState
+              class={layout.empty().class}
+              icon={<AppWindow size={28} />}
+              title="No window detail"
+            />
           );
         }
         return (
-          <div {...styles.windowsContent()}>
+          <div {...layout.content()}>
             <WindowDetailSummary
               detail={state().detail!}
               onOpenProcess={props.onOpenProcess}
             />
-            <footer {...styles.windowsFooter()}>
+            <footer {...layout.footer()}>
               {state().detail!.info.windowId}
             </footer>
           </div>
@@ -545,112 +533,101 @@ function WindowDetailSummary(props: WindowDetailSummaryProps) {
     <>
       {(() => {
         return (
-          <div {...styles.windowDetailScroll()}>
-            <div {...styles.windowDetailBody()}>
-              <PropertyList>
-                <WindowDetailItem
-                  label="Title"
-                  value={_value().info.title?.trim() || "Unknown"}
-                />
-                <WindowDetailItem
-                  label="Window ID"
-                  value={_value().info.windowId}
-                />
-                <WindowProcessIdItem
-                  processId={_value().info.processId}
-                  onOpenProcess={props.onOpenProcess}
-                />
-                <WindowDetailItem
-                  label="Focused"
-                  value={booleanLabel(_value().info.focused)}
-                />
-              </PropertyList>
-              <PropertyList>
-                <WindowDetailItem
-                  label="Visible"
-                  value={booleanLabel(_value().state.visible)}
-                />
-                <WindowDetailItem
-                  label="Minimized"
-                  value={booleanLabel(_value().state.minimized)}
-                />
-                <WindowDetailItem
-                  label="Maximized"
-                  value={booleanLabel(_value().state.maximized)}
-                />
-              </PropertyList>
-              <PropertyList>
-                <WindowDetailItem
-                  label="X"
-                  value={formatBoundsNumber(_value().bounds?.x)}
-                />
-                <WindowDetailItem
-                  label="Y"
-                  value={formatBoundsNumber(_value().bounds?.y)}
-                />
-                <WindowDetailItem
-                  label="Width"
-                  value={formatBoundsNumber(_value().bounds?.width)}
-                />
-                <WindowDetailItem
-                  label="Height"
-                  value={formatBoundsNumber(_value().bounds?.height)}
-                />
-              </PropertyList>
+          <div {...layout.scroll()}>
+            <div {...layout.body()}>
+              <DataList
+                items={[
+                  {
+                    label: "Title",
+                    get value() {
+                      return _value().info.title?.trim() || "Unknown";
+                    },
+                  },
+                  {
+                    label: "Window ID",
+                    get value() {
+                      return _value().info.windowId;
+                    },
+                  },
+                  {
+                    label: "PID",
+                    get value() {
+                      const pid = _value().info.processId;
+                      return pid === undefined ? (
+                        "Unknown"
+                      ) : (
+                        <span {...styles.inlineAction()}>
+                          {pid}
+                          <Button
+                            onClick={() => props.onOpenProcess(pid)}
+                            title={`Open process ${pid}`}
+                          >
+                            Open
+                          </Button>
+                        </span>
+                      );
+                    },
+                  },
+                  {
+                    label: "Focused",
+                    get value() {
+                      return booleanLabel(_value().info.focused);
+                    },
+                  },
+                ]}
+              />
+              <DataList
+                items={[
+                  {
+                    label: "Visible",
+                    get value() {
+                      return booleanLabel(_value().state.visible);
+                    },
+                  },
+                  {
+                    label: "Minimized",
+                    get value() {
+                      return booleanLabel(_value().state.minimized);
+                    },
+                  },
+                  {
+                    label: "Maximized",
+                    get value() {
+                      return booleanLabel(_value().state.maximized);
+                    },
+                  },
+                ]}
+              />
+              <DataList
+                items={[
+                  {
+                    label: "X",
+                    get value() {
+                      return formatBoundsNumber(_value().bounds?.x);
+                    },
+                  },
+                  {
+                    label: "Y",
+                    get value() {
+                      return formatBoundsNumber(_value().bounds?.y);
+                    },
+                  },
+                  {
+                    label: "Width",
+                    get value() {
+                      return formatBoundsNumber(_value().bounds?.width);
+                    },
+                  },
+                  {
+                    label: "Height",
+                    get value() {
+                      return formatBoundsNumber(_value().bounds?.height);
+                    },
+                  },
+                ]}
+              />
             </div>
           </div>
-        );
-      })()}
-    </>
-  );
-}
-interface WindowProcessIdItemProps {
-  onOpenProcess: (pid: number) => void;
-  processId?: number;
-}
-function WindowProcessIdItem(props: WindowProcessIdItemProps) {
-  return (
-    <>
-      {(() => {
-        return (
-          <PropertyListItem label="PID">
-            {props.processId === undefined ? (
-              <PropertyValue>Unknown</PropertyValue>
-            ) : (
-              <span {...styles.windowDetailInlineAction()}>
-                <PropertyValue>{props.processId}</PropertyValue>
-                <button
-                  type="button"
-                  {...styles.windowDetailOpenButton()}
-                  onClick={() => props.onOpenProcess(props.processId!)}
-                  title={`Open process ${props.processId}`}
-                >
-                  Open
-                </button>
-              </span>
-            )}
-          </PropertyListItem>
-        );
-      })()}
-    </>
-  );
-}
-interface WindowDetailItemProps {
-  label: string;
-  note?: string;
-  value: string;
-}
-function WindowDetailItem(props: WindowDetailItemProps) {
-  return (
-    <>
-      {(() => {
-        return (
-          <PropertyListItem label={props.label}>
-            <PropertyValue>{props.value}</PropertyValue>
-            {props.note ? (
-              <span {...styles.windowDetailNote()}>{props.note}</span>
-            ) : null}
-          </PropertyListItem>
         );
       })()}
     </>
@@ -757,202 +734,9 @@ function formatBoundsNumber(value: number | undefined): string {
 }
 
 namespace styles {
-  export const monospaceCell = style({
-    color: theme.textSecondary,
-    fontFamily:
-      'ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono","Courier New",monospace',
-  });
-  export const mutedCell = style({
-    color: theme.textTertiary,
-  });
-  export const fullRow = style({
-    gridColumn: "1/-1",
-  });
-
-  export const interactiveRow = style({
-    cursor: "pointer !important",
-  });
-
-  export const windowsTool = style({
-    height: "100%",
-    minHeight: "0",
-    width: "100%",
-    display: "flex",
-    flexDirection: "column",
-    overflow: "hidden",
-    backgroundColor: theme.bgPrimary,
-    color: theme.textPrimary,
-  });
-  export const windowsContent = style({
-    minHeight: "0",
-    minWidth: "0",
-    display: "flex",
-    flex: "1 1 0%",
-    flexDirection: "column",
-    overflow: "hidden",
-  });
-  export const emptyWorkspace = style({
-    display: "grid",
-    selectors: {
-      "& h2": {
-        margin: "0",
-        fontSize: "18px",
-        color: theme.textPrimary,
-        letterSpacing: "0",
-      },
-      "& p": {
-        margin: "0",
-        maxWidth: "360px",
-        textAlign: "center",
-        lineHeight: 1.45,
-      },
-    },
-    height: "100%",
-    minHeight: "0",
-    width: "100%",
-    alignContent: "center",
-    justifyItems: "center",
-    gap: "10px",
-    backgroundColor: theme.bgPrimary,
-    color: theme.textTertiary,
-  });
-  export const windowTable = style({
-    gridTemplateColumns:
-      "minmax(240px,1fr) minmax(80px,112px) minmax(96px,120px)",
-    display: "grid",
-    gridAutoRows: "2rem",
-    minHeight: "0",
-    minWidth: "0",
-    flex: "1 1 0%",
-    overflow: "auto",
-    backgroundColor: theme.bgPrimary,
-    lineHeight: 1.6,
-  });
-  export const windowHead = style({
-    position: "sticky",
-    top: "0",
-    zIndex: 1,
-    boxSizing: "border-box",
-    height: "2rem",
-    display: "flex",
-    alignItems: "center",
-    borderBottomWidth: "1px",
-    borderBottomColor: theme.borderLight,
-    backgroundColor: theme.bgSecondary,
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    color: theme.textTertiary,
-    fontWeight: 600,
-  });
-  export const windowRow = style({
-    gridColumn: "1/-1",
-    gridTemplateColumns: "subgrid",
-    display: "grid",
-    boxSizing: "border-box",
-    height: "2rem",
-    minHeight: "2rem",
-    cursor: "default",
-    borderWidth: "0px",
-    borderBottomWidth: "1px",
-    borderBottomColor: theme.borderSubtle,
-    backgroundColor: theme.bgPrimary,
-    selectors: {
-      "&:hover": {
-        backgroundColor: theme.bgHover,
-      },
-    },
-  });
-  export const windowCell = style({
-    minWidth: "0",
-    display: "flex",
-    alignItems: "center",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    color: theme.textPrimary,
-  });
-  export const windowFirstColumn = style({
-    paddingLeft: "1rem",
-  });
-  export const windowTitle = style({
-    minWidth: "0",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-  });
-  export const windowsFooter = style({
-    height: "2rem",
-    minHeight: "2rem",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    borderTopWidth: "1px",
-    borderTopColor: theme.borderLight,
-    backgroundColor: theme.bgSecondary,
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    color: theme.textTertiary,
-    lineHeight: 1.6,
-  });
-  export const windowDetailScroll = style({
-    minHeight: "0",
-    flex: "1 1 0%",
-    overflow: "auto",
-  });
-  export const windowDetailBody = style({
-    display: "grid",
-    minWidth: "0",
-    alignContent: "flex-start",
-    gap: "14px",
-    paddingLeft: "18px",
-    paddingRight: "18px",
-    paddingTop: "16px",
-    paddingBottom: "16px",
-  });
-  export const windowDetailNote = style({
-    fontSize: "13px",
-    color: theme.textTertiary,
-  });
-  export const windowDetailInlineAction = style({
-    maxWidth: "100%",
-    minWidth: "0",
+  export const inlineAction = style({
     display: "inline-flex",
-    flexWrap: "wrap",
     alignItems: "center",
-    gap: "0.5rem",
-  });
-  export const windowDetailOpenButton = style({
-    fontFamily: "inherit",
-    height: "1.6rem",
-    display: "inline-flex",
-    cursor: "pointer",
-    alignItems: "center",
-    borderWidth: "1px",
-    borderColor: theme.borderLight,
-    selectors: {
-      "&:hover": {
-        borderColor: theme.borderMedium,
-        backgroundColor: theme.bgHover,
-      },
-    },
-    borderRadius: "0.25rem",
-    backgroundColor: theme.bgPrimary,
-    paddingLeft: "0.5rem",
-    paddingRight: "0.5rem",
-    color: theme.textSecondary,
-  });
-
-  export const breadcrumb = style({
-    flex: "0 0 auto",
-    borderBottomWidth: "1px",
-    borderBottomColor: "rgb(216 221 231 / 1)",
-    backgroundColor: "rgb(251 252 254 / 1)",
-    paddingLeft: "0.5rem",
-    paddingRight: "0.5rem",
-  });
-  export const loader2 = style({
-    animation: "spin 1s linear infinite",
+    gap: "8px",
   });
 }
