@@ -6,35 +6,36 @@ import {
   updatePhaseLabel,
 } from "../../../../state/daemon-updates.ts";
 import { UpdatePhase } from "../../../../protocol/generated/rpc.ts";
-import { Button } from "../../../ui/button.tsx";
+import { Alert, Button } from "iu";
 import { legacyDaemonUpgradeBunja } from "../../../../state/legacy-daemon-upgrade.ts";
-
-import { PropertyListItem, PropertyValue } from "../../../ui/property-list.tsx";
 
 export function DaemonVersionRow(props: {
   version: string;
   recovering?: boolean;
 }) {
   return (
-    <PropertyListItem label="Daemon version">
-      <PropertyValue>{props.version}</PropertyValue>
-      {props.recovering ? (
-        <span>Update status will refresh when reconnected.</span>
-      ) : (
-        <DaemonUpdateSection />
-      )}
-    </PropertyListItem>
+    <div {...styles.version()}>
+      <dt>Daemon version</dt>
+      <dd>
+        <code>{props.version}</code>
+        {props.recovering ? (
+          <span>Update status will refresh when reconnected.</span>
+        ) : (
+          <DaemonUpdateSection version={props.version} />
+        )}
+      </dd>
+    </div>
   );
 }
 
-export function DaemonUpdateSection() {
+function DaemonUpdateSection(props: { version: string }) {
   const legacy = useBunja(legacyDaemonUpgradeBunja);
   return (
     <>
       {legacy().supported() ? (
         <LegacyUpgradeSection />
       ) : (
-        <StreamingUpdateSection />
+        <StreamingUpdateSection version={props.version} />
       )}
     </>
   );
@@ -67,7 +68,9 @@ export function LegacyUpgradeSection() {
           <div>Update target: {status()!.targetVersion}</div>
         ) : null}
         {status()?.reason ? <p {...styles.p()}>{status()!.reason}</p> : null}
-        {upgrade().message() ? <p role="alert">{upgrade().message()}</p> : null}
+        {upgrade().message() ? (
+          <Alert urgent>{upgrade().message()}</Alert>
+        ) : null}
         <div {...styles.div3()}>
           <Button
             disabled={upgrade().busy()}
@@ -108,6 +111,7 @@ export function LegacyUpgradeSection() {
             <div {...styles.div5()}>
               <Button onClick={() => setConfirmation(undefined)}>Cancel</Button>
               <Button
+                variant="primary"
                 disabled={
                   upgrade().busy() ||
                   !upgrade().verified() ||
@@ -129,7 +133,7 @@ export function LegacyUpgradeSection() {
   );
 }
 
-function StreamingUpdateSection() {
+function StreamingUpdateSection(props: { version: string }) {
   const updates = useBunja(daemonUpdatesBunja);
   const status = () => updates().status();
   const message = () => updates().message();
@@ -158,14 +162,15 @@ function StreamingUpdateSection() {
               ? updatePhaseLabel(status()!.phase)
               : "Loading update status…"}
         </div>
-        {status()?.currentVersion ? (
+        {status()?.currentVersion &&
+        status()?.currentVersion !== props.version ? (
           <div>Installed: {status()!.currentVersion}</div>
         ) : null}
         {status()?.targetVersion ? (
           <div>Update target: {status()!.targetVersion}</div>
         ) : null}
         {status()?.reason ? <p {...styles.p()}>{status()!.reason}</p> : null}
-        {message() ? <p role="alert">{message()}</p> : null}
+        {supported() && message() ? <Alert urgent>{message()}</Alert> : null}
         {supported() && status()?.phase !== UpdatePhase.Unavailable ? (
           <div {...styles.div3()}>
             <Button disabled={working()} onClick={() => void updates().check()}>
@@ -198,6 +203,7 @@ function StreamingUpdateSection() {
                 Cancel
               </Button>
               <Button
+                variant="primary"
                 disabled={busy() || !supported() || !status()?.canInstall}
                 onClick={() => {
                   setConfirmedToken(undefined);
@@ -215,6 +221,13 @@ function StreamingUpdateSection() {
 }
 
 namespace styles {
+  export const version = style({
+    selectors: {
+      "&&": { alignItems: "baseline" },
+      "& > dd": { display: "grid", gap: "4px", minWidth: 0, fontWeight: 400 },
+      "& > dd > code": { fontWeight: 600 },
+    },
+  });
   export const section = style({
     width: "100%",
     minWidth: "0",

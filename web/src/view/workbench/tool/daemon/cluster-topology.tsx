@@ -19,7 +19,7 @@ import {
   Unlink,
 } from "../../../../solid/icons.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
-import { IconButton } from "../../../ui/icon-button.tsx";
+import { Button } from "iu";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
 
 interface ClusterTopologyProps {
@@ -130,30 +130,26 @@ export function ClusterTopology(props: ClusterTopologyProps) {
                     : "Transfer primary before leaving"
                 }
               >
-                <IconButton
-                  tone="danger"
-                  variant="soft"
-                  className={styles.iconButton().class}
+                <Button
+                  variant="danger"
                   aria-label="Leave cluster"
                   disabled={leaveBlocked()}
                   onClick={props.onLeave}
                 >
                   <Unlink size={16} aria-hidden="true" />
-                </IconButton>
+                </Button>
               </span>
             ) : null}
             {transfer() ? (
-              <IconButton
-                tone="danger"
-                variant="soft"
-                className={styles.iconButton().class}
+              <Button
+                variant="danger"
                 aria-label={transfer()!}
                 title={transfer()}
                 disabled={props.busy}
                 onClick={() => props.onTransfer(node.admissionId)}
               >
                 <ArrowUp size={16} aria-hidden="true" />
-              </IconButton>
+              </Button>
             ) : null}
           </div>
         ) : null}
@@ -169,16 +165,15 @@ export function ClusterTopology(props: ClusterTopologyProps) {
           <span>
             {nodes().length} {nodes().length === 1 ? "daemon" : "daemons"}
           </span>
-          <IconButton
+          <Button
             variant="ghost"
-            className={styles.iconButton().class}
             aria-label="Refresh cluster status"
             title="Refresh cluster status"
             disabled={props.busy || props.health === "checking"}
             onClick={props.onRefresh}
           >
             <RefreshCw size={16} aria-hidden="true" />
-          </IconButton>
+          </Button>
         </div>
       </figcaption>
       {primary() ? renderNode(primary()!, "Primary") : null}
@@ -244,7 +239,6 @@ namespace styles {
     alignItems: "center",
     gap: "6px",
   });
-  export const iconButton = style({ borderRadius: theme.radiusSm });
   export const nodeActions = style({
     alignSelf: "flex-start",
     marginLeft: "auto",

@@ -52,19 +52,6 @@
   --rieul-text-tertiary: #334155;
 }
 
-.app-shell[data-workspace-wallpaper] .daemon-overview-properties {
-  background-color: var(--workspace-card);
-}
-
-.app-shell[data-workspace-wallpaper] .daemon-overview-properties > div,
-.app-shell[data-workspace-wallpaper] .daemon-overview-properties > div > dd {
-  background-color: transparent;
-}
-
-.app-shell[data-workspace-wallpaper] .daemon-overview-properties > div > dt {
-  background-color: rgb(24 41 58 / 0.025);
-}
-
 /* Keep live Screen, Terminal and Execute openings clear through both glass layers. */
 .app-shell:has(> .app-glass[style*="--workspace-clear-scenes"])
   > [data-content],

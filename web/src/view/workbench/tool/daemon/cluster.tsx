@@ -30,7 +30,7 @@ import {
   cancelJoin,
   transferPrimary,
 } from "../../../../cluster/manage.ts";
-import { Button } from "../../../ui/button.tsx";
+import { Alert, Button, root, Select } from "iu";
 import { ModalDialog } from "../../../ui/dialog.tsx";
 import { ClusterTopology } from "./cluster-topology.tsx";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
@@ -316,16 +316,16 @@ export function ClusterSection() {
       {!topology() || status().message !== "Cluster access is ready." ? (
         <p role="status">{status().message}</p>
       ) : null}
-      {error() ? <p role="alert">{error()}</p> : null}
+      {error() ? <Alert urgent>{error()}</Alert> : null}
       {supported() ? (
         <>
           {status().issues?.map((issue) => (
-            <p role="alert" {...styles.identifier()}>
+            <Alert urgent class={styles.identifier().class}>
               Unresolved cancellation for approval {hex(issue.grantId)}.{" "}
               {issue.requiresActiveMember
                 ? "An active member must revoke it; the removed issuer cannot finish cancellation automatically."
                 : "Primary cancellation is pending."}
-            </p>
+            </Alert>
           ))}
           {topology() ? (
             <ClusterTopology
@@ -437,19 +437,19 @@ export function ClusterSection() {
                 </p>
               )}
               {confirmation() === "join" || confirmation() === "cancelJoin" ? (
-                <label>
-                  Cluster member{" "}
-                  <select
-                    aria-label="Cluster member"
-                    value={source()}
-                    onChange={(e) => setSource(e.currentTarget.value)}
-                  >
-                    <option value="">Choose a member</option>
-                    {candidates().map((m) => (
-                      <option value={m.id}>{m.name}</option>
-                    ))}
-                  </select>
-                </label>
+                <Select
+                  native
+                  label="Cluster member"
+                  value={source()}
+                  placeholder="Choose a member"
+                  options={candidates().map((m) => ({
+                    value: m.id,
+                    label: m.name,
+                  }))}
+                  onValueChange={(id) => {
+                    if (typeof id === "string") setSource(id);
+                  }}
+                />
               ) : null}
               <div {...styles.actions()}>
                 <Button
@@ -459,10 +459,10 @@ export function ClusterSection() {
                   Cancel
                 </Button>
                 <Button
-                  tone={
+                  variant={
                     confirmation() === "leave" || confirmation() === "transfer"
                       ? "danger"
-                      : "neutral"
+                      : "primary"
                   }
                   disabled={
                     busy() ||
@@ -500,7 +500,7 @@ function ConfirmationFrame(props: {
           title={props.title}
           closeDisabled={props.busy}
           showClose={false}
-          bodyClassName={styles.dialogBody().class}
+          bodyClassName={styles.dialogBody({ className: root }).class}
           onClose={props.onClose}
         >
           {props.children}

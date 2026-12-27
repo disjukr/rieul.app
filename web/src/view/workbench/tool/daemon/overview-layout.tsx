@@ -5,6 +5,8 @@ import { style, theme } from "../../../../zyzz.config.ts";
 const sectionGapPx = 20;
 
 export const daemonOverview = style({
+  width: "min(100%, 1000px)",
+  marginInline: "auto",
   minWidth: 0,
   display: "grid",
   gridTemplateColumns: "minmax(0, 1fr)",
@@ -15,23 +17,17 @@ export const daemonOverview = style({
     gridAutoRows: "1px",
     gridAutoFlow: "row dense",
     rowGap: "0",
-    columnGap: "24px",
+    columnGap: "clamp(30px, 5cqi, 64px)",
   },
 });
 
 export const daemonOverviewHeading = style({
   margin: 0,
   minWidth: 0,
-  fontSize: "1rem",
-  lineHeight: "1.5rem",
-  fontWeight: 800,
-  color: theme.textSecondary,
-});
-
-export const daemonOverviewCard = style({
-  backgroundColor: "var(--workspace-card, var(--rieul-bg-primary))",
-  border: `1px solid ${theme.borderLight}`,
-  borderRadius: "0.5rem",
+  fontSize: "14px",
+  lineHeight: "var(--iu-row-height)",
+  fontWeight: 640,
+  color: theme.textPrimary,
 });
 
 const entry = style({
@@ -52,17 +48,26 @@ export function DaemonOverviewEntry(props: {
   children: JSX.Element;
   fullWidth?: boolean;
 }) {
+  let frame = 0;
   const observer = new ResizeObserver(([measurement]) => {
     if (!measurement) return;
     const height =
       measurement.borderBoxSize[0]?.blockSize ??
       measurement.target.getBoundingClientRect().height;
-    (measurement.target as HTMLElement).style.setProperty(
-      "--daemon-section-rows",
-      String(Math.ceil(height) + sectionGapPx),
-    );
+    // Grid placement can change the width of another observed section.
+    // Apply spans together after this resize notification cycle.
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      (measurement.target as HTMLElement).style.setProperty(
+        "--daemon-section-rows",
+        String(Math.ceil(height) + sectionGapPx),
+      );
+    });
   });
-  onCleanup(() => observer.disconnect());
+  onCleanup(() => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+  });
   return (
     <div
       {...entry()}

@@ -1,4 +1,4 @@
-import { createMemo } from "solid-js";
+import { createMemo, createSignal } from "solid-js";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { procs } from "../../../../protocol/generated/rpc.ts";
 import {
@@ -6,11 +6,8 @@ import {
   type RpcCategoryId,
 } from "../../../../protocol/rpc-support.ts";
 import { ChevronRight } from "../../../../solid/icons.tsx";
-import { Button } from "../../../ui/button.tsx";
-import {
-  daemonOverviewCard,
-  daemonOverviewHeading,
-} from "./overview-layout.tsx";
+import { Button, Card, SearchField, StatusDot } from "iu";
+import { daemonOverviewHeading } from "./overview-layout.tsx";
 
 export function RpcSupportOverview(props: {
   supportedProcIds?: readonly number[];
@@ -27,7 +24,7 @@ export function RpcSupportOverview(props: {
   return (
     <section {...styles.section()} aria-label="RPC support">
       <h2 {...daemonOverviewHeading()}>RPC support</h2>
-      <div {...daemonOverviewCard()}>
+      <Card variant="glass">
         <div {...styles.overview()}>
           <RpcSupportDonut
             total={aggregate().total}
@@ -48,9 +45,7 @@ export function RpcSupportOverview(props: {
                 : "Out of the RPCs known to this client"}
             </span>
             <Button
-              size="sm"
-              variant="outline"
-              className={styles.detailsButton().class}
+              class={styles.detailsButton().class}
               onClick={props.onOpenDetails}
             >
               View RPC details
@@ -58,7 +53,7 @@ export function RpcSupportOverview(props: {
             </Button>
           </div>
         </div>
-      </div>
+      </Card>
     </section>
   );
 }
@@ -133,8 +128,9 @@ export function RpcSupportSection(props: {
           ) : null}
           <div {...styles.grid()}>
             {support().categories.map((category) => (
-              <article
-                {...styles.card()}
+              <Card
+                as="article"
+                variant="glass"
                 aria-label={`${category.label} RPC support`}
               >
                 <h3 {...styles.category()}>{category.label}</h3>
@@ -160,15 +156,14 @@ export function RpcSupportSection(props: {
                   </div>
                 </div>
                 <Button
-                  size="sm"
                   variant="ghost"
-                  className={styles.categoryLink().class}
+                  class={styles.categoryLink().class}
                   onClick={() => props.onOpenCategory(category.id)}
                 >
                   View {category.label} RPCs
                   <ChevronRight size={13} />
                 </Button>
-              </article>
+              </Card>
             ))}
           </div>
           {support().unknownIds.length > 0 ? (
@@ -207,6 +202,20 @@ function RpcSupportCategoryPage(props: {
   category: RpcSupportCategory;
   known: boolean;
 }) {
+  const [query, setQuery] = createSignal("");
+  const entries = createMemo(() => {
+    const term = query().trim().toLowerCase();
+    return props.category.entries.filter(({ name, id }) => {
+      const proc = procs[id];
+      return [
+        name,
+        String(id),
+        proc.requestType,
+        proc.responseType,
+        proc.errorType,
+      ].some((part) => part.toLowerCase().includes(term));
+    });
+  });
   return (
     <section
       {...styles.section()}
@@ -222,8 +231,15 @@ function RpcSupportCategoryPage(props: {
           RPC support information is not available yet.
         </p>
       )}
+      <SearchField
+        aria-label="Filter RPCs"
+        placeholder="Filter by name, ID or type"
+        value={query()}
+        onValueChange={setQuery}
+      />
+      {entries().length === 0 && <p role="status">No matching RPCs</p>}
       <ul {...styles.procedureList()}>
-        {props.category.entries.map((entry) => {
+        {entries().map((entry) => {
           const proc = procs[entry.id];
           const input =
             proc.stream === "client" || proc.stream === "bidi"
@@ -242,13 +258,24 @@ function RpcSupportCategoryPage(props: {
                 <h3>
                   <code>{entry.name}</code>
                 </h3>
-                <span {...styles.state()}>
-                  {entry.supported === undefined
-                    ? "Unknown"
-                    : entry.supported
-                      ? "Supported"
-                      : "Not supported"}
-                </span>
+                <StatusDot
+                  class={styles.state().class}
+                  showLabel
+                  tone={
+                    entry.supported === undefined
+                      ? "neutral"
+                      : entry.supported
+                        ? "success"
+                        : "warning"
+                  }
+                  label={
+                    entry.supported === undefined
+                      ? "Unknown"
+                      : entry.supported
+                        ? "Supported"
+                        : "Not supported"
+                  }
+                />
               </div>
               <div {...styles.procedureMeta()}>
                 <span>RPC {entry.id}</span>
@@ -292,15 +319,7 @@ namespace styles {
     gap: "12px",
     alignItems: "start",
   });
-  export const card = style({
-    minWidth: "0",
-    border: `1px solid ${theme.borderLight}`,
-    borderRadius: "12px",
-    backgroundColor: theme.bgPrimary,
-    overflow: "hidden",
-  });
   export const category = style({
-    padding: "16px 16px 0",
     fontSize: "15px",
     fontWeight: 750,
   });
@@ -308,7 +327,7 @@ namespace styles {
     display: "flex",
     alignItems: "center",
     gap: "12px",
-    padding: "12px 16px 16px",
+    paddingBlock: "6px",
   });
   export const donut = style({
     position: "relative",
@@ -338,7 +357,7 @@ namespace styles {
     marginTop: "4px",
   });
   export const categoryLink = style({
-    margin: "0 0.75rem 0.75rem",
+    width: "100%",
   });
   export const procedureList = style({
     display: "grid",
@@ -376,7 +395,7 @@ namespace styles {
     gap: "0.65rem",
     minWidth: "0",
     selectors: {
-      "& h3": { fontSize: "1rem", fontWeight: 700, margin: "0", minWidth: "0" },
+      "& h3": { fontSize: "13px", fontWeight: 600, margin: "0", minWidth: "0" },
     },
   });
   export const procedureMeta = style({
@@ -384,9 +403,10 @@ namespace styles {
     flexWrap: "wrap",
     columnGap: "0.5rem",
     color: theme.textSecondary,
-    fontSize: "0.8125rem",
+    fontSize: "12px",
   });
   export const signature = style({
+    fontSize: "12px",
     display: "block",
     minWidth: "0",
     padding: "0.35rem 0.5rem",
@@ -421,7 +441,7 @@ namespace styles {
     minWidth: "0",
   });
 
-  export const state = style({ flexShrink: 0, fontWeight: 650 });
+  export const state = style({ flexShrink: 0, fontSize: "12px" });
   export const unknown = style({
     marginTop: "16px",
     border: `1px solid ${theme.borderLight}`,

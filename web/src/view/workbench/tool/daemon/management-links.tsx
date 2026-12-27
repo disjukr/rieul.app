@@ -18,7 +18,7 @@ import { processesBunja } from "../../../../state/processes.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { workbenchTabBunja } from "../../../../state/workbench.ts";
 import { style, theme } from "../../../../zyzz.config.ts";
-import { Button } from "../../../ui/button.tsx";
+import { Card } from "iu";
 import { useProcessIcons } from "../process-icons.tsx";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
 
@@ -229,23 +229,24 @@ function ManagementSummary(
     return [...result].map(([src, label]) => ({ src, label }));
   });
   return (
-    <div {...styles.summary()}>
-      <Button
-        aria-label={props.label}
-        aria-describedby={countId}
-        className={styles.link().class}
-        onClick={props.onOpen}
-        variant="outline"
-      >
+    <Card
+      as="button"
+      variant="glass"
+      aria-label={props.label}
+      aria-describedby={countId}
+      class={styles.summary().class}
+      onClick={props.onOpen}
+    >
+      <span {...styles.link()}>
         <props.icon size={16} />
         <span>{props.label}</span>
         <ChevronRight size={14} />
-      </Button>
+      </span>
       <span id={countId} {...styles.count()}>
         {countLabel()}
       </span>
       {preview().length ? (
-        <div {...styles.icons()} aria-hidden="true">
+        <span {...styles.icons()} aria-hidden="true">
           <For each={preview()}>
             {(item) => (
               <img
@@ -256,9 +257,9 @@ function ManagementSummary(
               />
             )}
           </For>
-        </div>
+        </span>
       ) : null}
-    </div>
+    </Card>
   );
 }
 
@@ -274,28 +275,23 @@ namespace styles {
     minWidth: 0,
     alignContent: "start",
     gap: "0.5rem",
-    padding: "0.5rem",
-    backgroundColor: "var(--workspace-card, var(--rieul-bg-primary))",
-    borderColor: theme.borderLight,
-    borderWidth: "1px",
-    borderRadius: "0.5rem",
   });
   export const link = style({
-    justifyContent: "start",
-    color: theme.textControl,
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    fontWeight: 600,
     selectors: {
       "& svg:last-child": { marginLeft: "auto", color: theme.textTertiary },
     },
   });
   export const count = style({
-    paddingLeft: "0.5rem",
     color: theme.textSecondary,
-    fontSize: "0.875rem",
+    fontSize: "12px",
   });
   export const icons = style({
     display: "flex",
     flexWrap: "wrap",
-    paddingLeft: "0.5rem",
     gap: "0.4rem",
     alignItems: "center",
   });

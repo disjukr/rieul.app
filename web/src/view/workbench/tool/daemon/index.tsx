@@ -30,13 +30,11 @@ import { useBunja } from "bunja/solid";
 import { nowBunja } from "../../../../state/now.ts";
 import {
   AlertTriangle,
-  CheckCircle2,
   ChevronRight,
   Info,
   Loader2,
   SquareTerminal,
   Trash2,
-  WifiOff,
 } from "../../../../solid/icons.tsx";
 import {
   closeTerminalSession,
@@ -60,13 +58,8 @@ import {
 } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { workbenchTabBunja } from "../../../../state/workbench.ts";
-import { Button } from "../../../ui/button.tsx";
+import { Alert, Badge, Button, CopyButton, root, StatusDot, Toolbar } from "iu";
 import { Breadcrumb } from "../../../ui/breadcrumb.tsx";
-import {
-  PropertyList,
-  PropertyListItem,
-  PropertyValue,
-} from "../../../ui/property-list.tsx";
 
 interface ClientsState {
   clients: ClientInfo[];
@@ -417,8 +410,8 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
     <>
       {(() => {
         return (
-          <section {...styles.daemonTool()}>
-            <div {...styles.daemonHeader()}>
+          <section {...styles.daemonTool({ className: root })}>
+            <Toolbar label="Daemon">
               <DaemonBreadcrumb
                 clientsPageOpen={clientsPageOpen()}
                 rpcSupportPageOpen={rpcSupportPageOpen()}
@@ -433,21 +426,25 @@ export function DaemonTool(props: { managementLinks?: JSX.Element }) {
               (clientsPageOpen() || rpcSupportPageOpen()) ? null : (
                 <span
                   role={recovering() ? "status" : undefined}
-                  class={`${styles.statusPill().class} ${recovering() ? "recovering" : connection().phase}`}
+                  {...styles.connection()}
                 >
-                  {recovering() ? (
-                    <Loader2 size={13} />
-                  ) : connection().phase === "reachable" ? (
-                    <CheckCircle2 size={13} />
-                  ) : connection().phase === "offline" ? (
-                    <WifiOff size={13} />
-                  ) : (
-                    <Info size={13} />
-                  )}
-                  {connectionLabel()}
+                  <StatusDot
+                    showLabel
+                    label={connectionLabel()}
+                    pulse={recovering()}
+                    tone={
+                      recovering()
+                        ? "warning"
+                        : connection().phase === "reachable"
+                          ? "success"
+                          : connection().phase === "offline"
+                            ? "danger"
+                            : "neutral"
+                    }
+                  />
                 </span>
               )}
-            </div>
+            </Toolbar>
             <div
               {...styles.daemonContent()}
               inert={recovering()}
@@ -732,34 +729,42 @@ function DaemonInfoView(props: DaemonInfoViewProps) {
                 aria-label="Daemon information"
               >
                 <h2 {...daemonOverviewHeading()}>Daemon information</h2>
-                <PropertyList className="daemon-overview-properties">
+                <dl {...styles.facts()}>
                   <DaemonVersionRow
                     version={props.version}
                     recovering={props.recovering}
                   />
-                  <PropertyListItem label="Machine OS">
-                    <PropertyValue>{props.os}</PropertyValue>
-                  </PropertyListItem>
-                  <PropertyListItem label="Daemon instance ID">
-                    <PropertyValue>{props.instanceId}</PropertyValue>
-                    <span {...styles.summaryNote()}>
-                      Changes every time the daemon starts.
-                    </span>
-                  </PropertyListItem>
-                  <PropertyListItem label="Daemon time">
-                    <PropertyValue>
-                      {formatDaemonTimestamp(props.serverTimeMs)}
-                    </PropertyValue>
-                  </PropertyListItem>
-                  <PropertyListItem label="Daemon started">
-                    <PropertyValue>
-                      {formatDaemonTimestamp(props.startedAtMs)}
-                    </PropertyValue>
-                    <span {...styles.summaryNote()}>
-                      Uptime {formatDaemonUptime(props.uptimeSeconds)}
-                    </span>
-                  </PropertyListItem>
-                </PropertyList>
+                  <div>
+                    <dt>System</dt>
+                    <dd>{props.os}</dd>
+                  </div>
+                  <div>
+                    <dt>Instance</dt>
+                    <dd>
+                      <div {...styles.instance()}>
+                        <code>{props.instanceId}</code>
+                        <CopyButton
+                          variant="ghost"
+                          padding="fit"
+                          aria-label="Copy instance ID"
+                          text={props.instanceId}
+                        />
+                      </div>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Daemon time</dt>
+                    <dd>{formatDaemonTimestamp(props.serverTimeMs)}</dd>
+                  </div>
+                  <div>
+                    <dt>Started</dt>
+                    <dd>{formatDaemonTimestamp(props.startedAtMs)}</dd>
+                  </div>
+                  <div>
+                    <dt>Uptime</dt>
+                    <dd>{formatDaemonUptime(props.uptimeSeconds)}</dd>
+                  </div>
+                </dl>
               </section>
             </DaemonOverviewEntry>
 
@@ -861,7 +866,7 @@ function ClientsOverviewContent(props: ClientsOverviewContentProps) {
         }
         if (count() > inlineClientLimit) {
           return (
-            <Button size="sm" variant="outline" onClick={props.onOpenClients}>
+            <Button onClick={props.onOpenClients}>
               View all {count()} clients
               <ChevronRight size={13} />
             </Button>
@@ -874,19 +879,19 @@ function ClientsOverviewContent(props: ClientsOverviewContentProps) {
                 const row = () => rows().find((row) => row.id === id);
                 return (
                   <li>
-                    <button
-                      type="button"
-                      {...styles.clientOverviewRowButton()}
+                    <Button
+                      variant="ghost"
+                      class={styles.clientRow().class}
                       onClick={() => props.onOpenClient(id)}
                     >
                       <div {...styles.clientNameRow()}>
                         <strong>{row()?.label}</strong>
                         {row()?.current ? (
-                          <em {...styles.currentClientBadge()}>This client</em>
+                          <Badge tone="success">This client</Badge>
                         ) : null}
                       </div>
                       <span>{row()?.meta}</span>
-                    </button>
+                    </Button>
                   </li>
                 );
               }}
@@ -1013,12 +1018,12 @@ export function ClientsSection(props: ClientsSectionProps) {
             ) : null}
             <For each={cluster.issues()}>
               {(issue) => (
-                <p role="alert" {...styles.clientScopeIssue()}>
+                <Alert urgent class={styles.clientScopeIssue().class}>
                   Unresolved cancellation for approval {hex(issue.grantId)}.{" "}
                   {issue.requiresActiveMember
                     ? "An active member must revoke it; the removed issuer cannot finish cancellation automatically."
                     : "Primary cancellation is pending."}
-                </p>
+                </Alert>
               )}
             </For>
           </section>
@@ -1064,9 +1069,7 @@ function ClientAccessRow(props: ClientAccessRowProps) {
     <>
       <div {...styles.clientNameRow()}>
         <strong>{props.label}</strong>
-        {props.current ? (
-          <em {...styles.currentClientBadge()}>This client</em>
-        ) : null}
+        {props.current ? <Badge tone="success">This client</Badge> : null}
       </div>
       <div {...styles.clientAccessMetadata()} title={props.detail ?? props.id}>
         <span {...styles.clientAccessScope()}>
@@ -1082,22 +1085,20 @@ function ClientAccessRow(props: ClientAccessRowProps) {
       {(() => {
         return (
           <article {...styles.clientListItem()} aria-label={props.label}>
-            <button
-              type="button"
-              {...styles.clientButton()}
+            <Button
+              variant="ghost"
+              class={styles.clientRow().class}
               onClick={props.onOpen}
             >
               {rowContent()}
-            </button>
+            </Button>
             <Button
               aria-label={`Remove ${props.label}`}
-              className={styles.clientListRemoveButton().class}
+              class={styles.clientListRemoveButton().class}
               disabled={removePhase() === "removing"}
               onClick={() => setRemovePhase("confirming")}
-              size="icon"
               title="Remove client"
-              tone="danger"
-              variant="ghost"
+              variant="danger"
             >
               <Trash2 size={15} />
             </Button>
@@ -1112,7 +1113,6 @@ function ClientAccessRow(props: ClientAccessRowProps) {
                 <Button
                   disabled={removePhase() === "removing"}
                   onClick={() => setRemovePhase("idle")}
-                  size="sm"
                   variant="ghost"
                 >
                   Cancel
@@ -1120,23 +1120,17 @@ function ClientAccessRow(props: ClientAccessRowProps) {
                 <Button
                   disabled={removePhase() === "removing"}
                   onClick={removeNow}
-                  size="sm"
-                  tone="danger"
-                  variant="solid"
+                  variant="danger"
                 >
                   {removePhase() === "removing" ? "Removing" : "Remove"}
                 </Button>
               </div>
             ) : removePhase() === "error" ? (
               <div {...styles.clientListConfirmation()}>
-                <span {...styles.clientListError()}>
-                  {removeError() ?? "Client removal failed"}
-                </span>
+                <Alert urgent>{removeError() ?? "Client removal failed"}</Alert>
                 <Button
                   onClick={() => setRemovePhase("confirming")}
-                  size="sm"
-                  tone="danger"
-                  variant="outline"
+                  variant="danger"
                 >
                   Retry
                 </Button>
@@ -1236,77 +1230,82 @@ function ClientInformationSection(props: ClientInformationSectionProps) {
             <header {...styles.clientDetailSectionHeader()}>
               <h2>Client information</h2>
             </header>
-            <PropertyList className={styles.propertyList().class}>
-              <PropertyListItem label="Label">
-                <PropertyValue>{props.client.label}</PropertyValue>
-              </PropertyListItem>
-              <PropertyListItem label="Access">
-                <span>{cluster() ? "Cluster access" : "Direct pairing"}</span>
-              </PropertyListItem>
-              <PropertyListItem label={cluster() ? "Approval ID" : "Client ID"}>
-                <div {...styles.clientIdValue()}>
-                  <PropertyValue>
-                    {cluster()?.grantId ?? props.client.id}
-                  </PropertyValue>
-                  {isCurrent() ? (
-                    <em {...styles.clientInfoCurrentClientBadge()}>
-                      This client
-                    </em>
-                  ) : null}
-                </div>
-              </PropertyListItem>
+            <dl {...styles.facts()}>
+              <div>
+                <dt>Label</dt>
+                <dd>
+                  <code>{props.client.label}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Access</dt>
+                <dd>
+                  <span>{cluster() ? "Cluster access" : "Direct pairing"}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>{cluster() ? "Approval ID" : "Client ID"}</dt>
+                <dd>
+                  <div {...styles.clientIdValue()}>
+                    <code>{cluster()?.grantId ?? props.client.id}</code>
+                    {isCurrent() ? (
+                      <Badge tone="success">This client</Badge>
+                    ) : null}
+                  </div>
+                </dd>
+              </div>
               {cluster() ? (
-                <PropertyListItem label="Approved by">
-                  <span>{cluster()?.issuer}</span>
-                </PropertyListItem>
+                <div>
+                  <dt>Approved by</dt>
+                  <dd>
+                    <span>{cluster()?.issuer}</span>
+                  </dd>
+                </div>
               ) : (
-                <PropertyListItem label="Credential created">
-                  <PropertyValue>
-                    {formatUnixTimestamp(direct()?.createdAtUnix)}
-                  </PropertyValue>
+                <div>
+                  <dt>Credential created</dt>
+                  <dd>
+                    <code>{formatUnixTimestamp(direct()?.createdAtUnix)}</code>
+                    <span {...styles.credentialExpiryRemaining()}>
+                      {formatCredentialCreatedAge(
+                        direct()?.createdAtUnix,
+                        nowMs(),
+                      )}
+                    </span>
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>{cluster() ? "Access expires" : "Credential expires"}</dt>
+                <dd>
+                  <code>{formatUnixTimestamp(props.client.expiresAtUnix)}</code>
                   <span {...styles.credentialExpiryRemaining()}>
-                    {formatCredentialCreatedAge(
-                      direct()?.createdAtUnix,
+                    {formatCredentialExpiryRemaining(
+                      props.client.expiresAtUnix,
                       nowMs(),
                     )}
                   </span>
-                </PropertyListItem>
-              )}
-              <PropertyListItem
-                label={cluster() ? "Access expires" : "Credential expires"}
-              >
-                <PropertyValue>
-                  {formatUnixTimestamp(props.client.expiresAtUnix)}
-                </PropertyValue>
-                <span {...styles.credentialExpiryRemaining()}>
-                  {formatCredentialExpiryRemaining(
-                    props.client.expiresAtUnix,
-                    nowMs(),
-                  )}
-                </span>
-                {isCurrent() && direct() ? (
-                  <>
-                    <Button
-                      className={styles.renewCredentialButton().class}
-                      disabled={renewPhase() === "renewing"}
-                      onClick={renewNow}
-                    >
-                      {renewPhase() === "renewing" ? "Renewing" : "Renew now"}
-                    </Button>
-                    {renewPhase() === "renewed" ? (
-                      <span {...styles.credentialExpiryRemaining()}>
-                        Renewal requested
-                      </span>
-                    ) : null}
-                    {renewPhase() === "error" ? (
-                      <span {...styles.renewCredentialError()}>
-                        {renewError() ?? "Renewal failed"}
-                      </span>
-                    ) : null}
-                  </>
-                ) : null}
-              </PropertyListItem>
-            </PropertyList>
+                  {isCurrent() && direct() ? (
+                    <>
+                      <Button
+                        disabled={renewPhase() === "renewing"}
+                        onClick={renewNow}
+                      >
+                        {renewPhase() === "renewing" ? "Renewing" : "Renew now"}
+                      </Button>
+                      {renewPhase() === "renewed" ? (
+                        <span {...styles.credentialExpiryRemaining()}>
+                          Renewal requested
+                        </span>
+                      ) : null}
+                      {renewPhase() === "error" ? (
+                        <Alert urgent>{renewError() ?? "Renewal failed"}</Alert>
+                      ) : null}
+                    </>
+                  ) : null}
+                </dd>
+              </div>
+            </dl>
             <div {...styles.clientDangerZone()}>
               {removePhase() === "confirming" ||
               removePhase() === "removing" ? (
@@ -1320,7 +1319,6 @@ function ClientInformationSection(props: ClientInformationSectionProps) {
                   <Button
                     disabled={removePhase() === "removing"}
                     onClick={() => setRemovePhase("idle")}
-                    size="sm"
                     variant="ghost"
                   >
                     Cancel
@@ -1328,9 +1326,7 @@ function ClientInformationSection(props: ClientInformationSectionProps) {
                   <Button
                     disabled={removePhase() === "removing"}
                     onClick={removeNow}
-                    size="sm"
-                    tone="danger"
-                    variant="solid"
+                    variant="danger"
                   >
                     <Trash2 size={14} />
                     {removePhase() === "removing" ? "Removing" : removeLabel()}
@@ -1339,17 +1335,15 @@ function ClientInformationSection(props: ClientInformationSectionProps) {
               ) : (
                 <>
                   {removePhase() === "error" ? (
-                    <span {...styles.clientListError()}>
+                    <Alert urgent>
                       {removeError() ?? "Client removal failed"}
-                    </span>
+                    </Alert>
                   ) : (
                     <span {...styles.clientListConfirmationMessage()} />
                   )}
                   <Button
                     onClick={() => setRemovePhase("confirming")}
-                    size="sm"
-                    tone="danger"
-                    variant="outline"
+                    variant="danger"
                   >
                     <Trash2 size={14} />
                     {removeLabel()}
@@ -1418,14 +1412,12 @@ function ClientTerminalSessions(props: ClientTerminalSessionsProps) {
                     </span>
                     <div {...styles.terminalSessionActions()}>
                       <Button
-                        className={styles.terminalSessionCloseButton().class}
                         onClick={() => props.onOpenTerminalSession(session)}
                       >
                         <SquareTerminal size={13} />
                         Open
                       </Button>
                       <Button
-                        className={styles.terminalSessionCloseButton().class}
                         disabled={closingSessionIds().has(
                           session.terminalSessionId,
                         )}
@@ -1627,73 +1619,55 @@ namespace styles {
     width: "100%",
     overflow: "hidden",
     backgroundColor: "transparent",
-    color: "rgb(32 36 45 / 1)",
   });
   export const daemonContent = style({
     minHeight: "0",
     overflow: "auto",
     padding: "1rem",
   });
+  export const facts = style({
+    backgroundColor: "var(--workspace-card, transparent)",
+    fontSize: "13px",
+    overflowWrap: "anywhere",
+    selectors: {
+      "& > div": {
+        display: "grid",
+        gridTemplateColumns: "minmax(min(100px, 36%), 28%) minmax(0, 1fr)",
+        alignItems: "center",
+        minHeight: "var(--iu-row-height)",
+        padding: "3px 7px",
+        gap: "8px",
+      },
+      "& > div + div": { borderTop: `1px solid ${theme.borderLight}` },
+      "& dt": { color: theme.textSecondary },
+      "& dd": {
+        display: "grid",
+        justifyItems: "start",
+        gap: "3px",
+        minWidth: 0,
+        fontWeight: 500,
+        userSelect: "text",
+      },
+      "& code": { fontSize: "12px" },
+    },
+  });
+  export const instance = style({
+    maxWidth: "100%",
+    minWidth: 0,
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    selectors: { "& button": { flexShrink: 0 } },
+  });
   export const overviewSection = style({
     display: "grid",
     gap: "8px",
     minWidth: 0,
   });
-  export const statusPill = style({
-    "@media (prefers-reduced-motion: no-preference)": {
-      selectors: {
-        "&.recovering svg": { animation: "spin 1.4s linear infinite" },
-      },
-    },
-    minWidth: "0",
-    display: "inline-flex",
-    selectors: {
-      "& svg": {
-        flex: "0 0 auto",
-      },
-      "&.recovering": {
-        backgroundColor: theme.warningSoft,
-        color: theme.warning,
-      },
-      "&.offline": {
-        backgroundColor: "rgb(255 241 243 / 1)",
-        color: "rgb(180 35 24 / 1)",
-      },
-      "&.reachable": {
-        backgroundColor: "rgb(236 253 243 / 1)",
-        color: "rgb(2 122 72 / 1)",
-      },
-    },
-    flex: "0 0 auto",
-    alignItems: "center",
-    gap: "0.5rem",
-    borderRadius: "999px",
-    backgroundColor: "rgb(238 243 251 / 1)",
-    paddingLeft: "9px",
-    paddingRight: "9px",
-    paddingTop: "4px",
-    paddingBottom: "4px",
-    fontSize: "1rem",
-    color: "rgb(52 64 84 / 1)",
-    fontWeight: 700,
-  });
-  export const daemonHeader = style({
-    height: "2rem",
-    minHeight: "2rem",
-    minWidth: "0",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "1rem",
-    overflow: "hidden",
-    borderBottomWidth: "1px",
-    borderBottomColor: "rgb(216 221 231 / 1)",
-    backgroundColor: "var(--workspace-bar, var(--rieul-bg-header))",
-    paddingLeft: "0.5rem",
-    paddingRight: "0.5rem",
-  });
-  export const summaryNote = style({
-    color: "rgb(102 112 133 / 1)",
+  export const connection = style({
+    flexShrink: 0,
+    fontSize: "12px",
+    color: theme.textSecondary,
   });
   export const procSection = style({
     marginTop: "18px",
@@ -1707,19 +1681,9 @@ namespace styles {
   });
 
   export const clientOverviewCard = style({
-    display: "grid",
-    minWidth: "0",
-    gap: "8px",
-    borderWidth: "1px",
-    borderColor: "rgb(216 221 231 / 1)",
-    borderRadius: "8px",
-    backgroundColor: "var(--workspace-card, var(--rieul-bg-primary))",
-    paddingLeft: "1rem",
-    paddingRight: "1rem",
-    paddingTop: "1rem",
-    paddingBottom: "1rem",
-    fontSize: "14px",
-    color: "rgb(102 112 133 / 1)",
+    minWidth: 0,
+    color: theme.textSecondary,
+    fontSize: "13px",
   });
   export const clientOverviewList = style({
     display: "grid",
@@ -1730,45 +1694,29 @@ namespace styles {
     minWidth: "0",
     selectors: { "& li": { minWidth: "0" } },
   });
-  export const clientOverviewRowButton = style({
-    fontFamily: "inherit",
+  export const clientRow = style({
     display: "grid",
-    width: "100%",
-    borderColor: "transparent",
-    backgroundColor: "transparent",
-    selectors: {
-      "& span": {
-        minWidth: "0",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-        fontSize: "12px",
-        color: "rgb(102 112 133 / 1)",
-      },
-      "& strong": {
-        minWidth: "0",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-        fontSize: "14px",
-        fontWeight: 750,
-      },
-      "&:hover": {
-        backgroundColor: "rgb(238 243 251 / 1)",
-      },
-    },
-    minWidth: "0",
-    cursor: "pointer",
-    WebkitAppearance: "none",
-    appearance: "none",
-    gap: "3px",
-    borderRadius: "0.5rem",
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    paddingTop: "7px",
-    paddingBottom: "7px",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    justifyItems: "start",
     textAlign: "left",
-    color: "rgb(52 64 84 / 1)",
+    width: "100%",
+    minWidth: 0,
+    gap: "3px",
+    paddingBlock: "6px",
+    selectors: {
+      "& span:not([data-tone]), & strong": {
+        maxWidth: "100%",
+        minWidth: 0,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+      },
+      "& span:not([data-tone])": {
+        fontSize: "12px",
+        color: theme.textSecondary,
+      },
+      "& strong": { fontSize: "14px", fontWeight: 600 },
+    },
   });
   export const clientList = style({
     display: "grid",
@@ -1790,52 +1738,6 @@ namespace styles {
     borderColor: "transparent",
     borderRadius: "0.5rem",
     backgroundColor: "rgb(255 255 255 / 1)",
-  });
-  export const clientButton = style({
-    fontFamily: "inherit",
-    display: "grid",
-    selectors: {
-      "& span": {
-        minWidth: "0",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-        fontSize: "12px",
-        color: "rgb(102 112 133 / 1)",
-      },
-      "& strong": {
-        minWidth: "0",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-        fontSize: "14px",
-        fontWeight: 750,
-      },
-      "&.selected": {
-        backgroundColor: "rgb(232 238 247 / 1)",
-        color: "rgb(32 36 45 / 1)",
-      },
-      "&:hover": {
-        backgroundColor: "rgb(238 243 251 / 1)",
-      },
-      "&.read-only, &.read-only:hover": {
-        cursor: "default",
-        backgroundColor: "transparent",
-      },
-    },
-    minWidth: "0",
-    cursor: "pointer",
-    WebkitAppearance: "none",
-    appearance: "none",
-    gap: "3px",
-    borderTopLeftRadius: "0.5rem",
-    borderBottomLeftRadius: "0.5rem",
-    paddingLeft: "1rem",
-    paddingRight: "1rem",
-    paddingTop: "8px",
-    paddingBottom: "8px",
-    textAlign: "left",
-    color: "rgb(52 64 84 / 1)",
   });
   export const clientListRemoveButton = style({
     marginRight: "0.5rem",
@@ -1859,11 +1761,6 @@ namespace styles {
     fontSize: "1rem",
     color: "rgb(102 112 133 / 1)",
   });
-  export const clientListError = style({
-    marginRight: "auto",
-    fontSize: "1rem",
-    color: "rgb(180 35 24 / 1)",
-  });
   export const clientNameRow = style({
     minWidth: "0",
     display: "flex",
@@ -1882,31 +1779,6 @@ namespace styles {
     fontWeight: 600,
   });
   export const clientScopeIssue = style({ overflowWrap: "anywhere" });
-  export const currentClientBadge = style({
-    flex: "0 0 auto",
-    borderRadius: "999px",
-    backgroundColor: "rgb(223 246 231 / 1)",
-    paddingLeft: "0.5rem",
-    paddingRight: "0.5rem",
-    paddingTop: "1px",
-    paddingBottom: "1px",
-    fontSize: "1rem",
-    color: "rgb(2 122 72 / 1)",
-    fontWeight: 800,
-    fontStyle: "normal",
-  });
-  export const clientInfoCurrentClientBadge = style({
-    flex: "0 0 auto",
-    borderRadius: "999px",
-    backgroundColor: "rgb(223 246 231 / 1)",
-    paddingLeft: "0.5rem",
-    paddingRight: "0.5rem",
-    paddingTop: "1px",
-    paddingBottom: "1px",
-    fontSize: "1rem",
-    color: "rgb(2 122 72 / 1)",
-    fontStyle: "normal",
-  });
   export const clientDetailPage = style({
     display: "grid",
     minWidth: "0",
@@ -1964,17 +1836,7 @@ namespace styles {
     fontSize: "1rem",
     color: "rgb(102 112 133 / 1)",
   });
-  export const renewCredentialButton = style({
-    minHeight: "28px !important",
-    paddingLeft: "9px !important",
-    paddingRight: "9px !important",
-    fontSize: "1rem !important",
-  });
 
-  export const renewCredentialError = style({
-    fontSize: "1rem",
-    color: "rgb(180 35 24 / 1)",
-  });
   export const clientDangerZone = style({
     minWidth: "0",
     display: "flex",
@@ -2036,12 +1898,6 @@ namespace styles {
     justifyContent: "flex-end",
     gap: "0.5rem",
   });
-  export const terminalSessionCloseButton = style({
-    minHeight: "24px !important",
-    paddingLeft: "1rem !important",
-    paddingRight: "1rem !important",
-    fontSize: "1rem !important",
-  });
   export const clientDetailState = style({
     padding: "1rem",
     color: "rgb(102 112 133 / 1)",
@@ -2075,11 +1931,7 @@ namespace styles {
   });
   export const breadcrumb = style({
     flex: "1 1 auto",
-  });
-  export const propertyList = style({
-    borderWidth: "0px !important",
-    borderRadius: "0 !important",
-    backgroundColor: "rgb(237 240 245 / 1)",
+    minWidth: 0,
   });
   export const div = style({
     minWidth: "0",

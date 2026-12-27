@@ -58,6 +58,14 @@ test("category pages expose counts, support status, and typed RPC signatures", a
       "SocketProxy(stream<SocketProxyRequest>) → stream<SocketProxyResponse>",
     );
     await expect(socket).toContainText("SocketProxyError");
+    const filter = sockets.getByRole("searchbox", { name: "Filter RPCs" });
+    await filter.fill("socketproxyerror");
+    await expect(sockets.getByRole("listitem")).toHaveCount(1);
+    await expect(socket).toBeVisible();
+    await filter.fill("not-an-rpc");
+    await expect(sockets.getByText("No matching RPCs")).toBeVisible();
+    await filter.fill("");
+    await expect(sockets.getByRole("listitem")).toHaveCount(3);
     await expect(
       sockets.getByRole("heading", { name: "AssociateUdpSocket" }),
     ).toBeVisible();
@@ -234,6 +242,11 @@ test("Daemon overview shows one aggregate donut and links to per-RPC details", a
     .getByRole("button", { name: "Daemon", exact: true })
     .click();
   const overview = page.getByLabel("Daemon overview");
+  const toolbar = page.getByRole("toolbar", { name: "Daemon", exact: true });
+  await expect(toolbar).toHaveCSS("height", "28px");
+  await expect(
+    overview.getByRole("button", { name: "Copy instance ID" }),
+  ).toBeVisible();
   const card = overview.getByRole("region", { name: "RPC support" });
   const total = Object.keys(procs).length;
   const donut = card.locator('svg[viewBox="0 0 100 100"]');

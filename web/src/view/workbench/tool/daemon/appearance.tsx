@@ -1,18 +1,12 @@
 import { useBunja } from "bunja/solid";
-import {
-  createEffect,
-  createSignal,
-  createUniqueId,
-  onCleanup,
-} from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { Maximize2, Pencil, Plus } from "../../../../solid/icons.tsx";
 import { daemonImagesBunja } from "../../../../state/daemon-images.ts";
 import { machineBunja } from "../../../../state/machine-store.ts";
 import { inferMachineNameFromUrl } from "../../../../state/machines.ts";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { MachineIcon } from "../../../machine-icon.tsx";
-import { Button } from "../../../ui/button.tsx";
-import { ModalDialog } from "../../../ui/dialog.tsx";
+import { Button, Dialog } from "iu";
 
 export function DaemonAppearance(props: {
   active: boolean;
@@ -27,7 +21,6 @@ export function DaemonAppearance(props: {
     "Unnamed daemon";
   const [zoom, setZoom] = createSignal(false);
   const [visible, setVisible] = createSignal(!document.hidden);
-  const titleId = createUniqueId();
   const visibility = () => setVisible(!document.hidden);
   document.addEventListener("visibilitychange", visibility);
   onCleanup(() => document.removeEventListener("visibilitychange", visibility));
@@ -77,32 +70,32 @@ export function DaemonAppearance(props: {
                 <span {...styles.note()}>Loading photo…</span>
               ) : null
             ) : (
-              <button
-                {...styles.add()}
+              <Button
+                variant="ghost"
+                padding="fit"
                 type="button"
                 onClick={() => images().setEditor("addPhoto")}
               >
                 <Plus size={14} /> Add photo
-              </button>
+              </Button>
             )
           ) : null}
           {error() ? (
             <div role="status" {...styles.note()}>
               {error()}{" "}
-              <button
-                {...styles.retry()}
+              <Button
+                variant="ghost"
+                padding="fit"
                 type="button"
                 onClick={() => images().refresh()}
               >
                 Retry
-              </button>
+              </Button>
             </div>
           ) : null}
         </div>
         {images().canEdit() ? (
           <Button
-            size="sm"
-            variant="outline"
             aria-label="Edit appearance"
             onClick={() => images().setEditor("edit")}
           >
@@ -110,17 +103,15 @@ export function DaemonAppearance(props: {
           </Button>
         ) : null}
       </div>
-      {zoom() && photo() ? (
-        <ModalDialog
-          titleId={titleId}
-          title={name()}
-          className={styles.lightbox().class}
-          closeLabel="Close photo"
-          onClose={() => setZoom(false)}
-        >
-          <img {...styles.full()} src={photo()} alt={`Photo of ${name()}`} />
-        </ModalDialog>
-      ) : null}
+      <Dialog
+        title={name()}
+        class={styles.lightbox().class}
+        closeLabel="Close photo"
+        open={zoom() && !!photo()}
+        onOpenChange={setZoom}
+      >
+        <img {...styles.full()} src={photo()} alt={`Photo of ${name()}`} />
+      </Dialog>
     </header>
   );
 }
@@ -132,15 +123,13 @@ namespace styles {
     isolation: "isolate",
     minWidth: 0,
     overflow: "hidden",
-    backgroundColor: "var(--workspace-card, var(--rieul-bg-primary))",
-    border: `1px solid ${theme.borderLight}`,
-    borderRadius: theme.radiusLg,
     selectors: {
+      "&[data-photo]": { borderRadius: theme.radiusLg },
       "&[data-photo] > div": {
         alignItems: "center",
         alignSelf: "end",
         color: "#fff",
-        paddingTop: "58px",
+        padding: "58px 16px 14px",
         background:
           "linear-gradient(0deg, #081323ed, #0813239c 58%, transparent)",
         pointerEvents: "none",
@@ -190,16 +179,16 @@ namespace styles {
   export const summary = style({
     display: "flex",
     gridArea: "1 / 1",
-    alignItems: "flex-start",
+    alignItems: "center",
     position: "relative",
     gap: "12px",
     minWidth: "0",
-    padding: "15px 16px",
+    padding: "10px 0",
     color: theme.textStrong,
     selectors: { "& > button": { flexShrink: 0, marginBlock: "4px" } },
     "@container workbench-tab-page (max-width:420px)": {
       gap: "8px",
-      padding: "12px",
+      padding: "6px 0",
       selectors: {
         "& > button svg": { display: "none" },
         "& [data-icon-source]": {
@@ -214,7 +203,7 @@ namespace styles {
     minWidth: "0",
     selectors: {
       "& h1": {
-        fontSize: "clamp(16px, 3cqi, 21px)",
+        fontSize: "clamp(19px, 3cqi, 23px)",
         fontWeight: 760,
         lineHeight: 1.25,
         letterSpacing: "-0.02em",
@@ -231,34 +220,14 @@ namespace styles {
     overflowWrap: "anywhere",
     userSelect: "text",
   });
-  export const add = style({
-    display: "inline-flex",
-    gap: "4px",
-    alignItems: "center",
-    color: theme.accent,
-    cursor: "pointer",
-    fontSize: "12px",
-    fontWeight: 650,
-    marginTop: "6px",
-    minHeight: "23px",
-    borderRadius: theme.radiusSm,
-    selectors: {
-      "&:hover": { textDecoration: "underline" },
-      "&:focus-visible": { outline: `2px solid ${theme.focus}` },
-    },
-  });
   export const note = style({
     display: "block",
     marginTop: "5px",
     fontSize: "12px",
     overflowWrap: "anywhere",
   });
-  export const retry = style({
-    cursor: "pointer",
-    textDecoration: "underline",
-  });
   export const lightbox = style({
-    width: "min(960px,calc(100vw - 32px)) !important",
+    width: "min(960px,calc(100vw - 32px))",
   });
   export const full = style({
     width: "100%",

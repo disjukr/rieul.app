@@ -24,9 +24,8 @@ import { untilAborted } from "../../../../state/rpc-recovery.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { MachineIcon } from "../../../machine-icon.tsx";
-import { Button } from "../../../ui/button.tsx";
+import { Alert, Button, root, TextField } from "iu";
 import { ModalDialog } from "../../../ui/dialog.tsx";
-import { TextField } from "../../../ui/field.tsx";
 import { iconAccept, photoAccept, prepareDaemonImage } from "./image-files.ts";
 
 type Kind = "icon" | "photo";
@@ -246,6 +245,7 @@ export function AppearanceEditor() {
       bodyClassName={styles.body().class}
     >
       <form
+        class={root}
         onSubmit={(event) => {
           event.preventDefault();
           void save();
@@ -290,7 +290,6 @@ export function AppearanceEditor() {
                   <div {...styles.field()}>
                     <div {...styles.actions()}>
                       <Button
-                        size="sm"
                         aria-label="Change icon"
                         disabled={disabled() || !images().ready()}
                         onClick={() => choose("icon")}
@@ -299,7 +298,6 @@ export function AppearanceEditor() {
                       </Button>
                       {custom() ? (
                         <Button
-                          size="sm"
                           variant="ghost"
                           aria-label="Use built-in icon"
                           disabled={disabled()}
@@ -310,7 +308,6 @@ export function AppearanceEditor() {
                       ) : null}
                       {icon.request() ? (
                         <Button
-                          size="sm"
                           variant="ghost"
                           aria-label="Undo icon change"
                           disabled={disabled()}
@@ -356,7 +353,6 @@ export function AppearanceEditor() {
                   <div {...styles.field()}>
                     <div {...styles.actions()}>
                       <Button
-                        size="sm"
                         aria-label={
                           hasPhoto() ? "Replace photo" : "Choose photo"
                         }
@@ -367,9 +363,7 @@ export function AppearanceEditor() {
                       </Button>
                       {hasPhoto() ? (
                         <Button
-                          size="sm"
-                          variant="ghost"
-                          tone="danger"
+                          variant="danger"
                           aria-label="Remove photo"
                           disabled={disabled()}
                           onClick={removePhoto}
@@ -379,7 +373,6 @@ export function AppearanceEditor() {
                       ) : null}
                       {photo.request() ? (
                         <Button
-                          size="sm"
                           variant="ghost"
                           aria-label="Undo photo change"
                           disabled={disabled()}
@@ -412,11 +405,7 @@ export function AppearanceEditor() {
               </div>
             </>
           ) : null}
-          {alert() ? (
-            <div role="alert" {...styles.error()}>
-              {alert()}
-            </div>
-          ) : null}
+          {alert() ? <Alert urgent>{alert()}</Alert> : null}
           {preparing() ? <small role="status">Preparing preview…</small> : null}
           <small>All paired clients share the name, icon and photo.</small>
         </div>
@@ -424,11 +413,7 @@ export function AppearanceEditor() {
           <Button onClick={close} disabled={busy()}>
             Cancel
           </Button>
-          <Button
-            type="submit"
-            className={styles.save().class}
-            disabled={!canSave()}
-          >
+          <Button type="submit" variant="primary" disabled={!canSave()}>
             {busy() ? "Saving…" : "Save"}
           </Button>
         </footer>
@@ -450,7 +435,7 @@ namespace styles {
         lineHeight: 1.5,
         color: theme.textSecondary,
       },
-      "& h3, & label > span": {
+      "& h3": {
         fontSize: "13px",
         lineHeight: 1.5,
         fontWeight: 650,
@@ -501,11 +486,6 @@ namespace styles {
     borderRadius: theme.radiusMd,
     border: `1px solid ${theme.borderLight}`,
   });
-  export const error = style({
-    color: theme.danger,
-    fontSize: "12px",
-    overflowWrap: "anywhere",
-  });
   export const footer = style({
     display: "flex",
     gap: "8px",
@@ -516,18 +496,5 @@ namespace styles {
     backgroundColor: theme.bgPrimary,
     borderTop: `1px solid ${theme.borderLight}`,
     selectors: { "& button": { minWidth: "74px" } },
-  });
-  export const save = style({
-    selectors: {
-      "&&": {
-        backgroundColor: theme.accent,
-        borderColor: theme.accent,
-        color: theme.textInverse,
-      },
-      "&&:hover:not(:disabled)": {
-        backgroundColor: theme.accent,
-        filter: "brightness(.93)",
-      },
-    },
   });
 }
