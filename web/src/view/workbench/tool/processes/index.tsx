@@ -36,8 +36,8 @@ import {
   CircleStop,
   CircuitBoard,
   Folder,
+  Network,
   Router,
-  Rows2,
   HardDrive,
   KeyRound,
   X,
@@ -675,14 +675,16 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
       {showActions() ? (
         <Toolbar label="Process actions" class={styles.actions().class}>
           <Button
+            aria-label={pageLabels.children}
             variant="ghost"
             onClick={props.onShowChildren}
             title="Process tree (opens in a new tab)"
           >
-            <Rows2 size={15} />
-            {pageLabels.children}
+            <Network size={16} />
+            <span>{pageLabels.children}</span>
           </Button>
           <Button
+            aria-label={pageLabels.heldResources}
             variant="ghost"
             disabled={!props.resourcesSupported}
             onClick={props.onShowResourcesInUse}
@@ -693,9 +695,10 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
             }
           >
             <Folder size={15} />
-            {pageLabels.heldResources}
+            <span>{pageLabels.heldResources}</span>
           </Button>
           <Button
+            aria-label={pageLabels.heldSockets}
             variant="ghost"
             disabled={!props.socketsSupported}
             onClick={props.onShowSocketsInUse}
@@ -706,9 +709,10 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
             }
           >
             <Router size={15} />
-            {pageLabels.heldSockets}
+            <span>{pageLabels.heldSockets}</span>
           </Button>
           <Button
+            aria-label={pageLabels.modules}
             variant="ghost"
             disabled={!props.modulesSupported}
             onClick={props.onShowModules}
@@ -719,7 +723,7 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
             }
           >
             <CircuitBoard size={15} />
-            {pageLabels.modules}
+            <span>{pageLabels.modules}</span>
           </Button>
           <Button
             disabled={
@@ -736,9 +740,10 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
             }
             variant="danger"
             padding="fit"
+            aria-label="Kill process"
           >
             <CircleStop size={15} />
-            Kill process
+            <span>Kill process</span>
           </Button>
         </Toolbar>
       ) : null}
@@ -2143,10 +2148,13 @@ namespace styles {
     color: theme.textSecondary,
   });
   export const actions = style({
-    flexWrap: "wrap",
-    height: "auto",
-    rowGap: 0,
     selectors: { "& > button:last-child": { marginInlineStart: "auto" } },
+    "@container workbench-tab-page (max-width: 700px)": {
+      selectors: {
+        "& > button > span": { display: "none" },
+        "& > button": { width: "var(--iu-row-height)", paddingInline: 0 },
+      },
+    },
   });
   export const processKillConfirm = style({
     display: "flex",

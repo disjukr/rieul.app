@@ -252,11 +252,23 @@ test("daemon tables retain compact heights and keyboard navigation on a narrow p
   const original = page.getByRole("tab", { name: "Daemon", exact: true });
   const tabs = page.getByRole("tab");
   let count = await tabs.count();
-  await expect(actions).toHaveCSS("height", "56px");
-  await page.setViewportSize({ width: 1320, height: 760 });
-  await expect(actions).toHaveCSS("height", "28px");
-  await page.setViewportSize({ width: 390, height: 760 });
-  await expect(actions).toHaveCSS("height", "56px");
+  const labels = actions.locator("button > span");
+  const tree = actions.getByRole("button", {
+    name: "Process tree",
+    exact: true,
+  });
+  await expect(labels).toHaveCount(5);
+  await expect(tree).toHaveAttribute("title", /Process tree/);
+  await tree.focus();
+  for (const width of [390, 1320, 390]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(actions).toHaveCSS("height", "28px");
+    await expect(actions.locator("button > span:visible")).toHaveCount(
+      width === 390 ? 0 : 5,
+    );
+    await expect(actions.locator("button > svg:visible")).toHaveCount(5);
+    await expect(tree).toBeFocused();
+  }
   expect(
     await actions.evaluate(
       (el) =>
