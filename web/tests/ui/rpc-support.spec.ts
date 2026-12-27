@@ -11,7 +11,6 @@ const screenTotal = Object.values(rpcCategoryById).filter(
 ).length;
 const screenSupported = new Set([66, 66, 67, 68]).size;
 const screenUnsupported = screenTotal - screenSupported;
-const screenPercent = Math.round((screenSupported / screenTotal) * 100);
 
 test("category pages expose counts, support status, and typed RPC signatures", async ({
   page,
@@ -29,17 +28,28 @@ test("category pages expose counts, support status, and typed RPC signatures", a
       exact: true,
     });
     const back = page.getByRole("button", { name: "Back to RPC support" });
-    const categories = index.getByRole("article");
-    await expect(categories).toHaveCount(rpcCategories.length);
-    const categoryColumns = await categories
-      .first()
-      .evaluate(
-        (card) =>
-          getComputedStyle(card.parentElement!).gridTemplateColumns.split(" ")
-            .length,
-      );
-    expect(categoryColumns).toBe(width === 1440 ? 4 : 1);
-    await expect(index.locator("code")).toHaveCount(0);
+    await expect(index.locator("[data-accordion]")).toHaveCount(
+      rpcCategories.length,
+    );
+    await expect(index.getByRole("table")).toHaveCount(0);
+    const search = index.getByRole("searchbox", { name: "Search methods" });
+    await search.fill("socketproxyerror");
+    await expect(index.getByRole("row")).toHaveCount(1);
+    await expect(index.getByRole("row")).toContainText("SocketProxy");
+    const signatures = index.getByRole("button", { name: "View Sockets RPCs" });
+    await expect(signatures).toBeVisible();
+    expect(
+      await signatures.evaluate(
+        (button) =>
+          button.scrollHeight <= button.clientHeight &&
+          button.scrollWidth <= button.clientWidth,
+      ),
+    ).toBe(true);
+    await search.fill("no-such-method");
+    await expect(index.getByText("No matching methods")).toBeVisible();
+    await search.fill("");
+    await expect(index.getByRole("table")).toHaveCount(0);
+    await index.getByRole("button", { name: /^Sockets ·/ }).click();
     const unknown = page.getByText("Other advertised RPCs (2)", {
       exact: true,
     });
@@ -76,23 +86,25 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     ).toBeVisible();
     await back.click();
 
-    const screen = index.getByRole("article", { name: "Screen RPC support" });
-    await expect(screen.getByText(`${screenPercent}% supported`)).toBeVisible();
-    await expect(
-      screen.getByText(`${screenSupported} of ${screenTotal} RPCs`),
-    ).toBeVisible();
-    await expect(
-      screen.getByText(`${screenUnsupported} not supported`),
-    ).toBeVisible();
-    const files = index.getByRole("article", {
-      name: "Files RPC support",
-      exact: true,
+    await index
+      .getByRole("button", {
+        name: "Screen · " + screenSupported + " / " + screenTotal,
+        exact: true,
+      })
+      .click();
+    const screen = index.getByRole("table", { name: "Screen methods" });
+    await expect(screen.getByRole("row")).toHaveCount(screenTotal);
+    const filterUnsupported = index.getByRole("checkbox", {
+      name: "Unsupported only",
     });
-    await expect(
-      files.getByText(Math.round((8 / filesTotal) * 100) + "% supported"),
-    ).toBeVisible();
-    await expect(files.getByText("8 of " + filesTotal + " RPCs")).toBeVisible();
-    await files.getByRole("button", { name: "View Files RPCs" }).click();
+    await filterUnsupported.check();
+    await expect(screen.getByRole("row")).toHaveCount(screenUnsupported);
+    await filterUnsupported.uncheck();
+    await expect(screen.getByRole("row")).toHaveCount(screenTotal);
+    await index
+      .getByRole("button", { name: "Files · 8 / " + filesTotal, exact: true })
+      .click();
+    await index.getByRole("button", { name: "View Files RPCs" }).click();
     const fileDetail = page.getByRole("region", { name: "Files RPC support" });
     const batch = fileDetail.getByRole("listitem").filter({
       has: page.getByRole("heading", { name: "ReadFiles", exact: true }),
@@ -112,6 +124,7 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     ).toBeVisible();
     await back.click();
 
+    await index.getByRole("button", { name: /^Windows registry ·/ }).click();
     await index
       .getByRole("button", { name: "View Windows registry RPCs" })
       .click();
@@ -148,7 +161,7 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     await expect(write).toContainText("Not supported");
     await back.click();
 
-    const openScreen = screen.getByRole("button", { name: "View Screen RPCs" });
+    const openScreen = index.getByRole("button", { name: "View Screen RPCs" });
     await openScreen.focus();
     await expect(openScreen).toBeFocused();
     await openScreen.press("Enter");
@@ -202,6 +215,7 @@ test("unknown, zero and full support stay distinct in an open category", async (
   page,
 }) => {
   await page.goto("/tests/fixtures/rpc-support.html");
+  await page.getByRole("button", { name: /^Screen ·/ }).click();
   await page.getByRole("button", { name: "View Screen RPCs" }).click();
   const screen = page.getByRole("region", {
     name: "Screen RPC support",
@@ -249,7 +263,7 @@ test("Daemon overview shows one aggregate donut and links to per-RPC details", a
   ).toBeVisible();
   const card = overview.getByRole("region", { name: "RPC support" });
   const total = Object.keys(procs).length;
-  const donut = card.locator('svg[viewBox="0 0 100 100"]');
+  const donut = card.locator('[role="progressbar"]');
   await expect(donut).toHaveCount(1);
   await expect(card).toContainText("5 of " + total + " RPCs supported");
   await expect(card).toContainText(Math.round((5 / total) * 100) + "%");
@@ -264,13 +278,16 @@ test("Daemon overview shows one aggregate donut and links to per-RPC details", a
     name: "RPC support",
     exact: true,
   });
-  await expect(details.getByRole("article")).toHaveCount(rpcCategories.length);
+  await expect(details.locator("[data-accordion]")).toHaveCount(
+    rpcCategories.length,
+  );
   await expect(details.getByText("Other advertised RPCs (1)")).toBeVisible();
   const tabCount = await page.getByRole("tab").count();
   const openProcesses = details.getByRole("button", {
     name: "View Processes & windows RPCs",
     exact: true,
   });
+  await details.getByRole("button", { name: /^Processes & windows ·/ }).click();
   await openProcesses.click();
   const category = page.getByRole("region", {
     name: "Processes & windows RPC support",
@@ -292,6 +309,9 @@ test("Daemon overview shows one aggregate donut and links to per-RPC details", a
   await location
     .getByRole("button", { name: "RPC support", exact: true })
     .click();
+  await expect(
+    details.getByRole("button", { name: /^Processes & windows ·/ }),
+  ).toBeVisible();
   await expect(openProcesses).toBeVisible();
   await location.getByRole("button", { name: "Daemon" }).click();
   await expect(donut).toHaveCount(1);

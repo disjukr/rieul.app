@@ -1,4 +1,4 @@
-import { createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { procs } from "../../../../protocol/generated/rpc.ts";
 import {
@@ -6,99 +6,71 @@ import {
   type RpcCategoryId,
 } from "../../../../protocol/rpc-support.ts";
 import { ChevronRight } from "../../../../solid/icons.tsx";
-import { Button, Card, SearchField, StatusDot } from "iu";
+import {
+  Accordion,
+  Button,
+  Card,
+  Checkbox,
+  Progress,
+  SearchField,
+  StatusDot,
+  Table,
+} from "iu";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
+
+type Support = ReturnType<typeof summarizeRpcSupport>;
+
+function totals(support: Support) {
+  const total = support.categories.reduce((n, c) => n + c.total, 0);
+  const count = support.categories.reduce((n, c) => n + (c.supported ?? 0), 0);
+  return {
+    total,
+    count,
+    label: support.known
+      ? count + " of " + total + " RPCs supported"
+      : "Support unknown",
+    percent:
+      support.known && total ? Math.round((100 * count) / total) + "%" : "—",
+  };
+}
 
 export function RpcSupportOverview(props: {
   supportedProcIds?: readonly number[];
   onOpenDetails: () => void;
 }) {
-  const aggregate = createMemo(() => {
-    const { known, categories } = summarizeRpcSupport(props.supportedProcIds);
-    const total = categories.reduce((sum, category) => sum + category.total, 0);
-    const supported = known
-      ? categories.reduce((sum, category) => sum + (category.supported ?? 0), 0)
-      : undefined;
-    return { total, supported };
-  });
+  const aggregate = createMemo(() =>
+    totals(summarizeRpcSupport(props.supportedProcIds)),
+  );
   return (
     <section {...styles.section()} aria-label="RPC support">
       <h2 {...daemonOverviewHeading()}>RPC support</h2>
-      <Card variant="glass">
-        <div {...styles.overview()}>
-          <RpcSupportDonut
-            total={aggregate().total}
-            supported={aggregate().supported}
+      <Card
+        as="button"
+        variant="glass"
+        class={styles.coverage().class}
+        aria-label="View RPC details"
+        onClick={props.onOpenDetails}
+      >
+        <span {...styles.ring()} aria-hidden="true">
+          <Progress
+            circular
+            label="Supported"
+            max={aggregate().total}
+            value={aggregate().count}
           />
-          <div {...styles.counts()}>
-            <strong>
-              {aggregate().supported === undefined
-                ? "Support unknown"
-                : aggregate().supported +
-                  " of " +
-                  aggregate().total +
-                  " RPCs supported"}
-            </strong>
-            <span>
-              {aggregate().supported === undefined
-                ? aggregate().total + " RPCs known to this client"
-                : "Out of the RPCs known to this client"}
-            </span>
-            <Button
-              class={styles.detailsButton().class}
-              onClick={props.onOpenDetails}
-            >
-              View RPC details
-              <ChevronRight size={13} />
-            </Button>
-          </div>
-        </div>
+          <strong>{aggregate().percent}</strong>
+        </span>
+        <span {...styles.counts()}>
+          <strong>{aggregate().label}</strong>
+          <small>View RPC details</small>
+        </span>
+        <ChevronRight size={16} />
       </Card>
     </section>
   );
 }
 
-function RpcSupportDonut(props: { total: number; supported?: number }) {
-  const percent = createMemo(() =>
-    props.supported === undefined || !props.total
-      ? undefined
-      : (props.supported / props.total) * 100,
-  );
-  return (
-    <div {...styles.donut()} aria-hidden="true">
-      <svg viewBox="0 0 100 100" {...styles.svg()}>
-        <circle
-          cx="50"
-          cy="50"
-          r="40"
-          fill="none"
-          stroke={theme.borderLight}
-          stroke-width="9"
-        />
-        {percent() !== undefined && percent()! > 0 ? (
-          <circle
-            cx="50"
-            cy="50"
-            r="40"
-            fill="none"
-            stroke={theme.accent}
-            stroke-width="9"
-            pathLength="100"
-            stroke-dasharray={percent() + " 100"}
-            transform="rotate(-90 50 50)"
-          />
-        ) : null}
-      </svg>
-      <span {...styles.percent()}>
-        {percent() === undefined ? "?" : Math.round(percent()!) + "%"}
-      </span>
-    </div>
-  );
-}
-
-type RpcSupportCategory = ReturnType<
-  typeof summarizeRpcSupport
->["categories"][number];
+type RpcSupportCategory = Support["categories"][number];
 
 export function RpcSupportSection(props: {
   supportedProcIds?: readonly number[];
@@ -109,6 +81,35 @@ export function RpcSupportSection(props: {
   const category = createMemo(() =>
     support().categories.find(({ id }) => id === props.categoryId),
   );
+  const aggregate = createMemo(() => totals(support()));
+  const [query, setQuery] = createSignal("");
+  const [unsupported, restrict] = createSignal(false);
+  const [expanded, expand] = createSignal<readonly string[]>([]);
+  createEffect(
+    () => props.categoryId,
+    (id) => {
+      if (id) expand((ids) => (ids.includes(id) ? ids : [...ids, id]));
+    },
+  );
+  const [collapsedMatches, collapse] = createSignal<readonly string[]>([]);
+  const searching = () => !!query().trim();
+  const groups = createMemo(() => {
+    const term = query().trim().toLowerCase();
+    return support()
+      .categories.map((group) => ({
+        ...group,
+        visible: group.entries.filter(
+          (entry) =>
+            (!support().known || !unsupported() || entry.supported === false) &&
+            (group.label.toLowerCase().includes(term) || matches(entry, term)),
+        ),
+      }))
+      .filter((group) => group.visible.length);
+  });
+  const matchesOpen = () =>
+    groups()
+      .map((group) => group.id)
+      .filter((id) => !collapsedMatches().includes(id));
   return (
     <>
       {category() ? (
@@ -117,56 +118,98 @@ export function RpcSupportSection(props: {
           known={support().known}
         />
       ) : (
-        <section {...styles.section()} aria-label="RPC support">
-          <h2 {...daemonOverviewHeading()}>RPC support</h2>
-          <p {...styles.description()}>
-            Supported RPCs out of those known to this client. This is protocol
-            support, not feature quality or completeness.
-          </p>
-          {!support().known ? (
+        <section {...styles.index()} aria-label="RPC support">
+          <h2>{aggregate().label}</h2>
+          {support().known ? (
+            <Progress
+              label="RPC support"
+              value={aggregate().count}
+              max={aggregate().total}
+            />
+          ) : (
             <p role="status">RPC support information is not available yet.</p>
-          ) : null}
-          <div {...styles.grid()}>
-            {support().categories.map((category) => (
-              <Card
-                as="article"
-                variant="glass"
-                aria-label={`${category.label} RPC support`}
-              >
-                <h3 {...styles.category()}>{category.label}</h3>
-                <div {...styles.overview()}>
-                  <RpcSupportDonut
-                    total={category.total}
-                    supported={category.supported}
-                  />
-                  <div {...styles.counts()}>
-                    <strong>
-                      {category.percent === undefined
-                        ? "Unknown"
-                        : `${category.percent}% supported`}
-                    </strong>
-                    <span>
-                      {category.supported === undefined
-                        ? `${category.total} known RPCs`
-                        : `${category.supported} of ${category.total} RPCs`}
-                    </span>
-                    {category.unsupported !== undefined ? (
-                      <span>{category.unsupported} not supported</span>
-                    ) : null}
-                  </div>
-                </div>
-                <Button
-                  variant="ghost"
-                  class={styles.categoryLink().class}
-                  onClick={() => props.onOpenCategory(category.id)}
-                >
-                  View {category.label} RPCs
-                  <ChevronRight size={13} />
-                </Button>
-              </Card>
-            ))}
-          </div>
-          {support().unknownIds.length > 0 ? (
+          )}
+          <SearchField
+            aria-label="Search methods"
+            placeholder="Search methods, categories or types"
+            value={query()}
+            onValueChange={(value) => {
+              setQuery(value);
+              collapse([]);
+            }}
+          />
+          {support().known && (
+            <Checkbox
+              label="Unsupported only"
+              checked={unsupported()}
+              onChange={(e) => restrict(e.currentTarget.checked)}
+            />
+          )}
+          {groups().length ? (
+            <Accordion
+              multiple
+              value={searching() ? matchesOpen() : expanded()}
+              onValueChange={(ids) => {
+                if (searching())
+                  collapse(
+                    groups()
+                      .map((g) => g.id)
+                      .filter((id) => !ids.includes(id)),
+                  );
+                else expand(ids);
+              }}
+              items={groups().map((group) => ({
+                value: group.id,
+                label:
+                  group.label +
+                  " · " +
+                  (group.supported === undefined
+                    ? "Unknown"
+                    : group.supported + " / " + group.total),
+                content: (
+                  <>
+                    <Table
+                      aria-label={group.label + " methods"}
+                      class={styles.methods().class}
+                    >
+                      <tbody>
+                        {group.visible.map((entry) => (
+                          <tr>
+                            <th scope="row">
+                              <code>{entry.name}</code>
+                            </th>
+                            <td>
+                              {entry.supported === false ? (
+                                <StatusDot
+                                  showLabel
+                                  tone="warning"
+                                  label="Not supported"
+                                />
+                              ) : entry.supported ? (
+                                "Supported"
+                              ) : (
+                                "Unknown"
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </Table>
+                    <Button
+                      variant="ghost"
+                      aria-label={"View " + group.label + " RPCs"}
+                      onClick={() => props.onOpenCategory(group.id)}
+                    >
+                      <span>View signatures</span> <ChevronRight size={13} />
+                    </Button>
+                  </>
+                ),
+              }))}
+            />
+          ) : (
+            <p role="status">No matching methods</p>
+          )}
+          {!searching() && !unsupported() && support().unknownIds.length > 0 ? (
             <details {...styles.unknown()}>
               <summary {...styles.summary()}>
                 Other advertised RPCs ({support().unknownIds.length})
@@ -198,6 +241,18 @@ const streamLabel: Record<string, string> = {
   bidi: "Bidirectional stream",
 };
 
+function matches(entry: RpcSupportCategory["entries"][number], term: string) {
+  if (!term) return true;
+  const proc = procs[entry.id];
+  return [
+    entry.name,
+    String(entry.id),
+    proc.requestType,
+    proc.responseType,
+    proc.errorType,
+  ].some((part) => part.toLowerCase().includes(term));
+}
+
 function RpcSupportCategoryPage(props: {
   category: RpcSupportCategory;
   known: boolean;
@@ -205,16 +260,7 @@ function RpcSupportCategoryPage(props: {
   const [query, setQuery] = createSignal("");
   const entries = createMemo(() => {
     const term = query().trim().toLowerCase();
-    return props.category.entries.filter(({ name, id }) => {
-      const proc = procs[id];
-      return [
-        name,
-        String(id),
-        proc.requestType,
-        proc.responseType,
-        proc.errorType,
-      ].some((part) => part.toLowerCase().includes(term));
-    });
+    return props.category.entries.filter((entry) => matches(entry, term));
   });
   return (
     <section
@@ -313,51 +359,48 @@ namespace styles {
     lineHeight: 1.5,
     margin: "0",
   });
-  export const grid = style({
+  export const index = style({
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
+    gridTemplateColumns: "minmax(0,1fr)",
     gap: "12px",
-    alignItems: "start",
+    maxWidth: "660px",
+    marginInline: "auto",
+    selectors: { "& > h2": { fontSize: "20px", fontWeight: 650 } },
   });
-  export const category = style({
-    fontSize: "15px",
-    fontWeight: 750,
+  export const methods = style({
+    width: "100%",
+    tableLayout: "fixed",
+    selectors: {
+      "& th, & td": {
+        fontSize: "12px",
+        overflowWrap: "anywhere",
+        whiteSpace: "normal",
+      },
+      "& td": { textAlign: "right", width: "115px" },
+    },
   });
-  export const overview = style({
+  export const coverage = style({
     display: "flex",
     alignItems: "center",
     gap: "12px",
-    paddingBlock: "6px",
+    width: "100%",
   });
-  export const donut = style({
-    position: "relative",
-    width: "88px",
-    height: "88px",
-    flexShrink: 0,
-  });
-  export const svg = style({ width: "100%", height: "100%", display: "block" });
-  export const percent = style({
-    position: "absolute",
-    inset: "0",
+  export const ring = style({
     display: "grid",
     placeItems: "center",
-    fontSize: "18px",
-    fontWeight: 800,
-    fontVariantNumeric: "tabular-nums",
+    fontSize: "20px",
+    flexShrink: 0,
+    selectors: {
+      "& > *": { gridArea: "1 / 1" },
+      "& strong": { fontSize: "10px", fontVariantNumeric: "tabular-nums" },
+    },
   });
   export const counts = style({
     display: "grid",
-    gap: "4px",
-    fontSize: "13px",
-    color: theme.textSecondary,
-    selectors: { "& strong": { color: theme.textPrimary, fontSize: "14px" } },
-  });
-  export const detailsButton = style({
-    justifySelf: "start",
-    marginTop: "4px",
-  });
-  export const categoryLink = style({
-    width: "100%",
+    gap: "3px",
+    flex: 1,
+    minWidth: 0,
+    selectors: { "& small": { color: theme.textSecondary, fontSize: "12px" } },
   });
   export const procedureList = style({
     display: "grid",

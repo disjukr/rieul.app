@@ -1,5 +1,6 @@
 import "@unocss/reset/tailwind.css";
 import "../../src/theme.css";
+import { root } from "iu";
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
 import { RpcSupportSection } from "../../src/view/workbench/tool/daemon/rpc-support";
@@ -27,7 +28,7 @@ function Fixture() {
   ]);
   const [category, setCategory] = createSignal<RpcCategoryId>();
   return (
-    <main style={{ padding: "20px", "font-family": "system-ui" }}>
+    <main class={root} style={{ padding: "20px", "font-family": "system-ui" }}>
       <button onClick={() => setIds(Object.values(procs).map((p) => p.id))}>
         All supported
       </button>{" "}

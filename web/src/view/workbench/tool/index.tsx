@@ -37,7 +37,11 @@ export function WorkbenchToolContent() {
       !current.terminalLaunch
     );
   });
-  const managementPage = createMemo(() => tab()?.daemonManagementPage);
+  // Keep the daemon mounted when navigating between its own pages.
+  const managementPage = createMemo(() => {
+    const page = tab()?.daemonManagementPage;
+    return page === "processes" || page === "windows" ? page : undefined;
+  });
   // A tab selection or a storage update can replace the entire tab object.
   // Only a change to the launch request should replace a running desktop.
   const launch = createMemo(
