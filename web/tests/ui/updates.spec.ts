@@ -154,7 +154,9 @@ test("software update has its own restorable page in the current daemon tab", as
   await expect(detail).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(tabs);
   await expect(current).toHaveText("Software update");
-  await location.getByRole("link", { name: "Daemon" }).press("Enter");
+  await location
+    .getByRole("button", { name: "Back to Daemon", exact: true })
+    .press("Enter");
   await expect(current).toHaveText("Overview");
   await expect(page).toHaveURL(url);
   await expect(overview).toBeVisible();

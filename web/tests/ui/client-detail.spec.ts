@@ -56,7 +56,7 @@ test("cluster and direct client details share a view without mixing terminal own
   );
   await expect(page.getByText("cluster-shell", { exact: true })).toBeVisible();
   await location
-    .getByRole("link", { name: "Clients", exact: true })
+    .getByRole("button", { name: "Clients", exact: true })
     .press("Space");
   await page
     .getByRole("button", { name: /Firefox/ })
@@ -68,7 +68,7 @@ test("cluster and direct client details share a view without mixing terminal own
   await expect(page.getByText("direct-shell", { exact: true })).toBeVisible();
   await expect(page.getByText("cluster-shell", { exact: true })).toHaveCount(0);
 
-  await page.getByRole("link", { name: "Clients", exact: true }).click();
+  await page.getByRole("button", { name: "Clients", exact: true }).click();
   const row = page.getByRole("article", { name: "Chrome on Windows" });
   await row.getByRole("button", { name: /^Chrome on Windows/ }).click();
   await page.getByRole("button", { name: "Revoke cluster access" }).click();

@@ -72,8 +72,8 @@ importers:
         specifier: 4.0.0-alpha.3
         version: 4.0.0-alpha.3(solid-js@2.0.4)
       iu:
-        specifier: 0.2.0
-        version: 0.2.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        specifier: file:../third_party/iu/iu-0.2.1-breadcrumbs.7e28125.tgz
+        version: file:third_party/iu/iu-0.2.1-breadcrumbs.7e28125.tgz(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       marked:
         specifier: 18.0.5
         version: 18.0.5
@@ -1550,8 +1550,9 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
-  iu@0.2.0:
-    resolution: {integrity: sha512-QXZhBA73q54a1C6X3s5zMx8tYpBIPVLFkTtLq3tyg4742UDUzPmmCs4SDm6HNwoJtpGHw2NDnDi0YiobMDopqQ==}
+  iu@file:third_party/iu/iu-0.2.1-breadcrumbs.7e28125.tgz:
+    resolution: {integrity: sha512-HxIXsIKYMJPeNFqlylFv47U83Y3Qn2jFJj8B4xJD1/wgLqgA51ELLv4tREEogDqk3E+k1TXmTgJAz2hrC2GiJA==, tarball: file:third_party/iu/iu-0.2.1-breadcrumbs.7e28125.tgz}
+    version: 0.2.1-breadcrumbs.7e28125
     engines: {node: '>=24'}
     peerDependencies:
       '@solidjs/web': ^2.0.0-rc.20
@@ -3393,7 +3394,7 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  iu@0.2.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4):
+  iu@file:third_party/iu/iu-0.2.1-breadcrumbs.7e28125.tgz(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4):
     dependencies:
       '@floating-ui/dom': 1.8.0
       '@iconify-icons/material-symbols': 2.0.9

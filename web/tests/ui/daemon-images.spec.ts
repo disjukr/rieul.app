@@ -391,7 +391,7 @@ test("daemon photo and management cards survive navigation and connection recove
   await button(page, "Software update").click();
   await page
     .getByRole("navigation", { name: "Daemon location" })
-    .getByRole("link", { name: "Daemon" })
+    .getByRole("button", { name: "Back to Daemon", exact: true })
     .click();
   await expect(picture).toHaveAttribute("src", src!);
   await expect(cards).toBeVisible();

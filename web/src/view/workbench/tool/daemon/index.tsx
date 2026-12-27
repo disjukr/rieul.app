@@ -571,11 +571,7 @@ function DaemonBreadcrumb(props: DaemonBreadcrumbProps) {
     }
     return path;
   });
-  return (
-    <div {...styles.breadcrumb()}>
-      <DaemonTrail label="Daemon location" items={items()} />
-    </div>
-  );
+  return <DaemonTrail label="Daemon location" items={items()} />;
 }
 function applyTerminalSessionsEvent(
   current: TerminalSessionInfo[],
@@ -1922,10 +1918,6 @@ namespace styles {
     minHeight: "220px",
     placeItems: "center",
     textAlign: "center",
-  });
-  export const breadcrumb = style({
-    flex: "1 1 auto",
-    minWidth: 0,
   });
   export const div = style({
     minWidth: "0",

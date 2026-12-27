@@ -296,7 +296,7 @@ test("Daemon overview shows one aggregate donut and links to per-RPC details", a
   await expect(details).toHaveCount(0);
   await expect(location).toContainText("Processes & windows");
   await expect(
-    location.getByRole("link", { name: "RPC support", exact: true }),
+    location.getByRole("button", { name: "RPC support", exact: true }),
   ).toBeVisible();
   await expect(
     category.getByText("SubscribeWindows(void) → stream<WindowsTableEvent>", {
@@ -307,13 +307,15 @@ test("Daemon overview shows one aggregate donut and links to per-RPC details", a
   await expect(category).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(tabCount);
   await location
-    .getByRole("link", { name: "RPC support", exact: true })
+    .getByRole("button", { name: "RPC support", exact: true })
     .click();
   await expect(
     details.getByRole("button", { name: /^Processes & windows ·/ }),
   ).toBeVisible();
   await expect(openProcesses).toBeVisible();
-  await location.getByRole("link", { name: "Daemon" }).click();
+  await location
+    .getByRole("button", { name: "Back to Daemon", exact: true })
+    .click();
   await expect(donut).toHaveCount(1);
   await page.goto(fixture + "empty");
   await expect(card).toContainText("0 of " + total + " RPCs supported");
