@@ -47,7 +47,7 @@ test("Splitting and resizing a pane preserves its running Execute desktop", asyn
 }) => {
   await page.goto(fixture + "&glass");
   await page.getByRole("row", { name: /HELLO\.EXE/ }).dblclick();
-  const original = page.locator('section[data-pane-id="pane"]');
+  const original = page.locator('[data-pane-id="pane"]:visible');
   const output = original.getByLabel("Program output");
   await expect(output).toHaveText("Hello from the Rieul Execute fixture!");
   const desktop = await original.locator(".execute-desktop").elementHandle();
@@ -55,8 +55,8 @@ test("Splitting and resizing a pane preserves its running Execute desktop", asyn
   const width = () => desktop.evaluate((element) => element.clientWidth);
   const initial = await width();
 
-  await original.getByRole("button", { name: "Split right" }).click();
-  const divider = page.getByRole("separator", { name: "Resize panes" });
+  await page.getByRole("button", { name: "Split right" }).click();
+  const divider = page.getByRole("separator", { name: /Workspace · Split/ });
   await expect(divider).toBeVisible();
   expect(await desktop.evaluate((element) => element.isConnected)).toBe(true);
   const split = await width();
@@ -64,7 +64,10 @@ test("Splitting and resizing a pane preserves its running Execute desktop", asyn
   await divider.press("ArrowRight");
   await expect.poll(width).toBeGreaterThan(split);
 
-  await page.getByRole("button", { name: "Pane actions" }).last().click();
+  await page
+    .getByRole("button", { name: /Pane \d+ actions/ })
+    .last()
+    .click();
   await page.getByRole("menuitem", { name: "Close pane" }).click();
   await expect(divider).toHaveCount(0);
   await expect.poll(width).toBe(initial);

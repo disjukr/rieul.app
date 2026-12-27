@@ -80,7 +80,7 @@ export function ExecuteViewer(props: {
   const decoder = new TextDecoder();
 
   // Switching tabs hides the desktop without closing the guest. The browser
-  // drops focus to the body, so remember which live surface was taking input.
+  // can leave focus on the clicked tab. Preserve keyboard and toolbar focus.
   let lastSurface: WeakRef<HTMLCanvasElement> | undefined;
   createEffect(
     () => props.focused,
@@ -88,10 +88,18 @@ export function ExecuteViewer(props: {
       if (!focused || !lastSurface) return;
       const frame = requestAnimationFrame(() => {
         const canvas = lastSurface?.deref();
+        const active = document.activeElement;
+        const panel = canvas?.closest('[role="tabpanel"]');
+        const clickedTab =
+          panel?.id &&
+          active?.matches(
+            '[role="tab"][aria-selected="true"]:not(:focus-visible)',
+          ) &&
+          active.getAttribute("aria-controls") === panel.id;
         if (
           canvas?.isConnected &&
           document.hasFocus() &&
-          document.activeElement === document.body
+          (active === document.body || clickedTab)
         )
           canvas.focus({ preventScroll: true });
       });

@@ -4,7 +4,7 @@ const fixture = "/tests/fixtures/daemon-name.html";
 const machine = (page: Page, id = "studio") =>
   page.locator(`[data-machine-group="${id}"]`);
 const tab = (page: Page, id: string) =>
-  page.locator(`[data-tab-machine="${id}"] [role="tab"]`);
+  page.locator(`[role="tab"]:has([data-tab-machine="${id}"])`);
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 const requests = (page: Page) =>

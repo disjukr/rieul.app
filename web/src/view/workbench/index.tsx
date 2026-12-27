@@ -20,7 +20,7 @@ export function WorkbenchRegion() {
       hasMachines() &&
       workbench()
         .panes()
-        .every((pane) => pane.tabs.length === 0),
+        .every((pane) => pane.tabs.length === 0 || !!pane.bounds),
   );
   return (
     <section

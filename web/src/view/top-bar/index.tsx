@@ -44,7 +44,7 @@ export function TopBarRegion() {
     if (!media.matches) return;
     const target = shell();
     if (
-      target?.querySelector(".workbench-tab") &&
+      target?.querySelector('.workbench [role="tab"]') &&
       !target.querySelector(".app-rail:focus-within")
     )
       target.scrollLeft = target.clientWidth;

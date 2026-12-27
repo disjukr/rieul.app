@@ -71,10 +71,6 @@
   background-color: rgb(24 41 58 / 0.025);
 }
 
-.app-shell[data-workspace-wallpaper] .workbench-pane-surface {
-  background-color: transparent;
-}
-
 /* Keep document backgrounds below the tab bar, not behind its glass. */
 .app-shell[data-workspace-wallpaper]
   .workbench-pane-body:has(
@@ -95,20 +91,6 @@
   ) {
   background-color: transparent;
   box-shadow: none;
-}
-
-.workbench[data-empty-workspace] > .workbench-pane-root {
-  visibility: hidden;
-}
-
-/* Keep the tab bar on one material regardless of the tool below it. Inactive
-   panes still dim their controls individually. */
-.app-shell[data-workspace-wallpaper] .workbench-pane {
-  opacity: 1;
-}
-
-.app-shell[data-workspace-wallpaper] .workbench-pane-head {
-  background-color: var(--workspace-bar);
 }
 
 .app-shell:has(> .workbench[data-empty-workspace]) > .app-glass {

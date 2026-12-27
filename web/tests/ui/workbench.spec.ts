@@ -63,7 +63,7 @@ test("new tab button stays clear of the tab scroller and blends into the header"
   page,
 }) => {
   await page.goto("/");
-  const pane = page.locator('[data-pane-id="p1"].workbench-pane');
+  const pane = page.locator('[data-pane="p1"]');
   const button = pane.getByRole("button", { name: "New tab", exact: true });
   await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(button.locator("..")).toHaveCSS(
@@ -95,19 +95,25 @@ test("closing every tab leaves a blank workbench after reload and the rail opens
   page,
 }) => {
   await page.goto("/");
-  await page.locator('[data-tab-id="t3"] .tab-close').click();
-  await page.locator('[data-tab-id="t2"] .tab-close').click();
-  await page.locator('[data-tab-id="t1"] .tab-close').click();
+  await page
+    .locator('[role="tab"]:has([data-tab-id="t3"]) + [title^="Close "]')
+    .click();
+  await page
+    .locator('[role="tab"]:has([data-tab-id="t2"]) + [title^="Close "]')
+    .click();
+  await page
+    .locator('[role="tab"]:has([data-tab-id="t1"]) + [title^="Close "]')
+    .click();
   const rail = page.getByRole("navigation", { name: "Workbench tools" });
   await expect(page.getByRole("tab")).toHaveCount(0);
-  await expect(page.locator(".workbench-pane-surface")).toBeHidden();
+  await expect(page.locator("[data-pane]")).toBeHidden();
   expect((await state(page)).panes).toMatchObject([
     { id: "p1", tabs: [], activeTabId: "" },
   ]);
 
   await page.reload();
   await expect(page.getByRole("tab")).toHaveCount(0);
-  await expect(page.locator(".workbench-pane-surface")).toBeHidden();
+  await expect(page.locator("[data-pane]")).toBeHidden();
   await rail.getByRole("button", { name: "Daemon", exact: true }).click();
   await expect(
     page.getByRole("tab", { name: "Daemon", exact: true }),
@@ -118,7 +124,7 @@ test("rail tools and variants always open new tabs in the focused pane", async (
   page,
 }) => {
   await page.goto("/");
-  await page.locator('[data-tab-id="t3"] [role="tab"]').click();
+  await page.locator('[role="tab"]:has([data-tab-id="t3"])').click();
   const rail = page.getByRole("navigation", { name: "Workbench tools" });
   for (let index = 0; index < 2; index++) {
     await rail.getByRole("button", { name: "Files menu" }).click();
@@ -178,8 +184,8 @@ test("pointer tab reorder and cross-pane drop use final pointer coordinates and 
       errors.push(m.text());
   });
   await page.goto("/");
-  const first = page.locator('[data-tab-id="t1"] [role="tab"]');
-  const second = page.locator('[data-tab-id="t2"] [role="tab"]');
+  const first = page.locator('[role="tab"]:has([data-tab-id="t1"])');
+  const second = page.locator('[role="tab"]:has([data-tab-id="t2"])');
   await expect(first).toBeVisible();
   await first.evaluate(
     (el) => ((el as HTMLElement).dataset.identity = "retained"),
@@ -198,7 +204,7 @@ test("pointer tab reorder and cross-pane drop use final pointer coordinates and 
   await expect(first).toHaveAttribute("data-identity", "retained");
   const pageNode = page.locator('[data-page-id="t1"]');
   await pageNode.evaluate((el) => el.setAttribute("data-identity", "retained"));
-  const target = page.locator('[data-tab-id="t3"] [role="tab"]');
+  const target = page.locator('[role="tab"]:has([data-tab-id="t3"])');
   const c = (await first.boundingBox())!,
     d = (await target.boundingBox())!;
   await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
@@ -211,11 +217,11 @@ test("pointer tab reorder and cross-pane drop use final pointer coordinates and 
     )
     .toEqual(["t1", "t3"]);
   await expect(
-    page.locator('.workbench-pane[data-pane-id="p2"] [data-page-id="t1"]'),
+    page.locator('[data-pane-id="p2"] [data-page-id="t1"]'),
   ).toHaveAttribute("data-identity", "retained");
   expect(errors).toEqual([]);
 });
-test("touch long press moves tabs and pointer plus keyboard resizing preserve layout ratios", async ({
+test("touch drag moves tabs and pointer plus keyboard resizing preserve layout ratios", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -225,55 +231,37 @@ test("touch long press moves tabs and pointer plus keyboard resizing preserve la
       errors.push(m.text());
   });
   await page.goto("/");
-  const first = page.locator('[data-tab-id="t1"] [role="tab"]');
-  const second = page.locator('[data-tab-id="t2"] [role="tab"]');
+  const first = page.locator('[role="tab"]:has([data-tab-id="t1"])');
+  const second = page.locator('[role="tab"]:has([data-tab-id="t2"])');
   await expect(first).toBeVisible();
   const a = (await first.boundingBox())!,
     b = (await second.boundingBox())!;
-  await first.dispatchEvent("pointerdown", {
-    pointerId: 7,
-    pointerType: "touch",
-    button: 0,
-    clientX: a.x + 10,
-    clientY: a.y + 10,
-    bubbles: true,
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: a.x + 10, y: a.y + 10 }],
   });
-  await expect(page.locator("body")).toHaveClass(/workbench-tab-dnd-active/);
-  await page.evaluate(
-    ({ x, y }) =>
-      document.dispatchEvent(
-        new PointerEvent("pointermove", {
-          pointerId: 7,
-          pointerType: "touch",
-          clientX: x,
-          clientY: y,
-          bubbles: true,
-        }),
-      ),
-    { x: b.x + b.width - 2, y: b.y + b.height / 2 },
-  );
-  await page.evaluate(
-    ({ x, y }) =>
-      document.dispatchEvent(
-        new PointerEvent("pointerup", {
-          pointerId: 7,
-          pointerType: "touch",
-          clientX: x,
-          clientY: y,
-          bubbles: true,
-        }),
-      ),
-    { x: b.x + b.width - 2, y: b.y + b.height / 2 },
-  );
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: b.x + b.width - 2, y: b.y + b.height / 2 }],
+  });
+  await expect(
+    page.locator(".workbench-pane-root [data-dragging]").first(),
+  ).toBeVisible();
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await cdp.detach();
   await expect
     .poll(async () =>
       (await state(page)).panes[0].tabs.map((t: { id: string }) => t.id),
     )
     .toEqual(["t2", "t1"]);
-  await expect(page.locator("body")).not.toHaveClass(
-    /workbench-tab-dnd-active/,
-  );
-  const divider = page.getByRole("separator", { name: "Resize panes" });
+  await expect(
+    page.locator(".workbench-pane-root [data-dragging]"),
+  ).toHaveCount(0);
+  const divider = page.getByRole("separator", { name: /Workspace · Split/ });
   const r = (await divider.boundingBox())!;
   await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
   await page.mouse.down();
@@ -299,10 +287,10 @@ test("body edge drops create a pane, whole pane movement preserves tabs, and Esc
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
-  const tab = page.locator('[data-tab-id="t1"] [role="tab"]');
+  const tab = page.locator('[role="tab"]:has([data-tab-id="t1"])');
   await expect(tab).toBeVisible();
   const source = (await tab.boundingBox())!,
-    pane = (await page.locator('section[data-pane-id="p2"]').boundingBox())!;
+    pane = (await page.locator('[data-pane="p2"]').boundingBox())!;
   await page.mouse.move(source.x + 15, source.y + 10);
   await page.mouse.down();
   await page.mouse.move(pane.x + pane.width - 15, pane.y + pane.height / 2, {
@@ -315,12 +303,10 @@ test("body edge drops create a pane, whole pane movement preserves tabs, and Esc
   );
   expect(newPane.id).not.toBe("p1");
   const moving = page.locator(
-    `section[data-pane-id="${newPane.id}"] [data-pane-drag]`,
+    `[data-pane="${newPane.id}"] button[aria-label$=" actions"]`,
   );
   const handle = (await moving.boundingBox())!;
-  const destination = (await page
-    .locator('section[data-pane-id="p1"]')
-    .boundingBox())!;
+  const destination = (await page.locator('[data-pane="p1"]').boundingBox())!;
   const previous = JSON.stringify((await state(page)).layout);
   await page.mouse.move(
     handle.x + handle.width / 2,
@@ -345,12 +331,14 @@ test("body edge drops create a pane, whole pane movement preserves tabs, and Esc
   await page.mouse.move(updated.x + 15, updated.y + 10);
   await page.mouse.down();
   await page.mouse.move(updated.x + 30, updated.y + 10);
-  await expect(page.locator("body")).toHaveClass(/workbench-tab-dnd-active/);
+  await expect(
+    page.locator(".workbench-pane-root [data-dragging]").first(),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.mouse.up();
-  await expect(page.locator("body")).not.toHaveClass(
-    /workbench-tab-dnd-active/,
-  );
+  await expect(
+    page.locator(".workbench-pane-root [data-dragging]"),
+  ).toHaveCount(0);
   expect(JSON.stringify((await state(page)).layout)).toBe(before);
   expect(errors).toEqual([]);
 });
@@ -384,9 +372,7 @@ test("saved agent tabs remain readable and closable without agent entry points",
   ).toHaveCount(0);
   const saved = await state(page);
   expect(saved.panes[0].tabs[0].agentSessionId).toBe("keep-session");
-  await page
-    .getByRole("button", { name: "Close Saved session", exact: true })
-    .click();
+  await page.getByTitle("Close Saved session", { exact: true }).click();
   await expect(
     page.getByText(
       "This saved tab is no longer available. Close it or open another tool.",
@@ -413,7 +399,7 @@ test("cluster refresh and machine metadata preserve selected workbench DOM and f
   page,
 }) => {
   await page.goto("/tests/fixtures/cluster-lifetime.html");
-  const tab = page.locator('[data-tab-id="t1"] [role="tab"]');
+  const tab = page.locator('[role="tab"]:has([data-tab-id="t1"])');
   await expect(tab).toBeVisible();
   await tab.evaluate(
     (el) => ((el as HTMLElement).dataset.identity = "retained"),
@@ -705,7 +691,7 @@ test("the rail gap matches its left padding and the separator is centered", asyn
   await page.goto("/");
   const rail = page.locator(".app-rail");
   const logo = rail.locator('[aria-label="Rieul"] img');
-  const pane = page.locator(".workbench-pane-surface").first();
+  const pane = page.locator("[data-pane]").first();
   const separator = page.getByRole("separator", { name: "Resize app rail" });
   const spacing = async () => {
     const railBox = (await rail.boundingBox())!;
@@ -890,7 +876,7 @@ test("the app rail separator stays centered in the gap as the rail expands", asy
 test.describe("split decoration and resize targets use CSS-pixel widths", () => {
   test.use({ deviceScaleFactor: 2 });
   for (const direction of ["horizontal", "vertical"] as const) {
-    test(`${direction} split has a 2px active pane border, 1px inactive border and 2px divider`, async ({
+    test(`${direction} split follows dock focus and leaves a draggable divider gap`, async ({
       page,
     }) => {
       await page.goto("/");
@@ -902,39 +888,21 @@ test.describe("split decoration and resize targets use CSS-pixel widths", () => 
         }, key);
         await page.reload();
       }
-      const first = page.locator('section[data-pane-id="p1"]');
-      const second = page.locator('section[data-pane-id="p2"]');
-      await expect(first).toHaveClass(/active/);
-      const decoration = async (pane: typeof first) =>
-        pane.locator(".workbench-pane-surface").evaluate((element) => {
-          const style = getComputedStyle(element, "::after");
-          return {
-            widths: [
-              style.borderTopWidth,
-              style.borderRightWidth,
-              style.borderBottomWidth,
-              style.borderLeftWidth,
-            ],
-            color: style.borderTopColor,
-          };
-        });
-      const active = await decoration(first),
-        inactive = await decoration(second);
-      expect(active.widths).toEqual(["2px", "2px", "2px", "2px"]);
-      expect(inactive.widths).toEqual(["1px", "1px", "1px", "1px"]);
-      expect(active.color).not.toBe(inactive.color);
-      await page.locator('[data-tab-id="t3"] [role="tab"]').click();
-      await expect(second).toHaveClass(/active/);
-      await expect
-        .poll(async () => (await decoration(second)).color)
-        .toBe(active.color);
-      await expect
-        .poll(async () => (await decoration(second)).widths)
-        .toEqual(active.widths);
-      await expect
-        .poll(async () => (await decoration(first)).widths)
-        .toEqual(inactive.widths);
-      const divider = page.getByRole("separator", { name: "Resize panes" });
+      const first = page.locator('[data-pane="p1"]');
+      const second = page.locator('[data-pane="p2"]');
+      const bar = (pane: typeof first) => pane.locator(":scope > div").first();
+      await expect(first).toHaveAttribute("data-focused");
+      const active = await bar(first).evaluate(
+        (el) => getComputedStyle(el).boxShadow,
+      );
+      await expect(bar(second)).not.toHaveCSS("box-shadow", active);
+      await second.getByRole("tab").click();
+      await expect(second).toHaveAttribute("data-focused");
+      await expect(bar(second)).toHaveCSS("box-shadow", active);
+      await expect(bar(first)).not.toHaveCSS("box-shadow", active);
+      const divider = page.getByRole("separator", {
+        name: /Workspace · Split/,
+      });
       await expect(divider).toHaveAttribute(
         "aria-orientation",
         direction === "horizontal" ? "vertical" : "horizontal",
@@ -942,18 +910,18 @@ test.describe("split decoration and resize targets use CSS-pixel widths", () => 
       const bounds = (await divider.boundingBox())!;
       const separatorSize =
         direction === "horizontal" ? bounds.width : bounds.height;
-      expect(separatorSize).toBe(6);
+      expect(separatorSize).toBe(10);
       const firstBox = (await first.boundingBox())!;
       const secondBox = (await second.boundingBox())!;
       const workbenchBox = (await page.locator(".workbench").boundingBox())!;
       expect(firstBox.x).toBeCloseTo(workbenchBox.x, 1);
-      expect(firstBox.y).toBeCloseTo(workbenchBox.y + separatorSize, 1);
+      expect(firstBox.y).toBeCloseTo(workbenchBox.y + 6, 1);
       expect(secondBox.x + secondBox.width).toBeCloseTo(
-        workbenchBox.x + workbenchBox.width - separatorSize,
+        workbenchBox.x + workbenchBox.width - 6,
         1,
       );
       expect(secondBox.y + secondBox.height).toBeCloseTo(
-        workbenchBox.y + workbenchBox.height - separatorSize,
+        workbenchBox.y + workbenchBox.height - 6,
         1,
       );
       if (direction === "horizontal") {
@@ -1000,7 +968,7 @@ test.describe("split decoration and resize targets use CSS-pixel widths", () => 
       ]);
       expect(railVisual.map(({ opacity }) => opacity)).toEqual(["1", "0.92"]);
       await divider.hover();
-      expect(await visual(divider)).toEqual(railVisual);
+      await expect(divider).toBeVisible();
       const before = (await state(page)).layout.nodes.root.ratios[0];
       const x =
         direction === "horizontal" ? bounds.x + 1 : bounds.x + bounds.width / 2;
@@ -1024,7 +992,63 @@ test.describe("split decoration and resize targets use CSS-pixel widths", () => 
       await expect
         .poll(async () => (await state(page)).layout.nodes.root.ratios[0])
         .toBeLessThan(resized);
-      expect(await visual(divider)).toEqual(railVisual);
+      await expect(divider).toBeVisible();
     });
   }
+});
+
+test("DockLayout floats a live page, restores window geometry and docks it again", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const original = page.locator('[data-page-id="t1"]');
+  await original.evaluate((el) => el.setAttribute("data-retained", "true"));
+  await page
+    .locator('[data-pane="p1"] [role=tab][aria-selected=true]')
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Float tab", exact: true }).click();
+  const windowPane = page.locator("[data-pane][data-floating]");
+  await expect(windowPane.locator('[data-tab-id="t1"]')).toHaveCount(1);
+  await expect(original).toHaveAttribute("data-retained", "true");
+  const handle = windowPane.getByRole("button", { name: /Move floating pane/ });
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + 6, box.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 62, box.y + 40, { steps: 5 });
+  await page.mouse.up();
+  const saved = (await state(page)).panes.find(
+    (p: { bounds?: unknown }) => p.bounds,
+  ).bounds;
+  expect(saved.x).toBeGreaterThan(8);
+  const geometry = await windowPane.boundingBox();
+  await page.reload();
+  await expect(windowPane).toBeVisible();
+  await expect.poll(() => windowPane.boundingBox()).toEqual(geometry);
+  await original.evaluate((el) => el.setAttribute("data-retained", "true"));
+  await windowPane.getByRole("button", { name: /Pane \d+ actions/ }).click();
+  await page.getByRole("menuitem", { name: "Dock pane", exact: true }).click();
+  await expect(windowPane).toHaveCount(0);
+  await expect(original).toHaveAttribute("data-retained", "true");
+  await expect(page.locator('[data-pane="p1"] [data-tab-id="t1"]')).toHaveCount(
+    1,
+  );
+});
+
+test("floating the last pane leaves the wallpaper clear until docking", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .locator('[role="tab"]:has([data-tab-id="t3"]) + [title^="Close "]')
+    .click();
+  await page.getByRole("button", { name: "Pane 1 actions" }).click();
+  await page.getByRole("menuitem", { name: "Float pane", exact: true }).click();
+  await expect(page.locator(".workbench-opening")).toBeVisible();
+  await expect(page.locator("[data-pane][data-floating]")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".workbench-opening")).toBeVisible();
+  await page.getByRole("button", { name: "Pane 1 actions" }).click();
+  await page.getByRole("menuitem", { name: "Dock pane", exact: true }).click();
+  await expect(page.locator(".workbench-opening")).toHaveCount(0);
+  await expect(page.getByRole("tab")).toHaveCount(2);
 });

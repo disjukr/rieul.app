@@ -57,12 +57,21 @@ test.beforeEach(async ({ page }) => {
 });
 
 const button = (scope: Locator | Page, name: string) =>
-  scope.getByRole("button", { name, exact: true });
+  name === "Pane actions" || name === "Move pane"
+    ? scope.getByRole("button", { name: /Pane \d+ actions/ })
+    : name.startsWith("Close ")
+      ? scope.getByTitle(name, { exact: true })
+      : scope.getByRole("button", { name, exact: true });
 const group = (page: Page, id: string) =>
   page.locator('[data-machine-group="' + id + '"]');
 const item = (page: Page, name: string) =>
-  page.getByRole("menuitem", { name, exact: true });
-const activePane = (page: Page) => page.locator(".workbench-pane.active");
+  page.getByRole("menuitem", {
+    name: name.startsWith("Move to pane")
+      ? new RegExp("^Move tab to pane " + name.slice(-1) + " · ")
+      : name,
+    exact: true,
+  });
+const activePane = (page: Page) => page.locator("[data-pane][data-focused]");
 const calls = (page: Page) =>
   page.evaluate(
     () =>
@@ -82,7 +91,9 @@ test("machine disclosures and metadata never replace a page, tool launches follo
   await item(page, "Trash").click();
   const trash = page.getByRole("tab", { name: "Trash" });
   await expect(trash).toHaveAttribute("title", "Studio · Trash");
-  const firstPage = page.locator("[data-page-id]").first();
+  const firstPage = page.locator(
+    `[data-page-id="${await trash.locator("[data-tab-id]").getAttribute("data-tab-id")}"]`,
+  );
   await firstPage.evaluate((el) =>
     el.setAttribute("data-identity", "retained"),
   );
@@ -106,7 +117,7 @@ test("machine disclosures and metadata never replace a page, tool launches follo
   );
   await expect(firstPage).toHaveAttribute("data-identity", "retained");
   await button(page, "Split right").click();
-  await expect(page.locator(".workbench-pane")).toHaveCount(2);
+  await expect(page.locator("[data-pane]")).toHaveCount(2);
   await button(activePane(page), "New tab").click();
   await item(page, "Change machine: Build").click();
   await item(page, "Studio").click();
@@ -244,7 +255,7 @@ test("the compact rail opens a tool chooser without changing which machines are 
   await button(tools, "Files menu").click();
   await item(page, "Root").click();
   await expect(tools).toHaveCount(0);
-  await expect(page.getByRole("tab")).toHaveAccessibleDescription("Build");
+  await expect(page.getByRole("tab")).toHaveAttribute("title", /^Build · /);
   await button(page, "Expand sidebar").click();
   await expect(button(page, "Build")).toHaveAttribute("aria-expanded", "false");
   await expect(button(page, "Studio")).toHaveAttribute("aria-expanded", "true");
@@ -343,7 +354,7 @@ test("Close sends one request per machine and session, preserving other views. D
     .getByRole("tab", { name: "a2", exact: true })
     .click({ button: "right" });
   await item(page, "Detach").click();
-  await expect(page.locator(".workbench-pane")).toHaveCount(1);
+  await expect(page.locator("[data-pane]")).toHaveCount(1);
   await button(page, "Close a3").click();
   await expect
     .poll(() => calls(page))
@@ -370,7 +381,7 @@ test("closing a mixed pane routes each final terminal to its own daemon", async 
       "A https://a.invalid:9012 close other",
       "B https://b.invalid:9012 close same",
     ]);
-  await expect(page.locator(".workbench-pane")).toHaveCount(1);
+  await expect(page.locator("[data-pane]")).toHaveCount(1);
   await expect(
     page.getByRole("tab", { name: "a3", exact: true }),
   ).toBeVisible();
@@ -422,10 +433,10 @@ test("a phone can split vertically and focus either visible pane without a picke
   await page.goto(fixture);
   await button(group(page, "A"), "Daemon").click();
   await button(page, "Pane actions").click();
-  await item(page, "Split down").click();
+  await item(page, "Duplicate below").click();
   await button(page, "Back to app rail").click();
   await button(group(page, "B"), "Apps").click();
-  const panes = page.locator(".workbench-pane");
+  const panes = page.locator("[data-pane]");
   await expect(page.getByRole("combobox", { name: "Switch pane" })).toHaveCount(
     0,
   );
@@ -437,7 +448,7 @@ test("a phone can split vertically and focus either visible pane without a picke
   expect(top.width).toBe(390);
   expect(bottom.width).toBe(390);
   expect(top.y + top.height).toBeLessThan(bottom.y);
-  const divider = page.getByRole("separator", { name: "Resize panes" });
+  const divider = page.getByRole("separator", { name: /Workspace · Split/ });
   await expect(divider).toHaveAttribute("aria-orientation", "horizontal");
   await divider.press("ArrowDown");
   await expect
@@ -448,21 +459,19 @@ test("a phone can split vertically and focus either visible pane without a picke
   const back = (await button(page, "Back to app rail").boundingBox())!;
   const handle = (await panes
     .first()
-    .locator("[data-pane-drag]")
+    .locator('button[aria-label$=" actions"]')
     .boundingBox())!;
   expect(handle.x).toBeGreaterThanOrEqual(back.x + back.width);
-  await expect(panes.last()).toHaveClass(/active/);
+  await expect(panes.last()).toHaveAttribute("data-focused");
   await panes.first().getByRole("tab", { name: "Daemon" }).click();
-  await expect(panes.first()).toHaveClass(/active/);
+  await expect(panes.first()).toHaveAttribute("data-focused");
   await expect(page.getByRole("tab", { name: "Apps" })).toBeInViewport();
   await button(panes.first(), "Pane actions").click();
-  await expect(item(page, "Move to pane 2")).toHaveAccessibleDescription(
-    "Build · Apps",
-  );
-  await expect(item(page, "Split right")).toBeVisible();
+  await expect(item(page, "Move to pane 2")).toHaveAccessibleName(/ · Apps$/);
+  await expect(item(page, "Duplicate right")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1160, height: 750 });
-  await expect(page.locator(".workbench-pane:visible")).toHaveCount(2);
+  await expect(page.locator("[data-pane]:visible")).toHaveCount(2);
   expect((await state(page)).layout).toEqual(previous.layout);
 });
 
@@ -483,10 +492,7 @@ test.describe("phone touch controls", () => {
       type: "touchStart",
       touchPoints: [{ x, y }],
     });
-    if (action === "move")
-      await expect(page.locator("body")).toHaveClass(
-        /workbench-tab-dnd-active/,
-      );
+
     for (let step = 1; step <= 5; step++) {
       await cdp.send("Input.dispatchTouchEvent", {
         type: "touchMove",
@@ -518,6 +524,10 @@ test.describe("phone touch controls", () => {
       // stationary contact. A fling can consume the next tap on Linux.
       await page.waitForTimeout(100);
     }
+    if (action === "move")
+      await expect(
+        page.locator(".workbench-pane-root [data-dragging]").first(),
+      ).toBeVisible();
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchEnd",
       touchPoints: [],
@@ -531,8 +541,8 @@ test.describe("phone touch controls", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await withSessions(page);
     await page.locator(".workbench").scrollIntoViewIfNeeded();
-    const left = page.locator('.workbench-pane[data-pane-id="left"]');
-    const right = page.locator('.workbench-pane[data-pane-id="right"]');
+    const left = page.locator('[data-pane="left"]');
+    const right = page.locator('[data-pane="right"]');
     await expect(left).toBeInViewport({ ratio: 0.99 });
     const before = (await left.boundingBox())!;
     await touchDrag(
@@ -542,7 +552,7 @@ test.describe("phone touch controls", () => {
       "move",
     );
     await expect(
-      page.getByRole("separator", { name: "Resize panes" }),
+      page.getByRole("separator", { name: /Workspace · Split/ }),
     ).toHaveAttribute("aria-orientation", "horizontal");
     const top = (await left.boundingBox())!;
     expect(top.y + top.height).toBeLessThan((await right.boundingBox())!.y);
@@ -557,10 +567,10 @@ test.describe("phone touch controls", () => {
     await page.setViewportSize({ width: 320, height: 640 });
     await withSessions(page);
     await page.locator(".workbench").scrollIntoViewIfNeeded();
-    const panes = page.locator(".workbench-pane");
+    const panes = page.locator("[data-pane]");
     const right = panes.last();
     await button(right, "Pane actions").tap();
-    await item(page, "Split right").tap();
+    await item(page, "Duplicate right").tap();
     await expect(panes).toHaveCount(3);
     for (const name of ["Move pane", "New tab", "Split down", "Pane actions"]) {
       const control = button(right, name);
@@ -575,7 +585,7 @@ test.describe("phone touch controls", () => {
     page,
   }) => {
     await withSessions(page);
-    const panes = page.locator(".workbench-pane");
+    const panes = page.locator("[data-pane]");
     const left = panes.first(),
       right = panes.last();
     const tab = page.getByRole("tab", { name: "a2", exact: true });
@@ -592,7 +602,7 @@ test.describe("phone touch controls", () => {
       ratio: 0.98,
     });
     await expect(button(page, "Move pane")).toHaveCount(2);
-    const divider = page.getByRole("separator", { name: "Resize panes" });
+    const divider = page.getByRole("separator", { name: /Workspace · Split/ });
     await expect(divider).toHaveAttribute("aria-orientation", "vertical");
     const bounds = (await divider.boundingBox())!;
     const before = (await left.boundingBox())!;
@@ -622,10 +632,9 @@ test.describe("phone touch controls", () => {
     await actions.tap();
     await expect(actions).toHaveAttribute("aria-expanded", "true");
     await item(page, "Move to pane 2").tap();
-    await expect(right.locator('[data-page-id="a2"]')).toHaveAttribute(
-      "data-retained",
-      "",
-    );
+    await expect(
+      page.locator('[data-pane-id="right"] [data-page-id="a2"]'),
+    ).toHaveAttribute("data-retained", "");
     await expect(tab).toBeInViewport({ ratio: 0.98 });
     await expect(right.locator('[data-tab-id="a2"]')).toHaveAttribute(
       "data-tab-machine",
@@ -654,19 +663,17 @@ test("menu moves keep the source page alive without cloning or closing its termi
     node.firstElementChild!.setAttribute("data-original-tool", "");
   });
   await button(activePane(page), "Pane actions").click();
-  await expect(item(page, "Move to pane 2")).toHaveAccessibleDescription(
-    "Studio · a3",
-  );
+  await expect(item(page, "Move to pane 2")).toHaveAccessibleName(/ · a3$/);
   await item(page, "Move to pane 2").click();
-  await expect(activePane(page).locator('[data-page-id="a1"]')).toHaveAttribute(
+  await expect(page.locator('[data-page-id="a1"]:visible')).toHaveAttribute(
     "data-session",
     "still-mounted",
   );
-  await expect(activePane(page)).toHaveAttribute("data-pane-id", "right");
+  await expect(activePane(page)).toHaveAttribute("data-pane", "right");
   await button(activePane(page), "Pane actions").click();
-  await item(page, "Move to new pane").click();
-  await expect(page.locator(".workbench-pane")).toHaveCount(3);
-  await expect(activePane(page).locator('[data-page-id="a1"]')).toHaveAttribute(
+  await item(page, "Split right").click();
+  await expect(page.locator("[data-pane]")).toHaveCount(3);
+  await expect(page.locator('[data-page-id="a1"]:visible')).toHaveAttribute(
     "data-session",
     "still-mounted",
   );
@@ -676,9 +683,9 @@ test("menu moves keep the source page alive without cloning or closing its termi
   );
   await button(activePane(page), "Pane actions").click();
   await item(page, "Move to pane 1").click();
-  await expect(page.locator(".workbench-pane")).toHaveCount(2);
-  await expect(activePane(page)).toHaveAttribute("data-pane-id", "left");
-  await expect(activePane(page).locator('[data-page-id="a1"]')).toHaveAttribute(
+  await expect(page.locator("[data-pane]")).toHaveCount(2);
+  await expect(activePane(page)).toHaveAttribute("data-pane", "left");
+  await expect(page.locator('[data-page-id="a1"]:visible')).toHaveAttribute(
     "data-session",
     "still-mounted",
   );
@@ -773,11 +780,10 @@ for (const hasTouch of [false, true]) {
       await daemon.focus();
       await page.keyboard.press("Enter");
       const pane = activePane(page);
-      await expect(pane.locator(".workbench-tab.active")).toHaveCSS(
-        "height",
-        height,
-      );
-      await expect(pane.locator(".workbench-pane-head")).toHaveCSS(
+      await expect(
+        pane.locator("[role=presentation][data-selected]"),
+      ).toHaveCSS("height", height);
+      await expect(pane.locator(":scope > div").first()).toHaveCSS(
         "height",
         height,
       );
@@ -785,14 +791,14 @@ for (const hasTouch of [false, true]) {
         "height",
         height,
       );
-      await expect(pane.locator(".tab-close")).toHaveCSS(
+      await expect(pane.locator("[role=tab] + [title^=Close]")).toHaveCSS(
         "width",
         hasTouch ? "32px" : "22px",
       );
       await expect(button(pane, "New tab")).toHaveCSS("height", height);
       await expect(button(pane, "Pane actions")).toHaveCSS("height", height);
       expect(
-        await pane
+        await page
           .locator(".workbench-pane-body")
           .evaluate((el) =>
             getComputedStyle(el).getPropertyValue("--iu-row-height"),

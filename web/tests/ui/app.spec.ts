@@ -209,14 +209,14 @@ test("pane split and close preserve the controlled workbench layout", async ({
   await page.goto("/");
   await page.getByRole("button", { name: "Files", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Pane actions", exact: true }),
+    page.getByRole("button", { name: /Pane \d+ actions/ }),
   ).toHaveCount(1);
   await page.getByRole("button", { name: "Split right", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Pane actions", exact: true }),
+    page.getByRole("button", { name: /Pane \d+ actions/ }),
   ).toHaveCount(2);
   await page
-    .getByRole("button", { name: "Pane actions", exact: true })
+    .getByRole("button", { name: /Pane \d+ actions/ })
     .last()
     .click();
   await expect
@@ -234,7 +234,7 @@ test("pane split and close preserve the controlled workbench layout", async ({
     .toBe(true);
   await page.getByRole("menuitem", { name: "Close pane", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Pane actions", exact: true }),
+    page.getByRole("button", { name: /Pane \d+ actions/ }),
   ).toHaveCount(1);
   expect(errors).toEqual([]);
 });

@@ -202,7 +202,7 @@ namespace styles {
       gridTemplateColumns: "100% 100% !important",
       gridTemplateRows: "minmax(0,1fr) !important",
       selectors: {
-        "&.workbench-tab-dnd-active": {
+        "&:has(.workbench-pane-root [data-dragging])": {
           scrollSnapType: "none !important",
           WebkitUserSelect: "none",
           userSelect: "none",

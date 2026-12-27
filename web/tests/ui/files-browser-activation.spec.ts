@@ -226,12 +226,12 @@ test("edits made during a slow save stay dirty when the older acknowledgement ar
   await page.evaluate(() => window.executeWatchFixture.releaseWrite());
   await expect(page.getByText("Saving", { exact: true })).toHaveCount(0);
   await expect(editor).toContainText("Submitted newer draft");
-  await page
-    .getByRole("button", {
-      name: "Close " + textName + " with unsaved changes",
-      exact: true,
-    })
-    .click();
+  const dirtyTab = page.getByRole("tab", {
+    name: textName + " · Unsaved",
+    exact: true,
+  });
+  await expect(dirtyTab).toHaveAttribute("data-dirty");
+  await dirtyTab.press("Delete");
   await expect(page.getByRole("dialog")).toContainText("Unsaved changes");
   expect(
     await page.evaluate(
