@@ -387,7 +387,7 @@ function ProcessListView(props: ProcessListViewProps) {
         if (view() === "loading") {
           return (
             <EmptyState
-              class={layout.empty().class}
+              class={layout.loading().class}
               icon={<Spinner />}
               title="Loading processes"
             />
@@ -480,7 +480,7 @@ function ProcessChildrenView(props: ProcessChildrenViewProps) {
         if (view() === "loading") {
           return (
             <EmptyState
-              class={layout.empty().class}
+              class={layout.loading().class}
               icon={<Spinner />}
               title="Loading child processes"
             />
@@ -789,7 +789,7 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
         if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
           return (
             <EmptyState
-              class={layout.empty().class}
+              class={layout.loading().class}
               icon={<Spinner />}
               title="Loading process"
             />
@@ -1110,7 +1110,7 @@ function ProcessResourcesInUseView(props: ProcessResourcesInUseViewProps) {
         if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
           return (
             <EmptyState
-              class={layout.empty().class}
+              class={layout.loading().class}
               icon={<Spinner />}
               title="Loading resources in use"
             />
@@ -1327,7 +1327,7 @@ function ProcessSocketsInUseView(props: ProcessSocketsInUseViewProps) {
         if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
           return (
             <EmptyState
-              class={layout.empty().class}
+              class={layout.loading().class}
               icon={<Spinner />}
               title="Loading sockets in use"
             />
@@ -1525,7 +1525,7 @@ function ProcessModulesView(props: ProcessModulesViewProps) {
         if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
           return (
             <EmptyState
-              class={layout.empty().class}
+              class={layout.loading().class}
               icon={<Spinner />}
               title="Loading modules"
             />

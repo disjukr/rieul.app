@@ -316,7 +316,7 @@ function WindowListView(props: WindowListViewProps) {
         if (view() === "loading" || view() === "idle") {
           return (
             <EmptyState
-              class={layout.empty().class}
+              class={layout.loading().class}
               icon={<Spinner />}
               title="Loading windows"
             />
@@ -495,7 +495,7 @@ function WindowDetailView(props: WindowDetailViewProps) {
         if (state().phase === "loading" || state().phase === "idle") {
           return (
             <EmptyState
-              class={layout.empty().class}
+              class={layout.loading().class}
               icon={<Spinner />}
               title="Loading window"
             />

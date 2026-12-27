@@ -76,6 +76,12 @@ export namespace styles {
     whiteSpace: "normal",
     padding: "1rem",
   });
+  export const loading = style({
+    flex: "1 1 0%",
+    minHeight: 0,
+    overflow: "auto",
+    justifyContent: "safe center",
+  });
   export const empty = style({
     flex: "1 1 0%",
     minHeight: 0,
