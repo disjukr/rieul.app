@@ -4,11 +4,6 @@ settings:
   autoInstallPeers: false
   excludeLinksFromLockfile: false
 
-patchedDependencies:
-  iu@0.1.0:
-    hash: 9e944ac770a02ddb6e21b37cef10fe951d702102a2d27230c5bebb22939c40af
-    path: patches/iu@0.1.0.patch
-
 importers:
 
   .:
@@ -77,8 +72,8 @@ importers:
         specifier: 4.0.0-alpha.3
         version: 4.0.0-alpha.3(solid-js@2.0.4)
       iu:
-        specifier: 0.1.0
-        version: 0.1.0(patch_hash=9e944ac770a02ddb6e21b37cef10fe951d702102a2d27230c5bebb22939c40af)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        specifier: 0.2.0
+        version: 0.2.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       marked:
         specifier: 18.0.5
         version: 18.0.5
@@ -1555,8 +1550,8 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
-  iu@0.1.0:
-    resolution: {integrity: sha512-qmS+8ho6bSakSzYeGvScNSfIfIJfSYdQrky5bYoWYonCibllg+cY7ZhFeUshHTSCOO+UzhMKlL3Y9weAVho8kg==}
+  iu@0.2.0:
+    resolution: {integrity: sha512-QXZhBA73q54a1C6X3s5zMx8tYpBIPVLFkTtLq3tyg4742UDUzPmmCs4SDm6HNwoJtpGHw2NDnDi0YiobMDopqQ==}
     engines: {node: '>=24'}
     peerDependencies:
       '@solidjs/web': ^2.0.0-rc.20
@@ -3398,7 +3393,7 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  iu@0.1.0(patch_hash=9e944ac770a02ddb6e21b37cef10fe951d702102a2d27230c5bebb22939c40af)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4):
+  iu@0.2.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4):
     dependencies:
       '@floating-ui/dom': 1.8.0
       '@iconify-icons/material-symbols': 2.0.9

@@ -8,6 +8,3 @@ onlyBuiltDependencies:
   - "@resvg/resvg-js"
   - "@napi-rs/canvas"
   - sharp
-
-patchedDependencies:
-  iu@0.1.0: patches/iu@0.1.0.patch
