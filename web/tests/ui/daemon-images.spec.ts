@@ -356,14 +356,18 @@ test("the appearance draft stays mounted during exit and is discarded when reope
   const dialog = page.getByRole("dialog", { name: "Edit appearance" });
   const input = dialog.getByRole("textbox", { name: "Daemon name" });
   await input.fill("unsaved draft");
-  const handle = await input.elementHandle();
+  const handle = (await input.elementHandle())!;
   const retained = await dialog.evaluate(async (el) => {
     const field = el.querySelector<HTMLInputElement>("input[type=text]")!;
     el.querySelector<HTMLButtonElement>(
       'button[aria-label="Close editor"]',
     )!.click();
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    return el.inert && field.isConnected && field.value === "unsaved draft";
+    return (
+      el.hasAttribute("inert") &&
+      field.isConnected &&
+      field.value === "unsaved draft"
+    );
   });
   expect(retained).toBe(true);
   await expect.poll(() => handle.evaluate((el) => el.isConnected)).toBe(false);
