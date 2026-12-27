@@ -1,3 +1,4 @@
+import { Button, Dialog, root } from "iu";
 import { style } from "../../../../../../../../zyzz.config.ts";
 import {
   onCleanup,
@@ -77,15 +78,15 @@ export default function TextFileViewer() {
   const fileVersionKey = createMemo(() =>
     textFileVersionKey(fsEntry().path, fsEntry().size, fsEntry().modifiedAtMs),
   );
-  const externallyChanged = createMemo(() => {
+  const externalVersion = createMemo(() => {
     const latest = explorer?.()?.openedFile();
-    return (
-      dirty() &&
-      latest?.path === fsEntry().path &&
-      latest !== undefined &&
-      textFileVersionKey(latest.path, latest.size, latest.modifiedAtMs) !==
-        fileVersionKey()
+    if (!dirty() || !latest || latest.path !== fsEntry().path) return;
+    const version = textFileVersionKey(
+      latest.path,
+      latest.size,
+      latest.modifiedAtMs,
     );
+    return version !== fileVersionKey() ? version : undefined;
   });
   const [state, setState] = createSignal<FileReadState>({ phase: "loading" });
   const readyState = createMemo(() => {
@@ -189,15 +190,33 @@ export default function TextFileViewer() {
       };
     });
   }
+  const [overwrite, setOverwrite] = createSignal<{
+    text: string;
+    version: string;
+  }>();
+  // Directory watches continue while the dialog is open. Only confirm the
+  // version the user was warned about, and only with the same local draft.
+  const pendingOverwrite = createMemo(() => {
+    const pending = overwrite();
+    return pending &&
+      pending.version === externalVersion() &&
+      pending.text === readyState()?.draftText
+      ? pending
+      : undefined;
+  });
+  createEffect(pendingOverwrite, (pending) => {
+    if (!pending) setOverwrite(undefined);
+  });
   function saveDraftText(nextText: string) {
-    if (readyState()?.saving) return;
-    if (
-      externallyChanged() &&
-      !globalThis.confirm(
-        "The file changed on the machine. Overwrite it with your draft?",
-      )
-    )
+    if (!readyState() || readyState()?.saving) return;
+    const version = externalVersion();
+    if (version) {
+      setOverwrite({ text: nextText, version });
       return;
+    }
+    writeDraft(nextText);
+  }
+  function writeDraft(nextText: string) {
     const saveId = ++saveGeneration;
     const savedEntry = fsEntry();
     const savedViewer = viewer();
@@ -309,11 +328,11 @@ export default function TextFileViewer() {
             />
             {readyState()!.saving ||
             readyState()!.saveError ||
-            externallyChanged() ? (
+            externalVersion() ? (
               <div {...styles.div2()} role="status">
                 {readyState()!.saving
                   ? "Saving"
-                  : externallyChanged()
+                  : externalVersion()
                     ? "The file changed on the machine. Your draft is preserved."
                     : readyState()!.saveError}
               </div>
@@ -321,6 +340,31 @@ export default function TextFileViewer() {
           </div>
         </Loading>
       )}
+      <Dialog
+        class={root}
+        title="Overwrite file?"
+        open={!!pendingOverwrite()}
+        onOpenChange={(open) => {
+          if (!open) setOverwrite(undefined);
+        }}
+        actions={() => (
+          <>
+            <Button onClick={() => setOverwrite(undefined)}>Cancel</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                const pending = pendingOverwrite();
+                setOverwrite(undefined);
+                if (pending && !readyState()?.saving) writeDraft(pending.text);
+              }}
+            >
+              Overwrite
+            </Button>
+          </>
+        )}
+      >
+        The file changed on the machine. Overwrite it with your draft?
+      </Dialog>
     </>
   );
 }

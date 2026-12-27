@@ -4,6 +4,24 @@ const fixture = "/tests/fixtures/files-browser.html";
 const folderName = "nested-folder-with-a-long-name";
 const textName = "a-very-long-synthetic-filename-for-mobile-layout.txt";
 
+test("delete confirmation preserves the file after backdrop dismissal", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 750 });
+  await page.goto(fixture);
+  const file = page.getByRole("row").filter({ hasText: textName });
+  await file.click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^Delete/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete", exact: true });
+  await expect(dialog).toContainText(textName);
+  await expect(
+    dialog.getByRole("button", { name: "Delete", exact: true }),
+  ).toBeVisible();
+  await page.mouse.click(4, 4);
+  await expect(dialog).toHaveCount(0);
+  await expect(file).toBeVisible();
+});
+
 test("selection stays in the directory and opening a file uses the same tab", async ({
   page,
 }) => {
@@ -193,16 +211,22 @@ test("a fresh directory snapshot cannot replace a dirty editor or silently overw
   ).toBeVisible();
   await expect(editor).toContainText("My unsaved changes");
   expect(await writes()).toBe(0);
-  const dialog = page.waitForEvent("dialog");
-  const save = page.keyboard.press("ControlOrMeta+s");
-  const conflict = await dialog;
-  expect(conflict.message()).toContain("Overwrite it with your draft?");
-  await conflict.dismiss();
-  await save;
+  const conflict = page.getByRole("dialog", { name: "Overwrite file?" });
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(conflict).toContainText("Overwrite it with your draft?");
+  await conflict.getByRole("button", { name: "Cancel" }).click();
+  await expect(conflict).toHaveCount(0);
   expect(await writes()).toBe(0);
   await expect(editor).toContainText("My unsaved changes");
-  page.once("dialog", async (confirm) => confirm.accept());
   await page.keyboard.press("ControlOrMeta+s");
+  await expect(conflict).toBeVisible();
+  await page.evaluate(() => window.executeWatchFixture.refreshFile(101));
+  await expect(conflict).toHaveCount(0);
+  expect(await writes()).toBe(0);
+  await page.keyboard.press("ControlOrMeta+s");
+  await conflict
+    .getByRole("button", { name: "Overwrite", exact: true })
+    .click();
   await expect.poll(writes).toBe(1);
   await expect(editor).toContainText("My unsaved changes");
 });
@@ -232,7 +256,10 @@ test("edits made during a slow save stay dirty when the older acknowledgement ar
   });
   await expect(dirtyTab).toHaveAttribute("data-dirty");
   await dirtyTab.press("Delete");
-  await expect(page.getByRole("dialog")).toContainText("Unsaved changes");
+  const closeDialog = page.getByRole("dialog", { name: "Close tab?" });
+  await expect(closeDialog).toContainText("One tab has unsaved changes.");
+  await closeDialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dirtyTab).toHaveAttribute("data-dirty");
   expect(
     await page.evaluate(
       () => Reflect.get(window, "executeFixtureWrites").length,
