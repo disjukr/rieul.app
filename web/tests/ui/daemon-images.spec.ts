@@ -429,6 +429,26 @@ test("the appearance draft stays mounted during exit and is discarded when reope
   await expect(input).not.toHaveValue("unsaved draft");
 });
 
+test("connection status stays at the right edge of the daemon pane", async ({
+  page,
+}) => {
+  await page.goto(fixture);
+  const toolbar = page.getByRole("toolbar", { name: "Daemon", exact: true });
+  const status = toolbar.getByText("Connected", { exact: true });
+  const trail = toolbar.getByRole("navigation", { name: "Daemon location" });
+  for (const width of [1350, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    await expect(status).toBeVisible();
+    const pane = (await toolbar.locator("..").boundingBox())!;
+    const label = (await status.boundingBox())!;
+    const path = (await trail.boundingBox())!;
+    const gap = pane.x + pane.width - label.x - label.width;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(16);
+    expect(path.x + path.width).toBeLessThanOrEqual(label.x);
+  }
+});
+
 test("daemon photo and management cards survive navigation and connection recovery", async ({
   page,
 }) => {

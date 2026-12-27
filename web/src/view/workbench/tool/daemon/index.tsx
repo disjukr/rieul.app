@@ -1602,6 +1602,10 @@ function DaemonInfoStateView(props: DaemonInfoStateViewProps) {
 
 namespace styles {
   export const daemonTool = style({
+    gridTemplateColumns: "minmax(0, 1fr)",
+    selectors: {
+      '& > [role="toolbar"]': { inlineSize: "100%" },
+    },
     gridTemplateRows: "auto minmax(0,1fr)",
     display: "grid",
     height: "100%",
