@@ -1,6 +1,8 @@
 import {
   Alert,
   Button,
+  Code,
+  CopyButton,
   DataList,
   EmptyState,
   Spinner,
@@ -751,6 +753,24 @@ interface ProcessDetailSummaryProps {
   resourcesSupported: boolean;
   socketsSupported: boolean;
 }
+function CopyableValue(props: { label: string; text?: string }) {
+  return (
+    <div {...styles.copyable()}>
+      <span>
+        <Code>{props.text || "Unknown"}</Code>
+      </span>
+      {props.text && (
+        <CopyButton
+          variant="ghost"
+          padding="fit"
+          aria-label={props.label}
+          text={props.text}
+        />
+      )}
+    </div>
+  );
+}
+
 function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
   const owner = useBunja(machineBunja);
   const now = useBunja(nowBunja);
@@ -767,27 +787,33 @@ function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
                   {
                     label: "Name",
                     get value() {
-                      return _value().info.name || "(unnamed)";
+                      return <Code>{_value().info.name || "(unnamed)"}</Code>;
                     },
                   },
                   {
                     label: "PID",
                     get value() {
-                      return String(_value().info.pid);
+                      return <Code>{String(_value().info.pid)}</Code>;
                     },
                   },
                   {
                     label: "PPID",
                     get value() {
-                      return _value().info.ppid === undefined
-                        ? "None"
-                        : String(_value().info.ppid);
+                      return (
+                        <Code>
+                          {_value().info.ppid === undefined
+                            ? "None"
+                            : String(_value().info.ppid)}
+                        </Code>
+                      );
                     },
                   },
                   {
                     label: "Status",
                     get value() {
-                      return processStatusLabel(_value().info.status);
+                      return (
+                        <Code>{processStatusLabel(_value().info.status)}</Code>
+                      );
                     },
                   },
                   {
@@ -795,7 +821,11 @@ function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
                     get value() {
                       return (
                         <>
-                          {formatUnixTimestamp(_value().metadata.startTimeUnix)}
+                          <Code>
+                            {formatUnixTimestamp(
+                              _value().metadata.startTimeUnix,
+                            )}
+                          </Code>
                           <span
                             {...styles.note()}
                           >{`Uptime ${formatProcessUptime(_value().metadata.startTimeUnix, nowMs())}`}</span>
@@ -806,21 +836,34 @@ function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
                   {
                     label: "Command",
                     get value() {
-                      return _value().metadata.command.length === 0
-                        ? "Unknown"
-                        : _value().metadata.command.join(" ");
+                      return (
+                        <CopyableValue
+                          label="Copy command"
+                          text={_value().metadata.command.join(" ")}
+                        />
+                      );
                     },
                   },
                   {
                     label: "Executable",
                     get value() {
-                      return _value().metadata.executablePath ?? "Unknown";
+                      return (
+                        <CopyableValue
+                          label="Copy executable path"
+                          text={_value().metadata.executablePath}
+                        />
+                      );
                     },
                   },
                   {
                     label: "CWD",
                     get value() {
-                      return _value().metadata.cwd ?? "Unknown";
+                      return (
+                        <CopyableValue
+                          label="Copy CWD"
+                          text={_value().metadata.cwd}
+                        />
+                      );
                     },
                   },
                 ]}
@@ -1651,7 +1694,9 @@ function ProcessResourceUsageTable(props: ProcessResourceUsageTableProps) {
                 get value() {
                   return (
                     <>
-                      {formatCpuUsagePercent(props.usage.cpuUsagePercent)}
+                      <Code>
+                        {formatCpuUsagePercent(props.usage.cpuUsagePercent)}
+                      </Code>
                       <span
                         {...styles.note()}
                       >{`Accumulated CPU time ${formatDurationMs(props.usage.accumulatedCpuTimeMs)}`}</span>
@@ -1664,7 +1709,7 @@ function ProcessResourceUsageTable(props: ProcessResourceUsageTableProps) {
                 get value() {
                   return (
                     <>
-                      {formatBytes(props.usage.memoryBytes)}
+                      <Code>{formatBytes(props.usage.memoryBytes)}</Code>
                       <span
                         {...styles.note()}
                       >{`Virtual ${formatBytes(props.usage.virtualMemoryBytes)}`}</span>
@@ -1677,7 +1722,7 @@ function ProcessResourceUsageTable(props: ProcessResourceUsageTableProps) {
                 get value() {
                   return (
                     <>
-                      {`${formatBytes(props.usage.ioUsage.readBytes)}/s`}
+                      <Code>{`${formatBytes(props.usage.ioUsage.readBytes)}/s`}</Code>
                       <span
                         {...styles.note()}
                       >{`Total ${formatBytes(props.usage.ioUsage.totalReadBytes)}`}</span>
@@ -1690,7 +1735,7 @@ function ProcessResourceUsageTable(props: ProcessResourceUsageTableProps) {
                 get value() {
                   return (
                     <>
-                      {`${formatBytes(props.usage.ioUsage.writtenBytes)}/s`}
+                      <Code>{`${formatBytes(props.usage.ioUsage.writtenBytes)}/s`}</Code>
                       <span
                         {...styles.note()}
                       >{`Total ${formatBytes(props.usage.ioUsage.totalWrittenBytes)}`}</span>
@@ -2105,6 +2150,19 @@ function formatDurationSeconds(totalSeconds: number): string {
 }
 
 namespace styles {
+  export const copyable = style({
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    selectors: {
+      "& > span": {
+        minWidth: 0,
+        whiteSpace: "pre-wrap",
+        overflowWrap: "anywhere",
+      },
+      "& > button": { flexShrink: 0 },
+    },
+  });
   export const note = style({
     display: "block",
     fontSize: "12px",

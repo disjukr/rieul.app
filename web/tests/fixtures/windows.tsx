@@ -312,7 +312,22 @@ function Fixture() {
                             type: "snapshot",
                             detail: {
                               info: process,
-                              metadata: { command: [], startTimeUnix: 0 },
+                              metadata: {
+                                command: processPages
+                                  ? [
+                                      "node",
+                                      "--title=Fixture  process",
+                                      "src/server.js",
+                                    ]
+                                  : [],
+                                executablePath: processPages
+                                  ? "/opt/runtime/bin/node"
+                                  : undefined,
+                                cwd: processPages
+                                  ? "/Users/fixture/Projects/a-long-working-directory-with-no-spaces-to-check-wrapping"
+                                  : undefined,
+                                startTimeUnix: 0,
+                              },
                               usage: {
                                 memoryBytes: 0,
                                 virtualMemoryBytes: 0,

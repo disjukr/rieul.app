@@ -271,3 +271,56 @@ test("daemon tables retain compact heights and keyboard navigation on a narrow p
     page.getByRole("button", { name: "Kill process" }),
   ).toBeDisabled();
 });
+
+test("process detail keeps long code values readable and copies their exact text", async ({
+  page,
+}) => {
+  const copied: string[] = [];
+  await page.exposeFunction("recordCopy", (text: string) => {
+    copied.push(text);
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (
+          window as unknown as { recordCopy: (text: string) => Promise<void> }
+        ).recordCopy,
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.goto("/tests/fixtures/windows.html?daemon&process-pages");
+  await page
+    .getByRole("navigation", { name: "Workbench tools" })
+    .getByRole("button", { name: "Daemon", exact: true })
+    .click();
+  await page
+    .getByRole("navigation", { name: "Daemon management" })
+    .getByRole("button", { name: "Processes", exact: true })
+    .click();
+  await page
+    .getByRole("row")
+    .filter({ hasText: "Fixture process" })
+    .press("Enter");
+  const detail = page
+    .getByRole("toolbar", { name: "Daemon", exact: true })
+    .locator("..");
+  await expect(detail.locator("dd code")).toHaveCount(12);
+  for (const [label, text] of [
+    ["Copy command", "node --title=Fixture  process src/server.js"],
+    ["Copy executable path", "/opt/runtime/bin/node"],
+    [
+      "Copy CWD",
+      "/Users/fixture/Projects/a-long-working-directory-with-no-spaces-to-check-wrapping",
+    ],
+  ]) {
+    const button = page.getByRole("button", { name: label, exact: true });
+    const cell = detail.locator("dd").filter({ has: button });
+    expect(await cell.locator("code").textContent()).toBe(text);
+    expect(await cell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await button.click();
+    await expect.poll(() => copied.at(-1)).toBe(text);
+  }
+});
