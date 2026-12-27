@@ -248,14 +248,37 @@ test("daemon tables retain compact heights and keyboard navigation on a narrow p
     await expect(item).toHaveCSS("height", "28px");
   }
   await row.press("Enter");
-  const back = toolbar.getByRole("button", { name: "Back to PID 4125" });
+  const actions = page.getByRole("toolbar", { name: "Process actions" });
+  const original = page.getByRole("tab", { name: "Daemon", exact: true });
+  const tabs = page.getByRole("tab");
+  let count = await tabs.count();
+  await expect(actions).toHaveCSS("height", "56px");
+  await page.setViewportSize({ width: 1320, height: 760 });
+  await expect(actions).toHaveCSS("height", "28px");
+  await page.setViewportSize({ width: 390, height: 760 });
+  await expect(actions).toHaveCSS("height", "56px");
+  expect(
+    await actions.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+    ),
+  ).toBe(true);
+  await expect(
+    toolbar.getByRole("button", { name: "Process tree" }),
+  ).toHaveCount(0);
   for (const [action, label, content] of [
     ["Process tree", "Child process tree", "Fixture child"],
     ["Resources in use", "Process resources in use", "Output pipe"],
     ["Sockets in use", "Process sockets in use", "127.0.0.1:9000"],
     ["Modules", "Process modules", "fixture.dylib"],
   ]) {
-    await page.getByRole("button", { name: action, exact: true }).click();
+    const command = actions.getByRole("button", { name: action, exact: true });
+    await expect(command).toHaveText(action);
+    await command.click();
+    await expect(tabs).toHaveCount(++count);
+    await expect(
+      page.getByRole("tab", { name: action + " · PID 4125", exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
     const table = page.getByRole("grid", { name: label });
     await expect(table).toContainText(content);
     if (action === "Resources in use") {
@@ -265,7 +288,9 @@ test("daemon tables retain compact heights and keyboard navigation on a narrow p
       await page.getByRole("button", { name: "Close resource detail" }).click();
       await expect(resource).toHaveAttribute("aria-selected", "false");
     }
-    await back.click();
+    await original.click();
+    await expect(toolbar).toContainText("PID 4125");
+    await expect(actions).toBeVisible();
   }
   await expect(
     page.getByRole("button", { name: "Kill process" }),

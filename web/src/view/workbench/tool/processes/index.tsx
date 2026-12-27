@@ -34,7 +34,10 @@ import { nowBunja } from "../../../../state/now.ts";
 import {
   Activity,
   CircleStop,
-  ExternalLink,
+  CircuitBoard,
+  Folder,
+  Router,
+  Rows2,
   HardDrive,
   KeyRound,
   X,
@@ -97,6 +100,13 @@ interface ProcessTreeNode {
   process: ProcessInfo;
 }
 
+const pageLabels = {
+  children: "Process tree",
+  heldResources: "Resources in use",
+  heldSockets: "Sockets in use",
+  modules: "Modules",
+} as const;
+
 export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
   const machineModal = useBunja(machineModalBunja);
   const machineState = useBunja(machineBunja);
@@ -123,15 +133,15 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
         title: process.name || `PID ${process.pid}`,
       });
   }
-  function openPage(processPage: WorkbenchProcessPage) {
-    if (props.onOpenDaemon) tabState().setProcessPage(processPage);
-    else
-      tabState().openRelatedTab({
-        tool: "processes",
-        processDetailPid: selectedPid(),
-        processPage,
-        title: tab()?.title ?? `PID ${selectedPid()}`,
-      });
+  function openPage(processPage: Exclude<WorkbenchProcessPage, "detail">) {
+    const pid = selectedPid();
+    if (pid === undefined) return;
+    tabState().openRelatedTab({
+      tool: "processes",
+      processDetailPid: pid,
+      processPage,
+      title: `${pageLabels[processPage]} · PID ${pid}`,
+    });
   }
   const processDetailSupported = createMemo(
     () =>
@@ -325,22 +335,8 @@ function ProcessesBreadcrumb(props: ProcessesBreadcrumbProps) {
                 ? props.onOpenProcess
                 : undefined,
           });
-          if (props.selectedPage === "children") {
-            items.push({
-              label: "Process tree",
-            });
-          } else if (props.selectedPage === "heldResources") {
-            items.push({
-              label: "Resources in use",
-            });
-          } else if (props.selectedPage === "heldSockets") {
-            items.push({
-              label: "Sockets in use",
-            });
-          } else if (props.selectedPage === "modules") {
-            items.push({
-              label: "Modules",
-            });
+          if (props.selectedPage && props.selectedPage !== "detail") {
+            items.push({ label: pageLabels[props.selectedPage] });
           }
         }
         return (
@@ -561,6 +557,7 @@ interface ProcessDetailViewProps {
   supported: boolean;
 }
 function ProcessDetailView(props: ProcessDetailViewProps) {
+  const owner = useBunja(machineBunja);
   const [state, setState] = createSignal<ProcessDetailState>({
     phase: "idle",
   });
@@ -568,6 +565,9 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
     "idle" | "confirming" | "killing" | "error"
   >("idle");
   const [killError, setKillError] = createSignal<string>();
+  const showActions = createMemo(
+    () => !!state().detail && props.daemonInfoPhase === "ready",
+  );
   async function killSelectedProcess() {
     setKillPhase("killing");
     setKillError(undefined);
@@ -672,6 +672,101 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
   );
   return (
     <>
+      {showActions() ? (
+        <Toolbar label="Process actions" class={styles.actions().class}>
+          <Button
+            variant="ghost"
+            onClick={props.onShowChildren}
+            title="Process tree (opens in a new tab)"
+          >
+            <Rows2 size={15} />
+            {pageLabels.children}
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={!props.resourcesSupported}
+            onClick={props.onShowResourcesInUse}
+            title={
+              props.resourcesSupported
+                ? "Resources in use (opens in a new tab)"
+                : "This daemon does not support resource usage subscriptions"
+            }
+          >
+            <Folder size={15} />
+            {pageLabels.heldResources}
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={!props.socketsSupported}
+            onClick={props.onShowSocketsInUse}
+            title={
+              props.socketsSupported
+                ? "Sockets in use (opens in a new tab)"
+                : "This daemon does not support socket usage subscriptions"
+            }
+          >
+            <Router size={15} />
+            {pageLabels.heldSockets}
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={!props.modulesSupported}
+            onClick={props.onShowModules}
+            title={
+              props.modulesSupported
+                ? "Modules (opens in a new tab)"
+                : "This daemon does not support module subscriptions"
+            }
+          >
+            <CircuitBoard size={15} />
+            {pageLabels.modules}
+          </Button>
+          <Button
+            disabled={
+              !props.killSupported ||
+              state().phase === "exited" ||
+              killPhase() === "killing" ||
+              killPhase() === "confirming"
+            }
+            onClick={() => setKillPhase("confirming")}
+            title={
+              props.killSupported
+                ? "Forcefully terminate this process"
+                : "This daemon does not support process termination"
+            }
+            variant="danger"
+            padding="fit"
+          >
+            <CircleStop size={15} />
+            Kill process
+          </Button>
+        </Toolbar>
+      ) : null}
+      {showActions() &&
+      (killPhase() === "confirming" || killPhase() === "killing") ? (
+        <div {...styles.processKillConfirm()}>
+          <span {...styles.processKillMessage()}>
+            Forcefully terminate PID {props.pid} on {owner().machine()?.name}?
+          </span>
+          <Button
+            disabled={killPhase() === "killing"}
+            onClick={() => setKillPhase("idle")}
+            variant="ghost"
+          >
+            Cancel
+          </Button>
+          <Button
+            disabled={killPhase() === "killing"}
+            onClick={killSelectedProcess}
+            variant="danger"
+          >
+            <CircleStop size={14} />
+            {killPhase() === "killing" ? "Killing" : "Kill process"}
+          </Button>
+        </div>
+      ) : killPhase() === "error" ? (
+        <Alert urgent>{killError()}</Alert>
+      ) : null}
       {(() => {
         if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
           return (
@@ -708,23 +803,7 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
         }
         return (
           <div {...layout.content()}>
-            <ProcessDetailSummary
-              detail={state().detail!}
-              exited={state().phase === "exited"}
-              killError={killError()}
-              killPhase={killPhase()}
-              killSupported={props.killSupported}
-              onCancelKill={() => setKillPhase("idle")}
-              onConfirmKill={killSelectedProcess}
-              onRequestKill={() => setKillPhase("confirming")}
-              onShowChildren={props.onShowChildren}
-              onShowModules={props.onShowModules}
-              onShowResourcesInUse={props.onShowResourcesInUse}
-              onShowSocketsInUse={props.onShowSocketsInUse}
-              modulesSupported={props.modulesSupported}
-              resourcesSupported={props.resourcesSupported}
-              socketsSupported={props.socketsSupported}
-            />
+            <ProcessDetailSummary detail={state().detail!} />
             <footer {...layout.footer()}>
               {state().phase === "exited"
                 ? "Process exited"
@@ -735,23 +814,6 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
       })()}
     </>
   );
-}
-interface ProcessDetailSummaryProps {
-  detail: ProcessDetail;
-  exited: boolean;
-  killError?: string;
-  killPhase: "idle" | "confirming" | "killing" | "error";
-  killSupported: boolean;
-  onCancelKill: () => void;
-  onConfirmKill: () => void;
-  onRequestKill: () => void;
-  onShowChildren: () => void;
-  onShowModules: () => void;
-  onShowResourcesInUse: () => void;
-  onShowSocketsInUse: () => void;
-  modulesSupported: boolean;
-  resourcesSupported: boolean;
-  socketsSupported: boolean;
 }
 function CopyableValue(props: { label: string; text?: string }) {
   return (
@@ -771,8 +833,7 @@ function CopyableValue(props: { label: string; text?: string }) {
   );
 }
 
-function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
-  const owner = useBunja(machineBunja);
+function ProcessDetailSummary(props: { detail: ProcessDetail }) {
   const now = useBunja(nowBunja);
   const nowMs = () => now().nowEverySecond();
   const _value = createMemo(() => props.detail);
@@ -868,94 +929,6 @@ function ProcessDetailSummary(props: ProcessDetailSummaryProps) {
                   },
                 ]}
               />
-              <div {...styles.processDetailActions()}>
-                <Button
-                  onClick={props.onShowChildren}
-                  title="Show process tree rooted at this process"
-                >
-                  <ExternalLink size={14} />
-                  Process tree
-                </Button>
-                <Button
-                  disabled={!props.resourcesSupported}
-                  onClick={props.onShowResourcesInUse}
-                  title={
-                    props.resourcesSupported
-                      ? "Show resources currently in use by this process"
-                      : "This daemon does not support resource usage subscriptions"
-                  }
-                >
-                  <ExternalLink size={14} />
-                  Resources in use
-                </Button>
-                <Button
-                  disabled={!props.socketsSupported}
-                  onClick={props.onShowSocketsInUse}
-                  title={
-                    props.socketsSupported
-                      ? "Show sockets currently in use by this process"
-                      : "This daemon does not support socket usage subscriptions"
-                  }
-                >
-                  <ExternalLink size={14} />
-                  Sockets in use
-                </Button>
-                <Button
-                  disabled={!props.modulesSupported}
-                  onClick={props.onShowModules}
-                  title={
-                    props.modulesSupported
-                      ? "Show executable images and dynamic libraries loaded by this process"
-                      : "This daemon does not support module subscriptions"
-                  }
-                >
-                  <ExternalLink size={14} />
-                  Modules
-                </Button>
-                <Button
-                  disabled={
-                    !props.killSupported ||
-                    props.exited ||
-                    props.killPhase === "killing"
-                  }
-                  onClick={props.onRequestKill}
-                  title={
-                    props.killSupported
-                      ? "Forcefully terminate this process"
-                      : "This daemon does not support process termination"
-                  }
-                  variant="danger"
-                >
-                  <CircleStop size={14} />
-                  Kill process
-                </Button>
-              </div>
-              {props.killPhase === "confirming" ||
-              props.killPhase === "killing" ? (
-                <div {...styles.processKillConfirm()}>
-                  <span {...styles.processKillMessage()}>
-                    Forcefully terminate PID {_value().info.pid} on{" "}
-                    {owner().machine()?.name}?
-                  </span>
-                  <Button
-                    disabled={props.killPhase === "killing"}
-                    onClick={props.onCancelKill}
-                    variant="ghost"
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    disabled={props.killPhase === "killing"}
-                    onClick={props.onConfirmKill}
-                    variant="danger"
-                  >
-                    <CircleStop size={14} />
-                    {props.killPhase === "killing" ? "Killing" : "Kill process"}
-                  </Button>
-                </div>
-              ) : props.killPhase === "error" ? (
-                <Alert urgent>{props.killError}</Alert>
-              ) : null}
               <ProcessResourceUsageTable usage={_value().usage} />
             </div>
           </div>
@@ -2169,18 +2142,18 @@ namespace styles {
     fontWeight: 400,
     color: theme.textSecondary,
   });
-  export const processDetailActions = style({
-    display: "flex",
+  export const actions = style({
     flexWrap: "wrap",
-    alignItems: "center",
-    gap: "6px",
+    height: "auto",
+    rowGap: 0,
+    selectors: { "& > button:last-child": { marginInlineStart: "auto" } },
   });
   export const processKillConfirm = style({
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
     gap: "8px",
-    paddingBlock: "8px",
+    padding: "8px 1rem",
   });
   export const processKillMessage = style({
     marginRight: "auto",
