@@ -1,3 +1,5 @@
+import { connectionCoordinatorBunja } from "../state/connection-coordinator.ts";
+import { workbenchBunja } from "../state/workbench.ts";
 import { style, theme } from "../zyzz.config.ts";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, For } from "solid-js";
@@ -33,6 +35,15 @@ export default function View() {
 // are visible. Bunja shares the same id + endpoint instance with all tools.
 function MachineConnections() {
   const store = useBunja(machineStoreBunja);
+  const coordinator = useBunja(connectionCoordinatorBunja);
+  const workbench = useBunja(workbenchBunja);
+  createEffect(
+    () => ({
+      panes: workbench().panes(),
+      selected: workbench().activeTab()?.id,
+    }),
+    ({ panes, selected }) => coordinator().layout(panes, selected),
+  );
   return (
     <For
       each={store()

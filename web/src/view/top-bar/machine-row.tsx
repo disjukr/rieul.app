@@ -467,6 +467,7 @@ function connectionDetail(
 ): string {
   if (daemonInfo.phase === "error" && daemonInfo.needsPairing)
     return "Pairing required";
+  if (recoveryOf(connection)?.restarting) return "Restarting · Reconnecting…";
   if (recoveryOf(connection)) return "Daemon unavailable · Reconnecting…";
   if (connection?.phase === "reachable") {
     const rtt =

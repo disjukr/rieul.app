@@ -9,6 +9,7 @@ export type ConnectionState =
         error: string;
         attempt: number;
         retryAt?: number;
+        restarting?: boolean;
         stage?: ConnectionStage;
       };
     };

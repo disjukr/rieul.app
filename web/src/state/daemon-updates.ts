@@ -1,3 +1,5 @@
+import { MachineIdScope } from "./machine-scopes.ts";
+import { connectionCoordinatorBunja } from "./connection-coordinator.ts";
 import { bunja } from "bunja";
 import {
   createSignal,
@@ -23,6 +25,8 @@ import { subscribeRpc } from "./rpc-recovery.ts";
 
 export const daemonUpdatesBunja = bunja(() => {
   const rpc = bunja.use(rpcSessionBunja);
+  const coordinator = bunja.use(connectionCoordinatorBunja);
+  const id = bunja.use(MachineIdScope);
   const owner = getOwner();
   const [storedStatus, setStatus] = createSignal<UpdateStatus>();
   const [checking, setChecking] = createSignal(false);
@@ -71,6 +75,7 @@ export const daemonUpdatesBunja = bunja(() => {
         retiredEpochs.add(current.epoch);
       }
     }
+    if (id) coordinator.restart(id, next.phase === UpdatePhase.Restarting);
     setStatus(next);
     setChecking(false);
     if (source === "subscription") setSubscriptionMessage(undefined);

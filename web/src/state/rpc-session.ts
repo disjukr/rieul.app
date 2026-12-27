@@ -1,4 +1,8 @@
 import {
+  connectionCoordinatorBunja,
+  type ConnectionCoordinator,
+} from "./connection-coordinator.ts";
+import {
   ClusterAccessError,
   authenticateCluster,
   authenticateDetached,
@@ -175,6 +179,7 @@ interface RpcSessionController {
   waitForConnection: (signal: AbortSignal) => Promise<RpcConnection>;
 }
 interface RpcSessionControllerEnv {
+  coordinator: ConnectionCoordinator;
   applyCluster: (
     record: ClusterRecord,
     sourceId?: string,
@@ -209,6 +214,7 @@ export const rpcSessionBunja = bunja(() => {
   const machineState = bunja.use(machineBunja);
   const machines = bunja.use(machineStoreBunja);
   const now = bunja.use(nowBunja);
+  const coordinator = bunja.use(connectionCoordinatorBunja);
   const owner = getOwner();
   let activeController: RpcSessionController | undefined;
   let disposed = false;
@@ -322,6 +328,7 @@ export const rpcSessionBunja = bunja(() => {
     baseUrl: string,
   ): RpcSessionControllerEnv {
     return {
+      coordinator,
       applyCluster: machines.applyCluster,
       finishPromotion: machines.finishPromotion,
       markDetached: machines.markDetached,
@@ -399,7 +406,7 @@ function createRpcSessionController(
   let lostAt: number | undefined;
   let ready: ManagedRpcSession | undefined;
   const waiters = new Set<() => void>();
-  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let cancelScheduled: (() => void) | undefined;
   let attempt: AbortController | undefined;
   let managed: ManagedRpcSession | undefined;
   let lastResume = -Infinity;
@@ -430,34 +437,36 @@ function createRpcSessionController(
     } else if (!rpcSession) {
       // A normal navigation emits pageshow while startup is still connecting.
       // Keep that bounded attempt, and any calls already waiting on it.
-      reconnect();
+      env.coordinator.expedite(env.machineId);
     }
   }
   function cancelRetry() {
-    clearTimeout(retryTimer);
-    retryTimer = undefined;
+    cancelScheduled?.();
+    cancelScheduled = undefined;
   }
   function scheduleRetry(error: unknown) {
-    if (closed || paused || retryTimer !== undefined) return;
-    // Repeated failed handshakes can delay other machines in the same page.
-    // Keep the first retries fast, then give long outages more breathing room.
-    const ceiling = Math.min(60_000, 500 * 2 ** Math.min(retryCount++, 7));
-    const delay = ceiling * (0.5 + Math.random() * 0.5);
+    if (closed || paused || cancelScheduled !== undefined) return;
+    const { cancel, retryAt } = env.coordinator.schedule(
+      env.machineId,
+      ++retryCount,
+      () => {
+        cancelScheduled = undefined;
+        void openInitialSession();
+      },
+    );
+    cancelScheduled = cancel;
     const since = (lostAt ??= Date.now());
     const recovery = {
       since,
       attempt: retryCount,
       error: error instanceof Error ? error.message : "Connection lost",
-      retryAt: Date.now() + delay,
+      retryAt,
+      restarting: env.coordinator.restarting(env.machineId),
     };
     setState((state) => ({
       ...state,
       connection: { phase: "offline", recovery },
     }));
-    retryTimer = setTimeout(() => {
-      retryTimer = undefined;
-      void openInitialSession();
-    }, delay);
   }
   function opening(stage: ConnectionStage) {
     setState((state) => {
@@ -529,6 +538,7 @@ function createRpcSessionController(
   function close() {
     if (closed) return;
     closed = true;
+    env.coordinator.restart(env.machineId, false);
     browserWindow?.removeEventListener("online", resume);
     browserWindow?.removeEventListener("pageshow", resume);
     browserDocument?.removeEventListener("visibilitychange", resume);
@@ -539,7 +549,7 @@ function createRpcSessionController(
     // Repeated clicks while a bounded recovery attempt is already opening
     // must not reset the backoff or replace the last snapshot.
     if (lostAt !== undefined && !paused && rpcSession && !ready) return;
-    if (retryTimer !== undefined) {
+    if (cancelScheduled !== undefined) {
       // Online/pageshow and manual retry can shorten the wait without
       // clearing the outage or discarding a tool's last snapshot.
       cancelRetry();
@@ -1020,6 +1030,7 @@ function createRpcSessionController(
     daemonInfo: DaemonInfo,
   ) {
     ready = session;
+    env.coordinator.restart(env.machineId, false);
     retryCount = 0;
     lostAt = undefined;
     notifyWaiters();

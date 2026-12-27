@@ -841,7 +841,7 @@ test("failed opening retries with capped jittered backoff; manual disconnect can
     f.store.dispose();
   });
   await flush();
-  const delays = [250, 500, 1000, 2000, 4000, 8000, 16000, 30000, 30000];
+  const delays = [250, 500, 1500, 5000, 15000, 15000];
   for (const delay of delays) {
     const before = opens;
     t.mock.timers.tick(delay - 1);
