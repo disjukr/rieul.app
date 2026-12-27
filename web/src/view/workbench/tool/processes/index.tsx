@@ -5,6 +5,7 @@ import {
   CopyButton,
   DataList,
   EmptyState,
+  Heading,
   Spinner,
   Table,
   Toolbar,
@@ -823,9 +824,7 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
 function CopyableValue(props: { label: string; text?: string }) {
   return (
     <div {...styles.copyable()}>
-      <span>
-        <Code>{props.text || "Unknown"}</Code>
-      </span>
+      <Code>{props.text || "Unknown"}</Code>
       {props.text && (
         <CopyButton
           variant="ghost"
@@ -848,93 +847,105 @@ function ProcessDetailSummary(props: { detail: ProcessDetail }) {
         return (
           <div {...layout.scroll()}>
             <div {...layout.body()}>
-              <DataList
-                items={[
-                  {
-                    label: "Name",
-                    get value() {
-                      return <Code>{_value().info.name || "(unnamed)"}</Code>;
+              <section>
+                <Heading as="h3" size="sm" spacing="none">
+                  Process information
+                </Heading>
+                <DataList
+                  items={[
+                    {
+                      label: "Name",
+                      get value() {
+                        return <Code>{_value().info.name || "(unnamed)"}</Code>;
+                      },
                     },
-                  },
-                  {
-                    label: "PID",
-                    get value() {
-                      return <Code>{String(_value().info.pid)}</Code>;
+                    {
+                      label: "PID",
+                      get value() {
+                        return <Code>{String(_value().info.pid)}</Code>;
+                      },
                     },
-                  },
-                  {
-                    label: "PPID",
-                    get value() {
-                      return (
-                        <Code>
-                          {_value().info.ppid === undefined
-                            ? "None"
-                            : String(_value().info.ppid)}
-                        </Code>
-                      );
-                    },
-                  },
-                  {
-                    label: "Status",
-                    get value() {
-                      return (
-                        <Code>{processStatusLabel(_value().info.status)}</Code>
-                      );
-                    },
-                  },
-                  {
-                    label: "Started",
-                    get value() {
-                      return (
-                        <>
+                    {
+                      label: "PPID",
+                      get value() {
+                        return (
                           <Code>
-                            {formatUnixTimestamp(
-                              _value().metadata.startTimeUnix,
-                            )}
+                            {_value().info.ppid === undefined
+                              ? "None"
+                              : String(_value().info.ppid)}
                           </Code>
-                          <span
-                            {...styles.note()}
-                          >{`Uptime ${formatProcessUptime(_value().metadata.startTimeUnix, nowMs())}`}</span>
-                        </>
-                      );
+                        );
+                      },
                     },
-                  },
-                  {
-                    label: "Command",
-                    get value() {
-                      return (
-                        <CopyableValue
-                          label="Copy command"
-                          text={_value().metadata.command.join(" ")}
-                        />
-                      );
+                    {
+                      label: "Status",
+                      get value() {
+                        return (
+                          <Code>
+                            {processStatusLabel(_value().info.status)}
+                          </Code>
+                        );
+                      },
                     },
-                  },
-                  {
-                    label: "Executable",
-                    get value() {
-                      return (
-                        <CopyableValue
-                          label="Copy executable path"
-                          text={_value().metadata.executablePath}
-                        />
-                      );
+                    {
+                      label: "Started",
+                      get value() {
+                        return (
+                          <>
+                            <Code>
+                              {formatUnixTimestamp(
+                                _value().metadata.startTimeUnix,
+                              )}
+                            </Code>
+                            <span
+                              {...styles.note()}
+                            >{`Uptime ${formatProcessUptime(_value().metadata.startTimeUnix, nowMs())}`}</span>
+                          </>
+                        );
+                      },
                     },
-                  },
-                  {
-                    label: "CWD",
-                    get value() {
-                      return (
-                        <CopyableValue
-                          label="Copy CWD"
-                          text={_value().metadata.cwd}
-                        />
-                      );
+                    {
+                      label: "Command",
+                      get value() {
+                        return (
+                          <CopyableValue
+                            label="Copy command"
+                            text={_value().metadata.command.join(" ")}
+                          />
+                        );
+                      },
                     },
-                  },
-                ]}
-              />
-              <ProcessResourceUsageTable usage={_value().usage} />
+                    {
+                      label: "Executable",
+                      get value() {
+                        return (
+                          <CopyableValue
+                            label="Copy executable path"
+                            text={_value().metadata.executablePath}
+                          />
+                        );
+                      },
+                    },
+                    {
+                      label: "CWD",
+                      get value() {
+                        return (
+                          <CopyableValue
+                            label="Copy CWD"
+                            text={_value().metadata.cwd}
+                          />
+                        );
+                      },
+                    },
+                  ]}
+                />
+              </section>
+              <section>
+                <Heading as="h3" size="sm" spacing="none">
+                  Resource usage
+                </Heading>
+                <ProcessResourceUsageTable usage={_value().usage} />
+              </section>
             </div>
           </div>
         );
@@ -2133,10 +2144,11 @@ namespace styles {
     alignItems: "center",
     gap: "6px",
     selectors: {
-      "& > span": {
+      "& > code": {
         minWidth: 0,
         whiteSpace: "pre-wrap",
-        overflowWrap: "anywhere",
+        lineHeight: 1.4,
+        marginBlock: "4px",
       },
       "& > button": { flexShrink: 0 },
     },

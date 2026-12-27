@@ -342,7 +342,15 @@ test("process detail keeps long code values readable and copies their exact text
   const detail = page
     .getByRole("toolbar", { name: "Daemon", exact: true })
     .locator("..");
-  await expect(detail.locator("dd code")).toHaveCount(12);
+  for (const [name, count] of [
+    ["Process information", 8],
+    ["Resource usage", 4],
+  ] as const) {
+    const section = detail
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name, exact: true }) });
+    await expect(section.locator("dd code")).toHaveCount(count);
+  }
   for (const [label, text] of [
     ["Copy command", "node --title=Fixture  process src/server.js"],
     ["Copy executable path", "/opt/runtime/bin/node"],
@@ -353,7 +361,17 @@ test("process detail keeps long code values readable and copies their exact text
   ]) {
     const button = page.getByRole("button", { name: label, exact: true });
     const cell = detail.locator("dd").filter({ has: button });
-    expect(await cell.locator("code").textContent()).toBe(text);
+    const code = cell.locator("code");
+    expect(await code.textContent()).toBe(text);
+    expect(await code.evaluate((el) => el.getClientRects().length)).toBe(1);
+    if (label === "Copy CWD") {
+      expect(
+        await code.evaluate(
+          (el) =>
+            el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) * 2,
+        ),
+      ).toBe(true);
+    }
     expect(await cell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true,
     );
