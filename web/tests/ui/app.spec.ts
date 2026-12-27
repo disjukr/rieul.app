@@ -67,9 +67,10 @@ test("on mobile the first machine opens setup and returns to the expanded list w
   await expect(page.getByRole("tab")).toHaveCount(0);
   await page.getByRole("button", { name: "Daemon", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Daemon" })).toBeInViewport();
-  await expect(page.locator(".workbench-mobile-header")).toContainText(
-    "Studio",
-  );
+  await expect(page.locator(".workbench-mobile-header")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Back to app rail" }),
+  ).toBeInViewport();
 });
 test("machine disclosures stay open together across reloads", async ({
   page,

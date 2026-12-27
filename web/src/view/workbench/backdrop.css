@@ -97,11 +97,6 @@
   box-shadow: none;
 }
 
-.app-shell[data-workspace-wallpaper] .workbench-mobile-header {
-  background-color: transparent;
-  border-bottom-color: transparent;
-}
-
 .workbench[data-empty-workspace] > .workbench-pane-root {
   visibility: hidden;
 }
@@ -186,7 +181,7 @@
 @media (max-width: 680px) {
   .app-shell[data-workspace-wallpaper] {
     --workspace-frame-inset: 10px;
-    --workspace-frame-top: 54px;
+    --workspace-frame-top: var(--workspace-frame-inset);
     --workspace-frame-left: calc(50% + var(--workspace-frame-inset));
   }
 

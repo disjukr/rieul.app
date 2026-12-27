@@ -438,7 +438,7 @@ test("mobile workspace keeps the wallpaper fixed across the rail and workbench p
   await expect(opening).toBeInViewport();
   expect(await opening.boundingBox()).toMatchObject({
     x: 10,
-    y: 54,
+    y: 10,
     width: 370,
   });
   expect((await page.locator(".app-glass").boundingBox())?.width).toBe(780);
@@ -448,7 +448,7 @@ test("mobile workspace keeps the wallpaper fixed across the rail and workbench p
   await expect(workbench).not.toBeInViewport();
 });
 
-test("mobile Screen returns to the rail from the header swipe or Back button", async ({
+test("mobile Screen returns to the rail by swiping or tapping the Back button", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -472,16 +472,17 @@ test("mobile Screen returns to the rail from the header swipe or Back button", a
     ).toHaveCount(1);
 
     const cdp = await context.newCDPSession(page);
-    const y =
-      (await page.locator(".workbench-mobile-header").boundingBox())!.y + 22;
+    const bounds = (await back.boundingBox())!;
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchStart",
-      touchPoints: [{ x: 60, y }],
+      touchPoints: [{ x, y }],
     });
     for (let i = 1; i <= 15; i++) {
       await cdp.send("Input.dispatchTouchEvent", {
         type: "touchMove",
-        touchPoints: [{ x: 60 + i * 20, y }],
+        touchPoints: [{ x: x + i * 20, y }],
       });
     }
     await cdp.send("Input.dispatchTouchEvent", {

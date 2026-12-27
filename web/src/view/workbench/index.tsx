@@ -1,6 +1,5 @@
 import { style, theme } from "../../zyzz.config.ts";
 import type { ParentProps } from "solid-js";
-import { MachineIcon } from "../machine-icon.tsx";
 import { createMemo } from "solid-js";
 
 import { useBunja } from "bunja/solid";
@@ -30,7 +29,7 @@ export function WorkbenchRegion() {
       )}
       data-empty-workspace={emptyWorkspace() ? "" : undefined}
     >
-      <MobileWorkbenchHeader />
+      <MobileWorkbenchBack />
       {hasMachines() ? (
         <>
           {emptyWorkspace() ? (
@@ -47,21 +46,19 @@ export function WorkbenchRegion() {
   );
 }
 
-function MobileWorkbenchHeader() {
-  const store = useBunja(machineStoreBunja);
+function MobileWorkbenchBack() {
   const workbench = useBunja(workbenchBunja);
   const machineId = () => workbench().activeTab()?.machineId;
-  const machine = () =>
-    store()
-      .machines()
-      .find((m) => m.id === machineId());
   let swipeStart: { pointerId: number; x: number; y: number } | undefined;
 
   return (
-    <header
-      {...styles.mobileWorkbenchHeader({
-        className: "workbench-mobile-header",
-      })}
+    <button
+      type="button"
+      {...styles.mobileBackButton()}
+      data-mobile-workbench-back=""
+      onClick={(event) => showMobileRail(event.currentTarget, machineId())}
+      aria-label="Back to app rail"
+      title="Back"
       onPointerDown={(event) => {
         if (event.pointerType !== "touch" || !event.isPrimary) return;
         swipeStart = {
@@ -85,21 +82,8 @@ function MobileWorkbenchHeader() {
         }
       }}
     >
-      <button
-        type="button"
-        {...styles.mobileBackButton()}
-        data-mobile-workbench-back=""
-        onClick={(event) => showMobileRail(event.currentTarget, machineId())}
-        aria-label="Back to app rail"
-        title="Back"
-      >
-        <ChevronLeft size={20} strokeWidth={2.2} />
-      </button>
-      {machine() ? <MachineIcon machine={machine()} size={16} /> : null}
-      <div {...styles.mobileMachineTitle()}>
-        {machine()?.name ?? (machineId() ? "Machine unavailable" : "Rieul")}
-      </div>
-    </header>
+      <ChevronLeft size={20} strokeWidth={2.2} />
+    </button>
   );
 }
 function showMobileRail(origin: HTMLElement, machineId?: string) {
@@ -155,7 +139,8 @@ namespace styles {
     "@media (max-width: 680px)": {
       gridColumn: "2",
       gridRow: "1",
-      gridTemplateRows: "44px minmax(0,1fr)",
+      gridTemplateRows: "minmax(0,1fr)",
+      "--mobile-back-width": "34px",
       scrollSnapAlign: "start",
       scrollSnapStop: "always",
       display: "grid",
@@ -164,31 +149,21 @@ namespace styles {
       backgroundColor: theme.bgCanvas,
     },
   });
-  export const mobileWorkbenchHeader = style({
-    display: "none",
-    position: "relative",
-    zIndex: 2,
-    minWidth: "0",
-    alignItems: "center",
-    gap: "8px",
-    borderBottomWidth: "1px",
-    borderBottomColor: theme.borderLight,
-    backgroundColor: theme.bgPrimary,
-    paddingLeft: "8px",
-    paddingRight: "8px",
-    "@media (max-width: 680px)": {
-      display: "flex",
-      touchAction: "pan-y pinch-zoom",
-    },
-  });
   export const mobileBackButton = style({
     transition:
       "background var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),border-color var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1)),box-shadow var(--rieul-duration-fast,100ms) var(--rieul-ease-out,cubic-bezier(0.16,1,0.3,1))",
     fontFamily: "inherit",
-    height: "34px",
-    minWidth: "34px",
-    width: "34px",
-    display: "inline-flex",
+    display: "none",
+    "@media (max-width: 680px)": {
+      display: "inline-flex",
+      position: "absolute",
+      top: "0",
+      left: "0",
+      zIndex: 2,
+      width: "var(--mobile-back-width)",
+      height: "34px",
+      touchAction: "pan-y pinch-zoom",
+    },
     cursor: "pointer",
     WebkitAppearance: "none",
     appearance: "none",
@@ -197,6 +172,11 @@ namespace styles {
     borderWidth: "1px",
     borderColor: "transparent",
     selectors: {
+      "[data-empty-workspace] > &": {
+        top: "var(--workspace-frame-inset)",
+        left: "var(--workspace-frame-inset)",
+        backgroundColor: theme.bgPrimary,
+      },
       "&:hover": {
         borderColor: "rgb(255 255 255 / 0.48)",
         backgroundColor: "rgb(255 255 255 / 0.42)",
@@ -210,15 +190,6 @@ namespace styles {
     backgroundColor: "transparent",
     padding: "0",
     color: theme.textSecondary,
-  });
-  export const mobileMachineTitle = style({
-    minWidth: "0",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
-    fontSize: "13px",
-    color: theme.textPrimary,
-    fontWeight: 760,
   });
   export const inlineMachineSetup = style({
     display: "grid",

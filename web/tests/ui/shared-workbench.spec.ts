@@ -444,11 +444,16 @@ test("a phone can split vertically and focus either visible pane without a picke
     .poll(async () => (await panes.first().boundingBox())!.height)
     .toBeGreaterThan(top.height);
   const previous = await state(page);
-  await expect(page.locator(".workbench-mobile-header")).toContainText("Build");
+  expect(top.y).toBe(0);
+  const back = (await button(page, "Back to app rail").boundingBox())!;
+  const handle = (await panes
+    .first()
+    .locator("[data-pane-drag]")
+    .boundingBox())!;
+  expect(handle.x).toBeGreaterThanOrEqual(back.x + back.width);
+  await expect(panes.last()).toHaveClass(/active/);
   await panes.first().getByRole("tab", { name: "Daemon" }).click();
-  await expect(page.locator(".workbench-mobile-header")).toContainText(
-    "Studio",
-  );
+  await expect(panes.first()).toHaveClass(/active/);
   await expect(page.getByRole("tab", { name: "Apps" })).toBeInViewport();
   await button(panes.first(), "Pane actions").click();
   await expect(item(page, "Move to pane 2")).toHaveAccessibleDescription(
@@ -622,8 +627,9 @@ test.describe("phone touch controls", () => {
       "",
     );
     await expect(tab).toBeInViewport({ ratio: 0.98 });
-    await expect(page.locator(".workbench-mobile-header")).toContainText(
-      "Studio",
+    await expect(right.locator('[data-tab-id="a2"]')).toHaveAttribute(
+      "data-tab-machine",
+      "A",
     );
     await page.setViewportSize({ width: 1160, height: 750 });
     await expect(

@@ -896,7 +896,7 @@ namespace styles {
       height: "34px",
       minHeight: "34px",
       borderRadius: "0",
-      paddingLeft: "4px",
+      paddingLeft: "calc(4px + var(--mobile-back-width,0px))",
       paddingRight: "4px",
     },
     // Give the selected tab its own row when the controls would cover it.

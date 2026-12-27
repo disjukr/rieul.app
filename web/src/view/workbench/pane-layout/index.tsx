@@ -397,6 +397,10 @@ namespace styles {
     display: "flex",
   });
   export const div2 = style({
+    // Only the top-left leaf shares its tab strip with the workspace Back button.
+    selectors: {
+      "&:not(:first-child)": { "--mobile-back-width": "0px" },
+    },
     minHeight: "0",
     minWidth: "0",
     overflow: "visible",
