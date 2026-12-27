@@ -24,8 +24,15 @@ import { untilAborted } from "../../../../state/rpc-recovery.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { style, theme } from "../../../../zyzz.config.ts";
 import { MachineIcon } from "../../../machine-icon.tsx";
-import { Alert, Button, root, TextField } from "iu";
-import { ModalDialog } from "../../../ui/dialog.tsx";
+import {
+  Alert,
+  Button,
+  Dialog,
+  root,
+  TextField,
+  type PresenceBindings,
+} from "iu";
+
 import { iconAccept, photoAccept, prepareDaemonImage } from "./image-files.ts";
 
 type Kind = "icon" | "photo";
@@ -68,11 +75,11 @@ function mediaDraft(
   };
 }
 
-export function AppearanceEditor() {
+export function AppearanceEditor(props: { dialog: PresenceBindings }) {
   const state = useBunja(machineBunja);
   const session = useBunja(rpcSessionBunja);
   const images = useBunja(daemonImagesBunja);
-  const titleId = createUniqueId();
+  const formId = createUniqueId();
   const info = () => images().info();
   const initialName = untrack(() => {
     const info = session().daemonInfo();
@@ -236,16 +243,33 @@ export function AppearanceEditor() {
   }
 
   return (
-    <ModalDialog
+    <Dialog
+      {...props.dialog}
+      class={root}
       title="Edit appearance"
-      titleId={titleId}
       closeLabel="Close editor"
-      onClose={close}
-      closeDisabled={busy()}
-      bodyClassName={styles.body().class}
+      onOpenChange={(open) => {
+        if (!open && !busy()) close();
+      }}
+      actions={() => (
+        <>
+          <Button onClick={close} disabled={busy()}>
+            Cancel
+          </Button>
+          <Button
+            form={formId}
+            type="submit"
+            variant="primary"
+            disabled={!canSave()}
+          >
+            {busy() ? "Saving…" : "Save"}
+          </Button>
+        </>
+      )}
     >
       <form
-        class={root}
+        id={formId}
+        {...styles.body()}
         onSubmit={(event) => {
           event.preventDefault();
           void save();
@@ -409,26 +433,13 @@ export function AppearanceEditor() {
           {preparing() ? <small role="status">Preparing preview…</small> : null}
           <small>All paired clients share the name, icon and photo.</small>
         </div>
-        <footer {...styles.footer()}>
-          <Button onClick={close} disabled={busy()}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" disabled={!canSave()}>
-            {busy() ? "Saving…" : "Save"}
-          </Button>
-        </footer>
       </form>
-    </ModalDialog>
+    </Dialog>
   );
 }
 
 namespace styles {
   export const body = style({
-    maxHeight: "calc(100dvh - 120px)",
-    overflowY: "auto",
-    overscrollBehavior: "contain",
-    fontSize: "13px",
-    color: theme.textPrimary,
     selectors: {
       "& small": {
         fontSize: "12px",
@@ -447,7 +458,6 @@ namespace styles {
   export const fields = style({
     display: "grid",
     gap: "16px",
-    padding: "16px 18px",
   });
   export const field = style({
     display: "grid",
@@ -485,16 +495,5 @@ namespace styles {
     flexShrink: 0,
     borderRadius: theme.radiusMd,
     border: `1px solid ${theme.borderLight}`,
-  });
-  export const footer = style({
-    display: "flex",
-    gap: "8px",
-    justifyContent: "flex-end",
-    padding: "12px 18px",
-    position: "sticky",
-    bottom: 0,
-    backgroundColor: theme.bgPrimary,
-    borderTop: `1px solid ${theme.borderLight}`,
-    selectors: { "& button": { minWidth: "74px" } },
   });
 }

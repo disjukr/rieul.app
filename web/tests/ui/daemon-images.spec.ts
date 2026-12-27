@@ -345,3 +345,28 @@ test("photo captions allow drag selection without opening the photo and Edit fit
   await button(page, "View machine photo").click();
   await expect(button(page, "Close photo")).toBeVisible();
 });
+
+test("the appearance draft stays mounted during exit and is discarded when reopened", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(fixture);
+  const edit = button(page, "Edit appearance");
+  await edit.click();
+  const dialog = page.getByRole("dialog", { name: "Edit appearance" });
+  const input = dialog.getByRole("textbox", { name: "Daemon name" });
+  await input.fill("unsaved draft");
+  const handle = await input.elementHandle();
+  const retained = await dialog.evaluate(async (el) => {
+    const field = el.querySelector<HTMLInputElement>("input[type=text]")!;
+    el.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close editor"]',
+    )!.click();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    return el.inert && field.isConnected && field.value === "unsaved draft";
+  });
+  expect(retained).toBe(true);
+  await expect.poll(() => handle.evaluate((el) => el.isConnected)).toBe(false);
+  await edit.click();
+  await expect(input).not.toHaveValue("unsaved draft");
+});

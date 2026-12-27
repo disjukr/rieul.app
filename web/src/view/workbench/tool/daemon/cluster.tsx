@@ -10,12 +10,7 @@ import {
   verifyHistory,
   type VerifiedCluster,
 } from "../../../../cluster/trust.ts";
-import {
-  createSignal,
-  createEffect,
-  createMemo,
-  createUniqueId,
-} from "solid-js";
+import { createSignal, createEffect, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useBunja } from "bunja/solid";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
@@ -30,8 +25,16 @@ import {
   cancelJoin,
   transferPrimary,
 } from "../../../../cluster/manage.ts";
-import { Alert, Button, root, Select } from "iu";
-import { ModalDialog } from "../../../ui/dialog.tsx";
+import {
+  Alert,
+  Button,
+  Dialog,
+  Presence,
+  type PresenceBindings,
+  root,
+  Select,
+} from "iu";
+
 import { ClusterTopology } from "./cluster-topology.tsx";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
@@ -389,123 +392,126 @@ export function ClusterSection() {
               </Button>
             ) : null}
           </div>
-          {confirmation() ? (
-            <ConfirmationFrame
-              title={
-                confirmation() === "leave"
-                  ? "Leave cluster"
-                  : confirmation() === "transfer"
-                    ? transferMode() === "active"
-                      ? "Transfer primary"
-                      : "Resume primary activation"
-                    : undefined
-              }
-              busy={busy()}
-              onClose={() => setConfirmation(undefined)}
-            >
-              {confirmation() === "transfer" ? (
-                <p {...styles.identifier()}>
-                  {transferMode() === "active"
-                    ? "Transfer membership management authority to"
-                    : "Confirm durable activation of"}{" "}
-                  {confirmedTransferTarget()?.name ?? "the selected daemon"}
-                  {confirmedTransferTarget()
-                    ? ` (${confirmedTransferTarget()!.baseUrl})`
-                    : ""}
-                  . Once sealed, the previous primary cannot resume writes. If
-                  the target is offline, activation remains pending; there is no
-                  automatic promotion.
-                </p>
-              ) : confirmation() === "cancelJoin" ? (
-                <p>
-                  Retire this pending join locally and ask the primary to remove
-                  its admission. If the primary is offline, cleanup remains
-                  pending and a late approval cannot activate this join.
-                </p>
-              ) : confirmation() === "leave" ? (
-                <p>
-                  Removal must be confirmed by the primary. A primary must
-                  transfer its role before leaving. Existing client grants are
-                  not revoked by leaving.
-                </p>
-              ) : (
-                <p>
-                  Cluster members fully trust each other. Clients paired with
-                  any member receive full access to all members after the
-                  primary accepts their pairing. This daemon can belong to only
-                  one cluster. Existing local pairings will be adopted
-                  automatically.
-                </p>
-              )}
-              {confirmation() === "join" || confirmation() === "cancelJoin" ? (
-                <Select
-                  native
-                  label="Cluster member"
-                  value={source()}
-                  placeholder="Choose a member"
-                  options={candidates().map((m) => ({
-                    value: m.id,
-                    label: m.name,
-                  }))}
-                  onValueChange={(id) => {
-                    if (typeof id === "string") setSource(id);
-                  }}
-                />
-              ) : null}
-              <div {...styles.actions()}>
-                <Button
-                  disabled={busy()}
-                  onClick={() => setConfirmation(undefined)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  variant={
-                    confirmation() === "leave" || confirmation() === "transfer"
-                      ? "danger"
-                      : "primary"
-                  }
-                  disabled={
-                    busy() ||
-                    (confirmation() === "transfer" &&
-                      !confirmedTransferTarget()) ||
-                    (confirmation() === "leave" && !canLeave()) ||
-                    ((confirmation() === "join" ||
-                      confirmation() === "cancelJoin") &&
-                      !source())
-                  }
-                  onClick={() => void perform()}
-                >
-                  {busy() ? "Working…" : "Confirm"}
-                </Button>
-              </div>
-            </ConfirmationFrame>
-          ) : null}
+          <Presence when={confirmation()}>
+            {(action, dialog) => (
+              <ConfirmationFrame
+                dialog={dialog}
+                title={
+                  action === "leave"
+                    ? "Leave cluster"
+                    : action === "transfer"
+                      ? transferMode() === "active"
+                        ? "Transfer primary"
+                        : "Resume primary activation"
+                      : undefined
+                }
+                busy={busy()}
+                onClose={() => setConfirmation(undefined)}
+              >
+                {action === "transfer" ? (
+                  <p {...styles.identifier()}>
+                    {transferMode() === "active"
+                      ? "Transfer membership management authority to"
+                      : "Confirm durable activation of"}{" "}
+                    {confirmedTransferTarget()?.name ?? "the selected daemon"}
+                    {confirmedTransferTarget()
+                      ? ` (${confirmedTransferTarget()!.baseUrl})`
+                      : ""}
+                    . Once sealed, the previous primary cannot resume writes. If
+                    the target is offline, activation remains pending; there is
+                    no automatic promotion.
+                  </p>
+                ) : action === "cancelJoin" ? (
+                  <p>
+                    Retire this pending join locally and ask the primary to
+                    remove its admission. If the primary is offline, cleanup
+                    remains pending and a late approval cannot activate this
+                    join.
+                  </p>
+                ) : action === "leave" ? (
+                  <p>
+                    Removal must be confirmed by the primary. A primary must
+                    transfer its role before leaving. Existing client grants are
+                    not revoked by leaving.
+                  </p>
+                ) : (
+                  <p>
+                    Cluster members fully trust each other. Clients paired with
+                    any member receive full access to all members after the
+                    primary accepts their pairing. This daemon can belong to
+                    only one cluster. Existing local pairings will be adopted
+                    automatically.
+                  </p>
+                )}
+                {action === "join" || action === "cancelJoin" ? (
+                  <Select
+                    native
+                    label="Cluster member"
+                    value={source()}
+                    placeholder="Choose a member"
+                    options={candidates().map((m) => ({
+                      value: m.id,
+                      label: m.name,
+                    }))}
+                    onValueChange={(id) => {
+                      if (typeof id === "string") setSource(id);
+                    }}
+                  />
+                ) : null}
+                <div {...styles.actions()}>
+                  <Button
+                    disabled={busy()}
+                    onClick={() => setConfirmation(undefined)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant={
+                      action === "leave" || action === "transfer"
+                        ? "danger"
+                        : "primary"
+                    }
+                    disabled={
+                      busy() ||
+                      (action === "transfer" && !confirmedTransferTarget()) ||
+                      (action === "leave" && !canLeave()) ||
+                      ((action === "join" || action === "cancelJoin") &&
+                        !source())
+                    }
+                    onClick={() => void perform()}
+                  >
+                    {busy() ? "Working…" : "Confirm"}
+                  </Button>
+                </div>
+              </ConfirmationFrame>
+            )}
+          </Presence>
         </>
       ) : null}
     </section>
   );
 }
 function ConfirmationFrame(props: {
+  dialog: PresenceBindings;
   title?: string;
   busy: boolean;
   onClose: () => void;
   children: JSX.Element;
 }) {
-  const titleId = createUniqueId();
   return (
     <>
       {props.title ? (
-        <ModalDialog
-          titleId={titleId}
+        <Dialog
+          {...props.dialog}
           title={props.title}
-          closeDisabled={props.busy}
-          showClose={false}
-          bodyClassName={styles.dialogBody({ className: root }).class}
-          onClose={props.onClose}
+          class={root}
+          closeLabel="Close dialog"
+          onOpenChange={(open) => {
+            if (!open && !props.busy) props.onClose();
+          }}
         >
-          {props.children}
-        </ModalDialog>
+          <div {...styles.dialogBody()}>{props.children}</div>
+        </Dialog>
       ) : (
         <div {...styles.confirm()}>{props.children}</div>
       )}
@@ -534,8 +540,5 @@ namespace styles {
   export const dialogBody = style({
     display: "grid",
     gap: "12px",
-    padding: "16px",
-    overflowY: "auto",
-    maxHeight: "calc(100dvh - 120px)",
   });
 }

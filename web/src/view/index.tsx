@@ -1,4 +1,4 @@
-import { AppShell, root } from "iu";
+import { AppShell, Presence, root } from "iu";
 import { activityMember, peerActivityBunja } from "../state/peer-activity.ts";
 import { rpcSessionBunja } from "../state/rpc-session.ts";
 import { connectionCoordinatorBunja } from "../state/connection-coordinator.ts";
@@ -72,7 +72,11 @@ function MachineConnection(props: { id: string }) {
   );
   onCleanup(() => tracker.update(id));
   const images = useBunja(daemonImagesBunja);
-  return <>{images().editor() ? <AppearanceEditor /> : null}</>;
+  return (
+    <Presence when={images().editor()}>
+      {(_, bindings) => <AppearanceEditor dialog={bindings} />}
+    </Presence>
+  );
 }
 
 function Layout() {
