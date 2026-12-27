@@ -26,6 +26,9 @@ test("cluster and direct client details share a view without mixing terminal own
   await expect(
     page.getByRole("heading", { name: "Client information" }),
   ).toBeVisible();
+  const location = page.getByRole("navigation", { name: "Daemon location" });
+  const current = location.locator('[aria-current="page"]');
+  await expect(current).toHaveAttribute("title", "Chrome on Windows");
   const info = page.locator("dl");
   await expect(info).toContainText("Cluster access");
   await expect(info).toContainText("Approved by");
@@ -52,11 +55,14 @@ test("cluster and direct client details share a view without mixing terminal own
     ).clientDetailFixture.localSnapshot(),
   );
   await expect(page.getByText("cluster-shell", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Clients", exact: true }).click();
+  await location
+    .getByRole("link", { name: "Clients", exact: true })
+    .press("Space");
   await page
     .getByRole("button", { name: /Firefox/ })
     .first()
     .click();
+  await expect(current).toHaveAttribute("title", "Firefox");
   await expect(info).toContainText("Direct pairing");
   await expect(info).toContainText("Credential created");
   await expect(page.getByText("direct-shell", { exact: true })).toBeVisible();

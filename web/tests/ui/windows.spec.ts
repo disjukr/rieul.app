@@ -122,9 +122,7 @@ test("Windows and Processes are pages within the same Daemon tab", async ({
   await page.getByTitle("Open process 4125").click();
   const processes = page.getByRole("navigation", { name: "Process location" });
   await expect(processes).toContainText("PID 4125");
-  await processes
-    .getByRole("button", { name: "Processes", exact: true })
-    .click();
+  await processes.getByRole("link", { name: "Processes", exact: true }).click();
   const processGrid = page.getByRole("grid", { name: "Processes" });
   await expect(processGrid).toContainText("Fixture process");
   await expect(
@@ -133,7 +131,7 @@ test("Windows and Processes are pages within the same Daemon tab", async ({
       .filter({ hasText: "Fixture process" })
       .locator("img"),
   ).toHaveCount(1);
-  await processes.getByRole("button", { name: "Daemon", exact: true }).click();
+  await processes.getByRole("link", { name: "Daemon", exact: true }).click();
   await management
     .getByRole("button", { name: "Processes", exact: true })
     .click();

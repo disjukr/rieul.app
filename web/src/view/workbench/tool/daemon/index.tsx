@@ -23,6 +23,7 @@ import {
   type ConnectionState,
 } from "../../../../state/types.ts";
 import { createSignal, createMemo, createEffect, For } from "solid-js";
+import { DaemonTrail } from "./trail.tsx";
 import { DaemonManagementLinks } from "./management-links.tsx";
 
 import { useBunja } from "bunja/solid";
@@ -57,17 +58,7 @@ import {
 } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { workbenchTabBunja } from "../../../../state/workbench.ts";
-import {
-  Alert,
-  Badge,
-  Breadcrumbs,
-  Button,
-  CopyButton,
-  type Destination,
-  root,
-  StatusDot,
-  Toolbar,
-} from "iu";
+import { Alert, Badge, Button, CopyButton, root, StatusDot, Toolbar } from "iu";
 
 interface ClientsState {
   clients: ClientInfo[];
@@ -552,17 +543,8 @@ interface DaemonBreadcrumbProps {
   onOpenRoot: () => void;
 }
 function DaemonBreadcrumb(props: DaemonBreadcrumbProps) {
-  // Daemon pages are local to the current dock tab and have no browser route.
-  function page(label: string, navigate?: () => void): Destination {
-    return {
-      label,
-      href: "#",
-      disabled: !navigate,
-      onClick(event) {
-        event.preventDefault();
-        navigate?.();
-      },
-    };
+  function page(label: string, onClick?: () => void) {
+    return { label, onClick };
   }
   const items = createMemo(() => {
     const overview =
@@ -591,7 +573,7 @@ function DaemonBreadcrumb(props: DaemonBreadcrumbProps) {
   });
   return (
     <div {...styles.breadcrumb()}>
-      <Breadcrumbs label="Daemon location" items={items()} />
+      <DaemonTrail label="Daemon location" items={items()} />
     </div>
   );
 }

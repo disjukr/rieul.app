@@ -1,3 +1,5 @@
+import { root, Toolbar } from "iu";
+import { DaemonTrail, type DaemonPage } from "../daemon/trail.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
 import type {
   WindowDetail,
@@ -30,7 +32,7 @@ import { machineBunja } from "../../../../state/machine-store.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { workbenchTabBunja } from "../../../../state/workbench.ts";
 import { Button } from "../../../ui/button.tsx";
-import { Breadcrumb, type BreadcrumbItem } from "../../../ui/breadcrumb.tsx";
+import { Breadcrumb } from "../../../ui/breadcrumb.tsx";
 import { ProcessIcon, useProcessIcons } from "../process-icons.tsx";
 import {
   PropertyList,
@@ -171,7 +173,7 @@ function WindowsBreadcrumb(props: WindowsBreadcrumbProps) {
   return (
     <>
       {(() => {
-        const items: BreadcrumbItem[] = [];
+        const items: (DaemonPage & { muted?: boolean })[] = [];
         if (props.onOpenDaemon)
           items.push({ label: "Daemon", onClick: props.onOpenDaemon });
         items.push({
@@ -183,6 +185,14 @@ function WindowsBreadcrumb(props: WindowsBreadcrumbProps) {
           items.push({ label: "Details" });
         else if (!props.onOpenDaemon)
           items.push({ label: "Overview", muted: true });
+        if (props.onOpenDaemon)
+          return (
+            <div class={root}>
+              <Toolbar label="Daemon">
+                <DaemonTrail label="Window location" items={items} />
+              </Toolbar>
+            </div>
+          );
         return (
           <Breadcrumb
             ariaLabel="Window location"

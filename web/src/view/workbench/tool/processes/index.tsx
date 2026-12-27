@@ -1,3 +1,5 @@
+import { root, Toolbar } from "iu";
+import { DaemonTrail, type DaemonPage } from "../daemon/trail.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
 import type {
   FsEntry,
@@ -10,7 +12,6 @@ import type {
   SocketEndpoint,
 } from "../../../../protocol/generated/rpc.ts";
 import type { WorkbenchProcessPage } from "../../../../state/workbench.ts";
-import type { BreadcrumbItem } from "../../../ui/breadcrumb.tsx";
 import { createSignal, createMemo, createEffect } from "solid-js";
 
 import { useBunja } from "bunja/solid";
@@ -292,7 +293,7 @@ function ProcessesBreadcrumb(props: ProcessesBreadcrumbProps) {
   return (
     <>
       {(() => {
-        const items: BreadcrumbItem[] = [];
+        const items: (DaemonPage & { muted?: boolean })[] = [];
         if (props.onOpenDaemon)
           items.push({ label: "Daemon", onClick: props.onOpenDaemon });
         items.push({
@@ -331,6 +332,14 @@ function ProcessesBreadcrumb(props: ProcessesBreadcrumbProps) {
             });
           }
         }
+        if (props.onOpenDaemon)
+          return (
+            <div class={root}>
+              <Toolbar label="Daemon">
+                <DaemonTrail label="Process location" items={items} />
+              </Toolbar>
+            </div>
+          );
         return (
           <Breadcrumb
             ariaLabel="Process location"
