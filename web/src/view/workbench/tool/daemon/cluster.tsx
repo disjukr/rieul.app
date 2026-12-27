@@ -146,7 +146,7 @@ export function ClusterSection() {
       return;
     const boundSession = session(),
       generation = ++probeGeneration;
-    setProbe({ key, generation, state: "checking" });
+    setProbe({ key, generation, state: "checking", report: current?.report });
     const relevant = () =>
       generation === probeGeneration && key === healthKey();
     try {

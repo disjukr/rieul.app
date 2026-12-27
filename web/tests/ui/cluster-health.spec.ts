@@ -4,6 +4,8 @@ interface HealthFixture {
   calls: { membership: number; health: number };
   enable(): void;
   result(type: "reachable" | "unreachable" | "unverified"): void;
+  pause(): void;
+  resume(): void;
   wrongReporter(): void;
 }
 
@@ -40,6 +42,7 @@ test("cluster health refresh reports outbound peer status from the selected daem
   );
   await expect(replica.getByText("Reachable", { exact: true })).toBeVisible();
   await expect(graph).not.toContainText("Checked from this daemon.");
+  let previous = "Reachable";
   for (const [type, label] of [
     ["unreachable", "Unreachable"],
     ["unverified", "Identity not verified"],
@@ -51,8 +54,21 @@ test("cluster health refresh reports outbound peer status from the selected daem
         ).healthFixture.result(type),
       type,
     );
+    await page.evaluate(() =>
+      (
+        window as unknown as { healthFixture: HealthFixture }
+      ).healthFixture.pause(),
+    );
     await refresh.click();
+    await expect(refresh).toBeDisabled();
+    await expect(replica.getByText(previous, { exact: true })).toBeVisible();
+    await page.evaluate(() =>
+      (
+        window as unknown as { healthFixture: HealthFixture }
+      ).healthFixture.resume(),
+    );
     await expect(replica.getByText(label, { exact: true })).toBeVisible();
+    previous = label;
   }
   expect(
     await page.evaluate(

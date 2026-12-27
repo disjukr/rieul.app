@@ -61,6 +61,7 @@ const status: ClusterStatus = {
   },
 };
 let result: ClusterPeerHealthStatus = { type: "reachable" };
+let pending: PromiseWithResolvers<void> | undefined;
 let wrongReporter = false;
 const calls = { membership: 0, health: 0 };
 Object.assign(window, {
@@ -80,6 +81,13 @@ Object.assign(window, {
     result(type: ClusterPeerHealthStatus["type"]) {
       result = { type };
     },
+    pause() {
+      pending = Promise.withResolvers<void>();
+    },
+    resume() {
+      pending?.resolve();
+      pending = undefined;
+    },
     wrongReporter() {
       wrongReporter = true;
     },
@@ -95,11 +103,12 @@ const transport = {
         },
       }),
       writable: new WritableStream<Uint8Array>({
-        write(bytes) {
+        async write(bytes) {
           const [request] = decodeReqResMessageSequence(bytes);
           if (request.procId !== ProcId.GetClusterHealth)
             throw new Error("Expected only a health read");
           calls.health++;
+          if (pending) await pending.promise;
           controller.enqueue(
             encodeReqResMessageSequence([
               {

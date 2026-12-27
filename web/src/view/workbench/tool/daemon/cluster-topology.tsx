@@ -89,7 +89,7 @@ export function ClusterTopology(props: ClusterTopologyProps) {
           : undefined;
     const peerHealth = () => props.peerHealth(node.admissionId);
     const healthLabel = () => {
-      if (props.health === "checking") return "Checking";
+      if (props.health === "checking" && !peerHealth()) return "Checking";
       switch (peerHealth()) {
         case "reachable":
           return "Reachable";
