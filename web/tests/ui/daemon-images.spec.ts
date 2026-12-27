@@ -314,7 +314,7 @@ test("a missing save acknowledgement refreshes the snapshot without replaying th
   expect(calls.filter((r) => r === "studio subscribe")).toHaveLength(2);
 });
 
-test("photo actions appear on hover and keyboard focus without moving the caption", async ({
+test("photo edit appears on hover and keyboard focus without moving the caption", async ({
   page,
 }) => {
   await page.goto(fixture);
@@ -322,21 +322,19 @@ test("photo actions appear on hover and keyboard focus without moving the captio
   await notify(page, "studio", "photo", await photo(page));
   const view = button(page, "View machine photo");
   const edit = button(page, "Edit appearance");
-  const expand = view.locator("span");
+  await expect(view.locator("svg")).toHaveCount(0);
   await expect(view).toBeVisible();
   const caption = page.locator("header[data-photo] h1");
   const box = await caption.boundingBox();
-  for (const action of [expand, edit])
-    await expect(action).toHaveCSS("opacity", "0");
+  await expect(edit).toHaveCSS("opacity", "0");
   await caption.hover();
-  for (const action of [expand, edit])
-    await expect(action).toHaveCSS("opacity", "1");
+  await expect(edit).toHaveCSS("opacity", "1");
   expect(await caption.boundingBox()).toEqual(box);
   await page.mouse.move(0, 0);
   await expect(edit).toHaveCSS("opacity", "0");
   await page.keyboard.press("Tab");
   await view.focus();
-  await expect(expand).toHaveCSS("opacity", "1");
+  await expect(edit).toHaveCSS("opacity", "1");
   await page.keyboard.press("Tab");
   await expect(edit).toBeFocused();
   await expect(edit).toHaveCSS("opacity", "1");
@@ -344,12 +342,14 @@ test("photo actions appear on hover and keyboard focus without moving the captio
 
 test.describe("touch photo controls", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
-  test("photo actions stay visible without hover", async ({ page }) => {
+  test("Edit stays visible without hover and tapping the photo zooms", async ({
+    page,
+  }) => {
     await page.goto(fixture);
     await expect(button(page, "Add photo")).toBeVisible();
     await notify(page, "studio", "photo", await photo(page));
     const view = button(page, "View machine photo");
-    await expect(view.locator("span")).toHaveCSS("opacity", "1");
+    await expect(view.locator("svg")).toHaveCount(0);
     await expect(button(page, "Edit appearance")).toHaveCSS("opacity", "1");
     await view.tap();
     await expect(button(page, "Close photo")).toBeVisible();
@@ -369,6 +369,13 @@ test("photo captions allow drag selection without opening the photo and Edit fit
     const edit = button(page, "Edit appearance");
     await header.hover();
     await expect(edit).toBeVisible();
+    const frame = (await header.boundingBox())!;
+    const control = (await edit.boundingBox())!;
+    expect(control.y - frame.y).toBeCloseTo(10, 0);
+    expect(frame.x + frame.width - control.x - control.width).toBeCloseTo(
+      10,
+      0,
+    );
     expect(
       await edit.evaluate(
         (el) =>

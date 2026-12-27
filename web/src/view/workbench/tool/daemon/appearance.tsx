@@ -1,6 +1,6 @@
 import { useBunja } from "bunja/solid";
 import { createEffect, createSignal, onCleanup } from "solid-js";
-import { Maximize2, Pencil, Plus } from "../../../../solid/icons.tsx";
+import { Pencil, Plus } from "../../../../solid/icons.tsx";
 import { daemonImagesBunja } from "../../../../state/daemon-images.ts";
 import { machineBunja } from "../../../../state/machine-store.ts";
 import { inferMachineNameFromUrl } from "../../../../state/machines.ts";
@@ -48,9 +48,6 @@ export function DaemonAppearance(props: {
           onClick={() => setZoom(true)}
         >
           <img src={photo()} alt="" draggable={false} />
-          <span {...styles.expand()}>
-            <Maximize2 size={15} />
-          </span>
         </button>
       ) : null}
       <div {...styles.summary()}>
@@ -127,16 +124,15 @@ namespace styles {
     "@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse))":
       {
         selectors: {
-          "&:not(:hover):not(:has(:focus-visible)) > button > span, &:not(:hover):not(:has(:focus-visible)) [data-photo-edit]":
-            {
-              opacity: 0,
-              pointerEvents: "none",
-            },
+          "&:not(:hover):not(:has(:focus-visible)) [data-photo-edit]": {
+            opacity: 0,
+            pointerEvents: "none",
+          },
         },
       },
     "@media (prefers-reduced-motion: no-preference)": {
       selectors: {
-        "& > button > span, & [data-photo-edit]": {
+        "& [data-photo-edit]": {
           transition: "opacity 150ms ease",
         },
       },
@@ -151,6 +147,12 @@ namespace styles {
         background:
           "linear-gradient(0deg, #081323ed, #0813239c 58%, transparent)",
         pointerEvents: "none",
+      },
+      "& [data-photo-edit]": { alignSelf: "start", flexShrink: 0 },
+      "&[data-photo] [data-photo-edit]": {
+        position: "absolute",
+        top: "10px",
+        right: "10px",
       },
       "&[data-photo] > div button": { pointerEvents: "auto" },
       "&[data-photo] > div [title]": {
@@ -180,34 +182,17 @@ namespace styles {
         outline: `3px solid ${theme.focus}`,
         outlineOffset: "-3px",
       },
-      "&:hover > span": {
-        backgroundColor: theme.bgPrimary,
-        color: theme.textPrimary,
-      },
     },
-  });
-  export const expand = style({
-    position: "absolute",
-    top: "10px",
-    right: "10px",
-    display: "grid",
-    placeItems: "center",
-    width: "29px",
-    height: "29px",
-    borderRadius: theme.radiusMd,
-    backgroundColor: "#08132394",
-    color: "white",
   });
   export const summary = style({
     display: "flex",
     gridArea: "1 / 1",
     alignItems: "center",
-    position: "relative",
+    zIndex: 1,
     gap: "12px",
     minWidth: "0",
     padding: "10px 0",
     color: theme.textStrong,
-    selectors: { "& > button": { flexShrink: 0, marginBlock: "4px" } },
     "@container workbench-tab-page (max-width:420px)": {
       gap: "8px",
       padding: "6px 0",
