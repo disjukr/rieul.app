@@ -16,3 +16,33 @@ endpoint, authorizes a session, indicates browser reachability, or triggers
 command replay. Consumers keep their independent retry timers on stream loss
 or when no connected member advertises this RPC. Neither subscription nor
 publication initiates probes, opens a listener or writes cluster history.
+
+## Recovery policy
+
+The daemon coalesces verified contacts for the same admission within one
+second. It omits observations older than 60 seconds and filters against current
+membership on every delivery. The client subscribes only while a cluster member
+is recovering. It prefers the connected primary and falls back to a connected
+replica advertising the procedure. Rejection disqualifies that observer for its
+current session. A silent stream is normal.
+
+A contact must be at most ten seconds old and no older than the outage. The
+first qualifying observation can advance a pending retry. A second acceleration
+requires both a gap of at least eight seconds between contacts and thirty
+seconds since the previous acceleration for that target. This prevents ordinary
+two-second history sync from driving a retry loop when the browser alone has
+lost connectivity. Receipt during an active handshake never replaces it.
+
+Automatic retry delays are sampled from half to all of the following values
+in seconds, repeating the final step.
+
+| Use | Delay ceilings |
+| --- | --- |
+| Selected tab in any pane or expected update restart | 0.5, 1, 3, 10, 30 |
+| Other open tab | 1, 3, 10, 30, 60 |
+| No open tab | 3, 10, 30, 60, 180 |
+
+Queued starts are spaced 150 ms apart, independent of handshake completion.
+A new hint takes precedence over expected restarts, then visible, background
+and unused machines. Waiting one second offsets one priority level. Explicit
+retry skips the queue. Disconnect and credential rejection cancel pending work.

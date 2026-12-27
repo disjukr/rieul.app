@@ -1,14 +1,16 @@
+import { activityMember, peerActivityBunja } from "../state/peer-activity.ts";
+import { rpcSessionBunja } from "../state/rpc-session.ts";
 import { connectionCoordinatorBunja } from "../state/connection-coordinator.ts";
 import { workbenchBunja } from "../state/workbench.ts";
 import { style, theme } from "../zyzz.config.ts";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createMemo, For } from "solid-js";
+import { createEffect, createMemo, For, onCleanup, untrack } from "solid-js";
 
 import { useBunja } from "bunja/solid";
 
 import { MachineProvider } from "../state/machine.tsx";
 import { daemonImagesBunja } from "../state/daemon-images.ts";
-import { machineStoreBunja } from "../state/machine-store.ts";
+import { machineStoreBunja, machineBunja } from "../state/machine-store.ts";
 import { className } from "./class-name.ts";
 import { MachineModalHost } from "./machine-panel/index.tsx";
 import { AppearanceEditor } from "./workbench/tool/daemon/appearance-editor.tsx";
@@ -42,7 +44,7 @@ function MachineConnections() {
       panes: workbench().panes(),
       selected: workbench().activeTab()?.id,
     }),
-    ({ panes, selected }) => coordinator().layout(panes, selected),
+    ({ panes, selected }) => untrack(coordinator).layout(panes, selected),
   );
   return (
     <For
@@ -52,13 +54,23 @@ function MachineConnections() {
     >
       {(id) => (
         <MachineProvider id={id}>
-          <MachineConnection />
+          <MachineConnection id={id} />
         </MachineProvider>
       )}
     </For>
   );
 }
-function MachineConnection() {
+function MachineConnection(props: { id: string }) {
+  const activity = useBunja(peerActivityBunja);
+  const machine = useBunja(machineBunja);
+  const rpc = useBunja(rpcSessionBunja);
+  const tracker = untrack(activity);
+  const id = untrack(() => props.id);
+  createEffect(
+    () => activityMember(machine().machine(), rpc()),
+    (member) => tracker.update(id, member),
+  );
+  onCleanup(() => tracker.update(id));
   const images = useBunja(daemonImagesBunja);
   return <>{images().editor() ? <AppearanceEditor /> : null}</>;
 }

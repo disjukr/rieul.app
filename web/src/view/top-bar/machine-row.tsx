@@ -1,3 +1,4 @@
+import { peerActivityBunja } from "../../state/peer-activity.ts";
 import { createMemo, createSignal } from "solid-js";
 import { useBunja } from "bunja/solid";
 import {
@@ -350,6 +351,16 @@ function ConnectionPopover(componentProps: {
 }) {
   const clock = useBunja(nowBunja);
   const recovery = () => recoveryOf(componentProps.connection);
+  const activity = useBunja(peerActivityBunja);
+  const lastSeen = createMemo(() => {
+    const seen = activity().lastSeen(componentProps.machine?.id ?? "");
+    if (!seen) return;
+    const age = Math.max(
+      0,
+      Math.floor((clock().nowEverySecond() - seen.at) / 1000),
+    );
+    return age < 60 ? seen.by + " · " + age + "s ago" : undefined;
+  });
   const retryLabel = () => {
     const retry = recovery();
     if (!retry?.retryAt) return connectionStageLabel(retry?.stage);
@@ -408,6 +419,9 @@ function ConnectionPopover(componentProps: {
             value={new Date(recovery()!.since).toLocaleTimeString()}
           />
           <ConnectionRow label="Last error" value={recovery()!.error} wrap />
+          {lastSeen() ? (
+            <ConnectionRow label="Seen by" value={lastSeen()!} wrap />
+          ) : null}
           <ConnectionRow label="Next retry" value={retryLabel()} />
         </>
       ) : daemon() ? (
