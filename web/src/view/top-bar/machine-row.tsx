@@ -513,12 +513,14 @@ namespace styles {
     },
     border: "1px solid transparent",
     selectors: {
-      "&[data-expanded], &[data-focused]": {
+      "&[data-expanded]": {
         backgroundColor: "rgba(249,251,255,.41)",
         borderColor: "rgba(255,255,255,.52)",
-        boxShadow: "0 5px 14px rgba(18,50,91,.06)",
+        backdropFilter: "blur(23px) saturate(135%)",
+        WebkitBackdropFilter: "blur(23px) saturate(135%)",
+        boxShadow: "0 1px 2px #1428410c, 0 5px 14px #12325b0a",
       },
-      "&:not([data-focused],[data-expanded])": {
+      "&:not([data-expanded])": {
         background: "transparent",
         boxShadow: "none",
         backdropFilter: "none",
@@ -541,7 +543,8 @@ namespace styles {
     gap: "6px",
     flex: "1 1 0%",
     border: "0",
-    padding: "0 4px",
+    padding: "0 5px 0 3px",
+    borderRadius: "8px",
     height: "var(--iu-row-height)",
     color: theme.textSecondary,
     position: "relative",
@@ -555,7 +558,6 @@ namespace styles {
         outlineColor: theme.accent,
       },
     },
-    "@media (max-width: 680px)": { gap: "8px" },
   });
   export const name = style({
     minWidth: "0",
@@ -567,8 +569,8 @@ namespace styles {
     fontSize: "13px",
     lineHeight: 1.35,
     fontWeight: 630,
-    color: theme.textPrimary,
-    "@media (max-width: 680px)": { fontSize: "14px" },
+    color: "#202634",
+    "@media (pointer: coarse)": { fontSize: "14px" },
   });
   export const action = style({
     width: "var(--iu-row-height)",

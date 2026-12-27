@@ -11,7 +11,7 @@ import { PanelLeftClose, PanelLeftOpen, Plus } from "../../solid/icons.tsx";
 import { MachineProvider } from "../../state/machine.tsx";
 import { machineModalBunja } from "../../state/machine-modal.ts";
 import { machineStoreBunja } from "../../state/machine-store.ts";
-import { style, theme } from "../../zyzz.config.ts";
+import { style } from "../../zyzz.config.ts";
 import { layoutBunja } from "../state.tsx";
 import { MachineRow } from "./machine-row.tsx";
 import { useMachineReorder } from "./machine-reorder.ts";
@@ -147,8 +147,9 @@ export function TopBarRegion() {
 
 namespace styles {
   export const globalTopbar = style({
-    fontFamily: "inherit",
-    fontSize: "inherit",
+    fontSize: "13px",
+    fontWeight: 450,
+    WebkitFontSmoothing: "antialiased",
     gridColumn: "1",
     gridRow: "1",
     position: "relative",
@@ -158,14 +159,14 @@ namespace styles {
     minWidth: "0",
     display: "flex",
     flexDirection: "column",
-    gap: "8px",
+    gap: "6px",
     overflow: "hidden",
     backgroundColor: "transparent",
-    paddingTop: "14px",
-    paddingBottom: "14px",
+    paddingTop: "16px",
+    paddingBottom: "6px",
     paddingLeft: "var(--rail-padding-left,12px)",
     paddingRight: "0",
-    color: theme.textSecondary,
+    color: "#202634",
     lineHeight: 1.45,
     "--rail-logo-size": "32px",
     selectors: {
@@ -185,13 +186,13 @@ namespace styles {
       width: "100%",
       alignItems: "stretch",
       justifyContent: "flex-start",
-      gap: "8px",
+      gap: "6px",
       overflowX: "hidden",
       overflowY: "auto",
-      paddingLeft: "14px",
-      paddingRight: "14px",
-      paddingTop: "14px",
-      paddingBottom: "14px",
+      paddingLeft: "16px",
+      paddingRight: "16px",
+      paddingTop: "max(12px,env(safe-area-inset-top))",
+      paddingBottom: "max(12px,env(safe-area-inset-bottom))",
     },
   });
   export const topbarBrand = style({
@@ -203,7 +204,7 @@ namespace styles {
         width: "var(--rail-logo-size)",
       },
     },
-    height: "34px",
+    height: "var(--iu-row-height)",
     minWidth: "0",
     display: "inline-flex",
     alignItems: "center",
@@ -212,21 +213,22 @@ namespace styles {
     paddingLeft: "10px",
     paddingRight: "2px",
     fontSize: "13px",
-    color: theme.textPrimary,
+    color: "inherit",
     fontWeight: 780,
     "@media (max-width: 680px)": {
       paddingLeft: "2px",
-      gap: "8px",
+      gap: "4px",
     },
   });
   export const globalIconButton = style({
     gridArea: "toggle",
+    marginRight: "2px",
     justifySelf: "end",
     height: "var(--iu-row-height)",
     width: "var(--iu-row-height)",
     padding: "0",
-    color: theme.textTertiary,
-    opacity: 0.72,
+    color: "inherit",
+    borderRadius: "7px",
     selectors: {
       // rieul.svg has 15% clear space on the right. Include that inset and
       // the unused rail separator, leaving 1px on either side of the button.
@@ -259,7 +261,8 @@ namespace styles {
     gridTemplateAreas: '"brand toggle" "heading add"',
     gridTemplateColumns: "minmax(0,1fr) auto",
     alignItems: "center",
-    rowGap: "8px",
+    rowGap: "10px",
+    "@media (max-width: 680px)": { rowGap: "8px" },
     selectors: {
       "[data-collapsed] &": {
         gridTemplateAreas: '". brand toggle" ". add ."',
@@ -272,8 +275,9 @@ namespace styles {
   export const heading = style({
     gridArea: "heading",
     fontSize: "12px",
-    fontWeight: 720,
-    color: theme.textSecondary,
+    fontWeight: 625,
+    letterSpacing: "-.014em",
+    color: "#384658",
     paddingInline: "10px",
   });
   export const add = style({
@@ -284,6 +288,7 @@ namespace styles {
     padding: "0",
     selectors: {
       "[data-collapsed] &": { justifySelf: "center", maxInlineSize: "none" },
+      ".app-rail:not([data-collapsed]) &": { marginRight: "3px" },
     },
   });
   export const list = style({
@@ -293,7 +298,8 @@ namespace styles {
     minHeight: "0",
     overflowY: "auto",
     overflowX: "hidden",
-    paddingBottom: "10px",
+    paddingBlock: "3px",
+    marginBlock: "-3px",
     overscrollBehaviorY: "contain",
     scrollbarWidth: "thin",
   });

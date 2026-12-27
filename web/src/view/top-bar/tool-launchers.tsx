@@ -287,22 +287,21 @@ namespace styles {
     display: "grid",
     minWidth: "0",
     alignContent: "start",
-    gap: "1px",
-    padding: "2px 0 2px 12px",
-    "@media (max-width: 680px)": { gap: "4px", paddingLeft: "18px" },
+    paddingInline: "2px",
   });
   export const toolSplit = style({
     display: "flex",
     alignItems: "center",
     height: "var(--iu-row-height)",
     borderRadius: "8px",
-    color: theme.textTertiary,
+    color: "#202634",
+    paddingRight: "3px",
     fontSize: "13px",
+    "@media (pointer: coarse)": { fontSize: "14px" },
     selectors: {
       "&.active": {
-        backgroundColor: "rgba(255,255,255,.72)",
-        color: theme.textPrimary,
-        boxShadow: "0 2px 6px rgba(20,30,46,.06)",
+        backgroundColor: "rgba(255,255,255,.81)",
+        boxShadow: "0 1px 2px #1428410c",
       },
     },
     "@media (prefers-reduced-motion: no-preference)": {
@@ -314,7 +313,9 @@ namespace styles {
     height: "100%",
     justifyContent: "flex-start",
     gap: "9px",
-    padding: "0 9px",
+    padding: "0 9px 0 21px",
+    fontSize: "inherit",
+    borderRadius: "8px",
     color: "inherit",
     fontWeight: 500,
     selectors: {
@@ -323,7 +324,8 @@ namespace styles {
         textOverflow: "ellipsis",
         whiteSpace: "nowrap",
       },
-      "& svg": { flex: "0 0 auto" },
+      "& svg": { flex: "0 0 auto", opacity: 0.85 },
+      "&[aria-current]": { fontWeight: 610 },
     },
   });
   export const toolMenuButton = style({

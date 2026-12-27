@@ -1,6 +1,9 @@
 /* Reset stays below authored styles, including CSS loaded from other chunks. */
 @import "@unocss/reset/tailwind.css" layer(reset);
 @import "iu/styles.css" layer(iu);
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/noto-sans-kr";
+@import "@fontsource-variable/noto-sans";
 :root,
 [data-theme="light"] {
   --rieul-color-white: #ffffff;
