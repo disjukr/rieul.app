@@ -97,6 +97,7 @@ export function DaemonAppearance(props: {
         {images().canEdit() ? (
           <Button
             aria-label="Edit appearance"
+            data-photo-edit=""
             onClick={() => images().setEditor("edit")}
           >
             <Pencil size={13} /> <span>Edit</span>
@@ -123,6 +124,23 @@ namespace styles {
     isolation: "isolate",
     minWidth: 0,
     overflow: "hidden",
+    "@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse))":
+      {
+        selectors: {
+          "&:not(:hover):not(:has(:focus-visible)) > button > span, &:not(:hover):not(:has(:focus-visible)) [data-photo-edit]":
+            {
+              opacity: 0,
+              pointerEvents: "none",
+            },
+        },
+      },
+    "@media (prefers-reduced-motion: no-preference)": {
+      selectors: {
+        "& > button > span, & [data-photo-edit]": {
+          transition: "opacity 150ms ease",
+        },
+      },
+    },
     selectors: {
       "&[data-photo]": { borderRadius: theme.radiusLg },
       "&[data-photo] > div": {

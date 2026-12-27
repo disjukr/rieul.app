@@ -22,6 +22,12 @@ const notify = (page: Page, id: string, action: string, data?: number[]) =>
     { id, action, data },
   );
 
+async function openEditor(page: Page) {
+  const edit = button(page, "Edit appearance");
+  await page.locator("header").filter({ has: edit }).hover();
+  await edit.click();
+}
+
 async function choose(
   page: Page,
   label: string,
@@ -126,7 +132,7 @@ test("only a visible overview or editor reads the latest photo and shares the ca
   await tab(page, "build").click();
   await expect(button(page, "View machine photo")).toBeVisible();
   expect(await reads()).toEqual(["build photo 2"]);
-  await button(page, "Edit appearance").click();
+  await openEditor(page);
   await expect(page.getByAltText("Photo preview")).toBeVisible();
   await button(page, "Cancel").click();
   await tab(page, "studio").click();
@@ -195,7 +201,7 @@ test("responsive editor, SVG and resized photo, clear and undo", async ({
     )
     .toEqual([1600, 800]);
   await button(page, "Close photo").click();
-  await button(page, "Edit appearance").click();
+  await openEditor(page);
   await button(page, "Use built-in icon").click();
   await button(page, "Remove photo").click();
   await button(page, "Undo photo change").click();
@@ -203,7 +209,7 @@ test("responsive editor, SVG and resized photo, clear and undo", async ({
   await button(page, "Save").click();
   await expect(icon(page)).toHaveAttribute("data-icon-source", "built-in");
   await expect(button(page, "View machine photo")).toBeVisible();
-  await button(page, "Edit appearance").click();
+  await openEditor(page);
   await button(page, "Remove photo").click();
   await button(page, "Save").click();
   await expect(button(page, "Add photo")).toBeVisible();
@@ -220,7 +226,7 @@ test("a concurrent edit does not overwrite a newer icon and local file errors ar
 }) => {
   await page.goto(fixture);
   await expect(icon(page)).toHaveAttribute("data-icon-source", "built-in");
-  await button(page, "Edit appearance").click();
+  await openEditor(page);
   await choose(
     page,
     "Change icon",
@@ -287,7 +293,7 @@ test("a missing save acknowledgement refreshes the snapshot without replaying th
 }) => {
   await page.goto(fixture);
   await expect(icon(page)).toHaveAttribute("data-icon-source", "built-in");
-  await button(page, "Edit appearance").click();
+  await openEditor(page);
   await choose(page, "Change icon", "demo.svg", "image/svg+xml", svg);
   await expect(page.getByAltText("Icon preview")).toBeVisible();
   await notify(page, "studio", "loseAck");
@@ -308,6 +314,48 @@ test("a missing save acknowledgement refreshes the snapshot without replaying th
   expect(calls.filter((r) => r === "studio subscribe")).toHaveLength(2);
 });
 
+test("photo actions appear on hover and keyboard focus without moving the caption", async ({
+  page,
+}) => {
+  await page.goto(fixture);
+  await expect(button(page, "Add photo")).toBeVisible();
+  await notify(page, "studio", "photo", await photo(page));
+  const view = button(page, "View machine photo");
+  const edit = button(page, "Edit appearance");
+  const expand = view.locator("span");
+  await expect(view).toBeVisible();
+  const caption = page.locator("header[data-photo] h1");
+  const box = await caption.boundingBox();
+  for (const action of [expand, edit])
+    await expect(action).toHaveCSS("opacity", "0");
+  await caption.hover();
+  for (const action of [expand, edit])
+    await expect(action).toHaveCSS("opacity", "1");
+  expect(await caption.boundingBox()).toEqual(box);
+  await page.mouse.move(0, 0);
+  await expect(edit).toHaveCSS("opacity", "0");
+  await page.keyboard.press("Tab");
+  await view.focus();
+  await expect(expand).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Tab");
+  await expect(edit).toBeFocused();
+  await expect(edit).toHaveCSS("opacity", "1");
+});
+
+test.describe("touch photo controls", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("photo actions stay visible without hover", async ({ page }) => {
+    await page.goto(fixture);
+    await expect(button(page, "Add photo")).toBeVisible();
+    await notify(page, "studio", "photo", await photo(page));
+    const view = button(page, "View machine photo");
+    await expect(view.locator("span")).toHaveCSS("opacity", "1");
+    await expect(button(page, "Edit appearance")).toHaveCSS("opacity", "1");
+    await view.tap();
+    await expect(button(page, "Close photo")).toBeVisible();
+  });
+});
+
 test("photo captions allow drag selection without opening the photo and Edit fits its label", async ({
   page,
 }) => {
@@ -319,7 +367,7 @@ test("photo captions allow drag selection without opening the photo and Edit fit
   for (const width of [1350, 390]) {
     await page.setViewportSize({ width, height: 850 });
     const edit = button(page, "Edit appearance");
-    await edit.hover();
+    await header.hover();
     await expect(edit).toBeVisible();
     expect(
       await edit.evaluate(
@@ -351,8 +399,7 @@ test("the appearance draft stays mounted during exit and is discarded when reope
 }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(fixture);
-  const edit = button(page, "Edit appearance");
-  await edit.click();
+  await openEditor(page);
   const dialog = page.getByRole("dialog", { name: "Edit appearance" });
   const input = dialog.getByRole("textbox", { name: "Daemon name" });
   await input.fill("unsaved draft");
@@ -371,7 +418,7 @@ test("the appearance draft stays mounted during exit and is discarded when reope
   });
   expect(retained).toBe(true);
   await expect.poll(() => handle.evaluate((el) => el.isConnected)).toBe(false);
-  await edit.click();
+  await openEditor(page);
   await expect(input).not.toHaveValue("unsaved draft");
 });
 
