@@ -1,3 +1,5 @@
+import type { DockBounds, DockState } from "iu";
+import { fromDock, toDock, validBounds } from "./workbench-dock.ts";
 import { bunja } from "bunja";
 import { createMemo, createSignal } from "solid-js";
 import { createLayout, layoutReducer, type LayoutState } from "./layout.ts";
@@ -114,6 +116,7 @@ export interface WorkbenchTerminalSessionSnapshot {
 }
 
 export interface WorkbenchPane {
+  bounds?: DockBounds;
   id: string;
   tabs: WorkbenchTab[];
   activeTabId: string;
@@ -169,6 +172,8 @@ function validWorkbench(state: WorkbenchState): boolean {
       typeof pane.id !== "string" ||
       !pane.id ||
       ids.has(pane.id) ||
+      (pane.bounds !== undefined &&
+        (!pane.bounds || !validBounds(pane.bounds))) ||
       !Array.isArray(pane.tabs)
     )
       return false;
@@ -304,6 +309,35 @@ export const workbenchBunja = bunja(() => {
       );
   }
 
+  const dock = createMemo(() => toDock(layout(), panes(), activePaneId()!));
+  function applyDock(next: DockState) {
+    updateState((current) => {
+      const { layout, panes } = fromDock(next);
+      const tabs = new Map(
+        current.panes.flatMap((p) => p.tabs.map((t) => [t.id, t] as const)),
+      );
+      const incoming = panes.flatMap((p) => p.tabs);
+      // Closing requires the owner's confirmation. Ignore stale changes from an earlier render.
+      if (incoming.length !== tabs.size || incoming.some((id) => !tabs.has(id)))
+        return current;
+      return {
+        layout,
+        activePaneId: next.focused,
+        panes: panes.map((p) => {
+          const previous = current.panes.find((old) => old.id === p.id);
+          return activatePaneTab(
+            {
+              id: p.id,
+              bounds: "bounds" in p ? p.bounds : undefined,
+              activeTabId: previous?.activeTabId ?? "",
+              tabs: p.tabs.map((id) => tabs.get(id)!),
+            },
+            p.active ?? "",
+          );
+        }),
+      };
+    });
+  }
   function setLayout(layout: LayoutState) {
     updateState((current) => ({
       ...current,
@@ -388,13 +422,15 @@ export const workbenchBunja = bunja(() => {
   function splitPane(
     sourcePaneId: string,
     direction: "horizontal" | "vertical",
+    sourceTabId?: string,
   ) {
     const paneId = `pane-${crypto.randomUUID()}`;
     let copied: { source: WorkbenchTab; target: WorkbenchTab } | undefined;
     updateState((current) => {
-      const source = activeTabFromPane(
-        current.panes.find((pane) => pane.id === sourcePaneId),
-      );
+      const sourcePane = current.panes.find((p) => p.id === sourcePaneId);
+      const source = sourceTabId
+        ? sourcePane?.tabs.find((t) => t.id === sourceTabId)
+        : activeTabFromPane(sourcePane);
       const node = Object.values(current.layout.nodes).find(
         (node) => node.type === "leaf" && node.paneId === sourcePaneId,
       );
@@ -586,6 +622,8 @@ export const workbenchBunja = bunja(() => {
     activePaneId,
     panes,
     locations,
+    dock,
+    applyDock,
     setLayout,
     focusPane,
     openTab,

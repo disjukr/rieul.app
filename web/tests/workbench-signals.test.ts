@@ -623,3 +623,61 @@ test("a live tab cannot change machine during a storage event or late write", (t
   assert.equal(entry.value.activeTab()?.machineId, "A");
   assert.equal(f.writes.length, 0);
 });
+
+test("v2 multi-way splits retain weights and page ownership through DockLayout", (t) => {
+  const f = fixture(t);
+  const panes = ["p1", "p2", "p3"].map((id, index) => ({
+    id,
+    activeTabId: "t" + index,
+    tabs: [
+      {
+        id: "t" + index,
+        machineId: "m" + index,
+        title: "Terminal",
+        tool: "terminal",
+        terminalSessionId: "session" + index,
+      },
+    ],
+  }));
+  f.values.set(
+    storageKey,
+    JSON.stringify({
+      panes,
+      activePaneId: "p2",
+      layout: {
+        rootId: "split",
+        nodes: {
+          split: {
+            type: "branch",
+            id: "split",
+            direction: "horizontal",
+            children: panes.map((p) => p.id),
+            ratios: [0.2, 0.3, 0.5],
+          },
+          ...Object.fromEntries(
+            panes.map((p) => [p.id, { type: "leaf", id: p.id, paneId: p.id }]),
+          ),
+        },
+      },
+    }),
+  );
+  const entry = f.store.get(workbenchBunja, f.read("m1"));
+  entry.mount();
+  const wb = entry.value;
+  const dock = wb.dock();
+  assert.ok("first" in dock.root && "first" in dock.root.second);
+  assert.equal(dock.root.ratio, 20);
+  assert.equal(dock.root.second.ratio, 37.5);
+  assert.equal(dock.focused, "p2");
+  wb.applyDock(dock);
+  flush();
+  assert.deepEqual(wb.dock(), dock);
+  assert.equal(wb.activeTab()?.terminalSessionId, "session1");
+  const late = wb.dock();
+  wb.closeTab("t1");
+  flush();
+  wb.applyDock(late);
+  flush();
+  assert.equal(wb.locations().has("t1"), false);
+  assert.equal(wb.locations().get("t2")?.tab.machineId, "m2");
+});
