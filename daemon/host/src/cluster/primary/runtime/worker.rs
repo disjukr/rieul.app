@@ -337,7 +337,7 @@ fn apply_sync(path: &Path, h: ClusterHistory) -> Result<(), RuntimeError> {
 // Rotate the fallback window across ticks so an unreachable early peer cannot
 // permanently hide a live successor. Discovery never elects a primary: only a
 // verified, continuous signed transfer history can change the local route.
-fn candidates(path: &Path, cursor: &mut usize) -> Result<Vec<(Id, String)>, RuntimeError> {
+fn candidates(path: &Path, cursor: &mut usize) -> Result<Vec<(Id, String, Id)>, RuntimeError> {
     let (n, store) = opened(path)?;
     require_member(&n)?;
     let s = store.state()?;
@@ -352,6 +352,7 @@ fn candidates(path: &Path, cursor: &mut usize) -> Result<Vec<(Id, String)>, Runt
                     .get(id)
                     .cloned()
                     .ok_or(RuntimeError::InvalidProof)?,
+                *id,
             ))
         })
         .collect::<Result<_, RuntimeError>>()?;
@@ -363,11 +364,12 @@ fn candidates(path: &Path, cursor: &mut usize) -> Result<Vec<(Id, String)>, Runt
             .get(&s.primary)
             .cloned()
             .ok_or(RuntimeError::InvalidProof)?,
+        s.primary,
     )];
     result.extend(fallback_window(&peers, cursor));
     Ok(result)
 }
-fn fallback_window(peers: &[(Id, String)], cursor: &mut usize) -> Vec<(Id, String)> {
+fn fallback_window<T: Clone>(peers: &[T], cursor: &mut usize) -> Vec<T> {
     if peers.is_empty() {
         return Vec::new();
     }
@@ -421,6 +423,7 @@ async fn synchronize(
     path: &Path,
     client: &web_transport_quinn::Client,
     cursor: &mut usize,
+    activity: &activity::Tracker,
     credentials: Option<(&Path, &SharedCredentials)>,
 ) -> Result<(), RuntimeError> {
     let p = path.to_owned();
@@ -438,7 +441,7 @@ async fn synchronize(
     *cursor = advanced;
     let previous_primary = routes[0].0;
     let mut error = RuntimeError::PrimaryUnavailable;
-    for (index, (server, url)) in routes.into_iter().enumerate() {
+    for (index, (server, url, admission)) in routes.into_iter().enumerate() {
         let received = call(
             client,
             path,
@@ -502,6 +505,9 @@ async fn synchronize(
             }
             Err(e) => Err(e),
         };
+        if applied.is_ok() {
+            activity.observe(cluster, admission);
+        }
         match applied {
             Ok((primary, _, _, _, _)) if index == 0 || primary != previous_primary => return Ok(()),
             Ok(_) => {} // A stale but valid replica does not end discovery.
@@ -515,12 +521,13 @@ pub(crate) async fn tick(
     path: &Path,
     client: &web_transport_quinn::Client,
 ) -> Result<(), RuntimeError> {
-    tick_with_cursor(path, client, &mut 0, None).await
+    tick_with_cursor(path, client, &mut 0, &Default::default(), None).await
 }
 async fn tick_with_cursor(
     path: &Path,
     client: &web_transport_quinn::Client,
     cursor: &mut usize,
+    activity: &activity::Tracker,
     credentials: Option<(&Path, &SharedCredentials)>,
 ) -> Result<(), RuntimeError> {
     let path = path.to_owned();
@@ -543,7 +550,7 @@ async fn tick_with_cursor(
     .await
     .map_err(|_| RuntimeError::Storage)??;
     if !local_primary {
-        synchronize(&path, client, cursor, credentials).await?;
+        synchronize(&path, client, cursor, activity, credentials).await?;
         let p = path.clone();
         if tokio::task::spawn_blocking(move || opened(&p).map(|(n, _)| n.phase == 4))
             .await
@@ -594,7 +601,7 @@ async fn tick_with_cursor(
                 ClusterOriginalPrincipal::Node,
             )
             .await?;
-            synchronize(&path, client, cursor, credentials).await?;
+            synchronize(&path, client, cursor, activity, credentials).await?;
         }
     }
     let p = path.clone();
@@ -619,7 +626,7 @@ async fn tick_with_cursor(
             ClusterOriginalPrincipal::Node,
         )
         .await;
-        let synced = synchronize(&path, client, cursor, credentials).await;
+        let synced = synchronize(&path, client, cursor, activity, credentials).await;
         if synced.is_ok() {
             return Ok(());
         }
@@ -714,6 +721,7 @@ pub(crate) async fn run(
     gate: Arc<WorkGate>,
     credentials_path: PathBuf,
     credentials: Arc<tokio::sync::Mutex<rieul_daemon_core::config::ClientCredentials>>,
+    activity: activity::Tracker,
 ) {
     if !ENROLLMENT_SUPPORTED {
         return;
@@ -769,6 +777,7 @@ pub(crate) async fn run(
             &path,
             client,
             &mut discovery_cursor,
+            &activity,
             Some((&credentials_path, &credentials)),
         )
         .await

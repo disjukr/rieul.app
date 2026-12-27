@@ -343,6 +343,7 @@ async fn run_system_server_once(
     let state_db_path = daemon_state_database_path(&config_path);
     let commands = Arc::new(CommandManager::open(DaemonStateDb::open(&state_db_path)?)?);
     let images = Arc::new(crate::daemon_images::DaemonImages::open(&config_path)?);
+    let peer_activity = crate::cluster::runtime::activity::Tracker::default();
     let agents = Arc::new(AgentManager::open(
         DaemonStateDb::open(&state_db_path)?,
         daemon_agent_workspaces_path(&config_path),
@@ -393,6 +394,7 @@ async fn run_system_server_once(
             admission.clone(),
             credentials_path.clone(),
             client_credentials.clone(),
+            peer_activity.clone(),
         )))
     });
     let desktop = crate::desktop::Runtime::new(admission.clone(), desktop_backend);
@@ -476,6 +478,7 @@ async fn run_system_server_once(
         let commands = commands.clone();
         let agents = agents.clone();
         let images = images.clone();
+        let peer_activity = peer_activity.clone();
         let trash_events = trash_events.clone();
         let pairing_notifier = pairing_notifier.clone();
         tokio::spawn(async move {
@@ -498,6 +501,7 @@ async fn run_system_server_once(
                 commands,
                 agents,
                 images,
+                peer_activity,
                 trash_events,
                 pairing_notifier,
                 activity,
@@ -1059,6 +1063,7 @@ async fn handle_request(
     commands: SharedCommandManager,
     agents: SharedAgentManager,
     images: SharedDaemonImages,
+    peer_activity: crate::cluster::runtime::activity::Tracker,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
     activity: Arc<std::sync::atomic::AtomicUsize>,
@@ -1089,6 +1094,7 @@ async fn handle_request(
                 commands,
                 agents,
                 images,
+                peer_activity,
                 trash_events,
                 pairing_notifier,
                 activity,
@@ -1124,6 +1130,7 @@ async fn run_rpc_session(
     commands: SharedCommandManager,
     agents: SharedAgentManager,
     images: SharedDaemonImages,
+    peer_activity: crate::cluster::runtime::activity::Tracker,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
     activity: Arc<std::sync::atomic::AtomicUsize>,
@@ -1192,6 +1199,7 @@ async fn run_rpc_session(
                 let commands = commands.clone();
                 let agents = agents.clone();
                 let images = images.clone();
+                let peer_activity = peer_activity.clone();
                 let trash_events = trash_events.clone();
                 let pairing_notifier = pairing_notifier.clone();
                 let stream_session = session.clone();
@@ -1223,6 +1231,7 @@ async fn run_rpc_session(
                             commands,
                             agents,
                             images,
+                            peer_activity,
                             trash_events,
                             pairing_notifier,
                             updates,
@@ -1398,6 +1407,7 @@ fn build_rpc_handlers(
             .execute_cluster_peer_request(HostRpcHandler::execute_cluster_peer_request_rpc)
             .get_cluster_state(HostRpcHandler::get_cluster_state_rpc)
             .get_cluster_health(HostRpcHandler::get_cluster_health_rpc)
+            .subscribe_cluster_peer_activity(HostRpcHandler::subscribe_cluster_peer_activity_rpc)
             .begin_cluster_client_adoption(HostRpcHandler::begin_cluster_client_adoption_rpc)
             .finalize_cluster_client_promotion(HostRpcHandler::finalize_cluster_client_promotion_rpc)
             .renew_cluster_client_grant(HostRpcHandler::renew_cluster_client_grant_rpc)
@@ -1619,6 +1629,7 @@ async fn handle_reqres_messages_with_events(
         commands,
         agents: test_agents(),
         images: test_images(),
+        peer_activity: Default::default(),
         trash_events,
         pairing_notifier,
     };
@@ -1646,6 +1657,7 @@ async fn handle_reqres_stream(
     commands: SharedCommandManager,
     agents: SharedAgentManager,
     images: SharedDaemonImages,
+    peer_activity: crate::cluster::runtime::activity::Tracker,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
     updates: SharedUpdater,
@@ -1673,6 +1685,7 @@ async fn handle_reqres_stream(
         commands,
         agents,
         images,
+        peer_activity,
         trash_events,
         pairing_notifier,
     };
@@ -1840,6 +1853,7 @@ struct HostRpcContext {
     commands: SharedCommandManager,
     agents: SharedAgentManager,
     images: SharedDaemonImages,
+    peer_activity: crate::cluster::runtime::activity::Tracker,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
 }
@@ -2146,6 +2160,7 @@ struct HostRpcHandler {
     commands: SharedCommandManager,
     agents: SharedAgentManager,
     images: SharedDaemonImages,
+    peer_activity: crate::cluster::runtime::activity::Tracker,
     trash_events: SharedTrashEvents,
     pairing_notifier: Option<SharedPairingNotifier>,
     send: Option<SharedSendStream>,
@@ -2198,6 +2213,7 @@ impl HostRpcHandler {
             commands: context.commands,
             agents: context.agents,
             images: context.images,
+            peer_activity: context.peer_activity,
             trash_events: context.trash_events,
             pairing_notifier: context.pairing_notifier,
             send,
@@ -4602,6 +4618,7 @@ async fn handle_rpc_messages_with_events(
         commands,
         agents: test_agents(),
         images: test_images(),
+        peer_activity: Default::default(),
         trash_events,
         pairing_notifier,
     };

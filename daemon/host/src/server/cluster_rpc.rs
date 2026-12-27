@@ -21,6 +21,7 @@ pub(super) fn is_cluster_proc(proc: u64) -> bool {
                 | ProcId::GetClusterPeerChallenge
                 | ProcId::ExecuteClusterPeerRequest
                 | ProcId::GetClusterState
+                | ProcId::SubscribeClusterPeerActivity
                 | ProcId::GetClusterHealth
                 | ProcId::CreateCluster
                 | ProcId::PrepareClusterJoin
@@ -93,6 +94,83 @@ pub(super) fn bounded_cbor(bytes: &[u8]) -> bool {
     item(bytes, &mut at, 0, &mut budget).is_some() && at == bytes.len()
 }
 impl HostRpcHandler {
+    pub(super) fn subscribe_cluster_peer_activity_rpc<'a>(
+        &'a mut self,
+        request: SubscribeClusterPeerActivityReq,
+    ) -> RpcHandlerFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let proc = ProcId::SubscribeClusterPeerActivity.as_u64();
+            let mut changes = self.peer_activity.subscribe();
+            let stream = self.response_stream();
+            let mut send = stream.lock().await;
+            let mut cursor = 0;
+            let mut first = true;
+            loop {
+                if !self.cluster_health_authorized().await? {
+                    write_reqres_message(
+                        &mut send,
+                        stream_error_message(proc, "unauthorized", "Access denied"),
+                    )
+                    .await?;
+                    break;
+                }
+                let membership = match (
+                    runtime::database_path(&self.config_path),
+                    <[u8; 32]>::try_from(request.cluster_id.as_slice()),
+                ) {
+                    (Some(path), Ok(cluster)) => {
+                        tokio::task::spawn_blocking(move || {
+                            runtime::activity::members(&path, cluster)
+                                .ok()
+                                .map(|members| (cluster, members))
+                        })
+                        .await?
+                    }
+                    _ => None,
+                };
+                let Some((cluster, members)) = membership else {
+                    write_reqres_message(
+                        &mut send,
+                        stream_error_message(proc, "invalid_state", "Cluster membership changed"),
+                    )
+                    .await?;
+                    break;
+                };
+                let peers = changes
+                    .borrow_and_update()
+                    .read(cluster, &members, &mut cursor);
+                let messages = if first {
+                    first = false;
+                    vec![stream_start_payload_message(
+                        ClusterPeerActivityEvent::Snapshot { peers }.encode(),
+                    )]
+                } else {
+                    peers
+                        .into_iter()
+                        .map(|peer| {
+                            stream_chunk_payload_message(
+                                ClusterPeerActivityEvent::Observed { peer }.encode(),
+                            )
+                        })
+                        .collect()
+                };
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    for message in messages {
+                        write_reqres_message(&mut send, message).await?;
+                    }
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await??;
+                tokio::select! {
+                    result = changes.changed() => result?,
+                    _ = tokio::time::sleep(Duration::from_secs(15)) => (),
+                    _ = send.stopped() => break,
+                }
+            }
+            Ok(())
+        })
+    }
+
     pub(super) fn get_cluster_health_rpc<'a>(
         &'a mut self,
         _: (),
@@ -109,15 +187,34 @@ impl HostRpcHandler {
                 return Ok(UnaryRpcOutcome::Message(unauthorized_message(proc)));
             }
             Ok(match result {
-                Ok(report) => RpcResponse::GetClusterHealth(report).into(),
+                Ok(report) => {
+                    for peer in &report.peers {
+                        if !matches!(peer.status, ClusterPeerHealthStatus::Reachable) {
+                            continue;
+                        }
+                        if let (Ok(cluster), Ok(admission)) = (
+                            report.head.cluster_id.as_slice().try_into(),
+                            peer.admission_id.as_slice().try_into(),
+                        ) {
+                            self.peer_activity.observe(cluster, admission);
+                        }
+                    }
+                    RpcResponse::GetClusterHealth(report).into()
+                }
                 Err(RuntimeError::InvalidState) => UnaryRpcOutcome::Message(error_message(
-                    proc, "invalid_state", "Daemon is not an active cluster member",
+                    proc,
+                    "invalid_state",
+                    "Daemon is not an active cluster member",
                 )),
                 Err(RuntimeError::Limit) => UnaryRpcOutcome::Message(error_message(
-                    proc, "limit_exceeded", "Cluster health checks are busy",
+                    proc,
+                    "limit_exceeded",
+                    "Cluster health checks are busy",
                 )),
                 Err(_) => UnaryRpcOutcome::Message(error_message(
-                    proc, "failed", "Cluster health could not be checked",
+                    proc,
+                    "failed",
+                    "Cluster health could not be checked",
                 )),
             })
         })
@@ -394,6 +491,11 @@ mod tests {
                 }.encode())).await
             ).unwrap()
         );
+        let mut wrong = activity_stream(&f, vec![0; 32]).await;
+        assert!(matches!(
+            wrong.next().await.unwrap().unwrap(),
+            ReqResMessage::ResponseStreamErrorEnd { .. } | ReqResMessage::ResponseUnaryError { .. }
+        ));
         let report = ClusterHealth::decode(&ok(&f, ProcId::GetClusterHealth, None).await).unwrap();
         assert_eq!(report.head, head);
         assert_eq!(report.local_admission_id, local_admission_id);
@@ -596,6 +698,33 @@ mod tests {
             other => panic!("{proc:?}: {other:?}"),
         }
     }
+    async fn activity_stream(f: &Fixture, cluster_id: Vec<u8>) -> ReqResMessageReader {
+        let (mut send, recv) = f.session.open_bi().await.unwrap();
+        send.write_all(
+            &ReqResMessage::RequestUnary {
+                proc_id: ProcId::SubscribeClusterPeerActivity.as_u64(),
+                payload: Some(SubscribeClusterPeerActivityReq { cluster_id }.encode()),
+            }
+            .encode(),
+        )
+        .await
+        .unwrap();
+        send.finish().unwrap();
+        ReqResMessageReader::new(recv)
+    }
+
+    async fn activity_event(stream: &mut ReqResMessageReader) -> ClusterPeerActivityEvent {
+        match stream.next().await.unwrap().unwrap() {
+            ReqResMessage::ResponseStreamStart {
+                payload: Some(bytes),
+            }
+            | ReqResMessage::ResponseStreamChunk { payload: bytes } => {
+                ClusterPeerActivityEvent::decode(&bytes).unwrap()
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     async fn get(f: &Fixture) -> ClusterState {
         ClusterState::decode(&ok(f, ProcId::GetClusterState, None).await).unwrap()
     }
@@ -1522,10 +1651,17 @@ mod tests {
             // C only knows A as primary. The newly active B is one of its
             // already authenticated cached members, not an external hint.
             assert_eq!(member(get(&c).await).1.management_epoch, 1);
+            let cluster = transferred.head.cluster_id.clone();
+            let mut events = activity_stream(&b, cluster.clone()).await;
+            assert!(matches!(activity_event(&mut events).await, ClusterPeerActivityEvent::Snapshot { peers } if peers.is_empty()));
             drop(a);
             let path = runtime::database_path(&c._dir.path().join("rieul.yaml")).unwrap();
             runtime::worker::tick(&path, &b._client).await.unwrap();
             assert_eq!(member(get(&c).await).1, transferred.head);
+            let admission = member(get(&c).await).2;
+            assert!(matches!(activity_event(&mut events).await, ClusterPeerActivityEvent::Observed { peer } if peer.admission_id == admission));
+            let mut replay = activity_stream(&b, cluster).await;
+            assert!(matches!(activity_event(&mut replay).await, ClusterPeerActivityEvent::Snapshot { peers } if peers.len() == 1 && peers[0].admission_id == admission));
             // Repeat remains idempotent and cannot elect or manufacture a log.
             runtime::worker::tick(&path, &b._client).await.unwrap();
             assert_eq!(member(get(&c).await).1, transferred.head);
@@ -2472,6 +2608,7 @@ impl HostRpcHandler {
             load_runtime_client_credentials(&self.credentials_path, &self.client_credentials)
                 .await?;
             let records = self.client_credentials.clone().lock_owned().await;
+            let activity = self.peer_activity.clone();
             let result = tokio::task::spawn_blocking(move || {
                 let auth = runtime::peer::authenticate(&path, &r)?;
                 let active: Vec<_> = records
@@ -2484,7 +2621,13 @@ impl HostRpcHandler {
                 runtime::reconcile_pairing_revocations(&path, &active)?;
                 let request = RpcRequest::decode(inner.as_u64(), Some(&r.payload))
                     .map_err(|_| RuntimeError::InvalidProof)?;
-                runtime::execute(&path, &auth, request, &endpoint)
+                let response = runtime::execute(&path, &auth, request, &endpoint)?;
+                if let (ProcId::ReadClusterHistory, Some((admission, _)), Ok(cluster)) =
+                    (inner, auth.peer, r.cluster_id.as_slice().try_into())
+                {
+                    activity.observe(cluster, admission);
+                }
+                Ok::<_, RuntimeError>(response)
             })
             .await?;
             match result {

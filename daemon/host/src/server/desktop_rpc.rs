@@ -1742,6 +1742,7 @@ pub(super) mod tests {
             let rt = runtime.clone();
             let admission = gate.clone();
             let cp = credentials_path.clone();
+            let activity = crate::cluster::runtime::activity::Tracker::default();
             let task = tokio::spawn(async move {
                 let mut connections = tokio::task::JoinSet::new();
                 while let Some(request) = server.accept().await {
@@ -1756,6 +1757,7 @@ pub(super) mod tests {
                     let rt = rt.clone();
                     let disconnect = disconnect.clone();
                     let pairing_notifier = pairing_notifier.clone();
+                    let activity = activity.clone();
                     connections.spawn(async move {
                         let _ = run_rpc_session(
                             session,
@@ -1775,6 +1777,7 @@ pub(super) mod tests {
                             test_commands(),
                             test_agents(),
                             test_images(),
+                            activity,
                             watch::channel(0).0,
                             pairing_notifier,
                             Arc::new(std::sync::atomic::AtomicUsize::new(0)),
