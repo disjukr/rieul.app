@@ -38,27 +38,28 @@ export function DaemonManagementLinks(props: {
   const machines = useBunja(machineBunja);
   const tab = useBunja(workbenchTabBunja);
   const icons = useProcessIcons();
-  const supports = (proc: ProcId) => props.supportedProcIds.includes(proc);
+  const windowsSupported = createMemo(() =>
+    props.supportedProcIds.includes(ProcId.SubscribeWindows),
+  );
+  const processesSupported = createMemo(() =>
+    props.supportedProcIds.includes(ProcId.SubscribeProcesses),
+  );
   return (
     <>
       {(() => {
         if (!tab().active() || !machines().isPaired()) return null;
-        if (
-          !supports(ProcId.SubscribeWindows) &&
-          !supports(ProcId.SubscribeProcesses)
-        )
-          return null;
+        if (!windowsSupported() && !processesSupported()) return null;
         return (
           <section {...styles.section()} aria-label="Windows and processes">
             <h2 {...daemonOverviewHeading()}>Windows &amp; processes</h2>
             <nav aria-label="Daemon management" {...styles.links()}>
-              {supports(ProcId.SubscribeWindows) ? (
+              {windowsSupported() ? (
                 <WindowsSummary
                   icons={icons}
                   onOpen={() => tab().setDaemonManagementPage("windows")}
                 />
               ) : null}
-              {supports(ProcId.SubscribeProcesses) ? (
+              {processesSupported() ? (
                 <ProcessesSummary
                   icons={icons}
                   onOpen={() => tab().setDaemonManagementPage("processes")}
@@ -75,6 +76,10 @@ export function DaemonManagementLinks(props: {
 function WindowsSummary(props: ManagementLinkProps) {
   const session = useBunja(rpcSessionBunja);
   const machine = useBunja(machineBunja);
+  const instance = createMemo((previous: string | undefined) => {
+    const info = session().daemonInfo();
+    return info.phase === "ready" ? info.daemonInfo.instanceId : previous;
+  });
   const [windows, setWindows] = createSignal<WindowInfo[]>();
   const [failed, setFailed] = createSignal(false);
   createEffect(
@@ -83,17 +88,25 @@ function WindowsSummary(props: ManagementLinkProps) {
         [
           machine().machine()?.id,
           machine().isPaired(),
-          session().daemonInstanceId(),
+          instance(),
+          session().daemonInfo().phase === "ready",
           session(),
         ] as const,
       {
         equals: (a, b) => a.every((value, index) => value === b[index]),
       },
     ),
-    ([machineId, paired, , rpc]) => {
-      setWindows(undefined);
+    ([machineId, paired, instanceId, ready, rpc], previous) => {
+      if (
+        !machineId ||
+        !paired ||
+        previous?.[0] !== machineId ||
+        previous[2] !== instanceId ||
+        previous[4] !== rpc
+      )
+        setWindows(undefined);
       setFailed(false);
-      if (!machineId || !paired) return;
+      if (!machineId || !paired || !ready) return;
       const stop = new AbortController();
       const rows = new Map<string, WindowInfo>();
       void (async () => {
@@ -157,8 +170,9 @@ function WindowsSummary(props: ManagementLinkProps) {
 function ProcessesSummary(props: ManagementLinkProps) {
   const processes = useBunja(processesBunja);
   const state = () => processes().state();
+  const hasRows = () => state().phase === "ready" || state().phase === "stale";
   const candidates = createMemo(() => {
-    if (state().phase !== "ready") return [];
+    if (!hasRows()) return [];
     const rows = state().rows;
     const result = new Map<string, Representative>();
     // Recent PIDs are a useful sample without walking the whole system for icons.
@@ -174,7 +188,7 @@ function ProcessesSummary(props: ManagementLinkProps) {
     <ManagementSummary
       label="Processes"
       icon={Activity}
-      count={state().phase === "ready" ? state().rows.length : undefined}
+      count={hasRows() ? state().rows.length : undefined}
       countFailed={state().phase === "error" || state().phase === "unsupported"}
       singular="process"
       plural="processes"

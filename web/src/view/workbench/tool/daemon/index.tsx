@@ -77,15 +77,55 @@ export function DaemonTool() {
   const rpcSession = useBunja(rpcSessionBunja);
   const tabState = useBunja(workbenchTabBunja);
   const daemonInfo = () => rpcSession().daemonInfo();
-  const recovering = createMemo(() => !!recoveryOf(rpcSession().connection()));
-  const readyDaemonInfo = createMemo((previous: DaemonInfo | undefined) => {
-    const value = daemonInfo();
-    return value.phase === "ready"
-      ? value.daemonInfo
-      : recovering()
-        ? previous
-        : undefined;
-  });
+  const machine = () => owner().machine();
+  const isPaired = () => owner().isPaired();
+  const reconnecting = createMemo(
+    () => !!recoveryOf(rpcSession().connection()),
+  );
+  // Retain display data only for the same authenticated machine and session.
+  const source = createMemo(
+    () => ({
+      rpc: rpcSession(),
+      id: machine()?.id,
+      url: machine()?.baseUrl,
+      clientId: machine()?.clientId,
+      secret: machine()?.clientSecret,
+      paired: isPaired(),
+    }),
+    {
+      equals: (a, b) =>
+        a.rpc === b.rpc &&
+        a.id === b.id &&
+        a.url === b.url &&
+        a.clientId === b.clientId &&
+        a.secret === b.secret &&
+        a.paired === b.paired,
+    },
+  );
+  const snapshot = createMemo(
+    (
+      previous:
+        | { source: ReturnType<typeof source>; info: DaemonInfo }
+        | undefined,
+    ) => {
+      const value = daemonInfo();
+      if (value.phase === "ready")
+        return { source: source(), info: value.daemonInfo };
+      if (
+        (value.phase === "loading" ||
+          (value.phase === "idle" && reconnecting())) &&
+        isPaired() &&
+        previous?.source === source()
+      )
+        return previous;
+      return undefined;
+    },
+  );
+  const readyDaemonInfo = () => snapshot()?.info;
+  const hasInfo = createMemo(() => !!readyDaemonInfo());
+  const recovering = createMemo(
+    () => reconnecting() || (hasInfo() && daemonInfo().phase === "loading"),
+  );
   // The clock belongs to this snapshot. Freeze it during recovery instead
   // of counting through an outage or implying that the daemon is still up.
   const daemonServerTimeMs = createMemo((previous: number | undefined) =>
@@ -95,11 +135,8 @@ export function DaemonTool() {
     recovering() ? previous : rpcSession().daemonUptimeSeconds(),
   );
   const connection = () => rpcSession().connection();
-  const daemonInstanceId = () => rpcSession().daemonInstanceId();
-  const machine = () => owner().machine();
   // A name or icon edit doesn't change which client owns this connection.
   const currentClientId = createMemo(() => localClientSubject(machine()));
-  const isPaired = () => owner().isPaired();
   function pairAgain() {
     const current = machine();
     if (!current) return;
@@ -179,62 +216,50 @@ export function DaemonTool() {
     return ready ? undefined : id;
   });
   const subscriptionKey = createMemo(
-    () =>
-      [
-        daemonInfo().phase,
-        recovering(),
-        isPaired(),
-        machine()?.baseUrl,
-        machine()?.clientId,
-        machine()?.clientSecret,
-        machine()?.id,
-        daemonInstanceId(),
-        rpcSession(),
-        tabState(),
-      ] as const,
+    () => ({
+      phase: daemonInfo().phase,
+      retaining: recovering() && hasInfo(),
+      source: source(),
+      instance: readyDaemonInfo()?.instanceId,
+      tab: tabState(),
+    }),
     {
       equals: (a, b) =>
-        a.length === b.length &&
-        a.every((value, index) => Object.is(value, b[index])),
+        a.phase === b.phase &&
+        a.retaining === b.retaining &&
+        a.source === b.source &&
+        a.instance === b.instance &&
+        a.tab === b.tab,
     },
   );
   createEffect(
     subscriptionKey,
-    ([
-      snapshotDaemonInfoPhase,
-      snapshotRecovering,
-      snapshotIsPaired,
-      ,
-      ,
-      ,
-      snapshotMachineId,
-      ,
-      snapshotRpcSession,
-      snapshotTabState,
-    ]) => {
-      if (!snapshotMachineId) {
+    ({ phase, retaining, source, instance, tab }, previous) => {
+      const sameDaemon =
+        previous?.source === source && previous.instance === instance;
+      if (!source.id) {
         clientsRef.current = [];
         setClientsState({
           clients: [],
           phase: "idle",
         });
-        snapshotTabState.setDaemonClientDetailId(undefined);
-        snapshotTabState.setDaemonClientsPageOpen(false);
+        tab.setDaemonClientDetailId(undefined);
+        tab.setDaemonClientsPageOpen(false);
         return;
       }
-      if (!snapshotIsPaired) {
+      if (!source.paired) {
         clientsRef.current = [];
         setClientsState({
           clients: [],
           message: "Pairing required to view clients",
           phase: "error",
         });
-        snapshotTabState.setDaemonClientDetailId(undefined);
-        snapshotTabState.setDaemonClientsPageOpen(false);
+        tab.setDaemonClientDetailId(undefined);
+        tab.setDaemonClientsPageOpen(false);
         return;
       }
-      if (snapshotDaemonInfoPhase !== "ready") {
-        if (snapshotRecovering) return;
+      if (phase !== "ready") {
+        if (retaining) return;
         clientsRef.current = [];
         setClientsState({
           clients: [],
@@ -243,14 +268,16 @@ export function DaemonTool() {
         return;
       }
       const controller = new AbortController();
-      setClientsState((current) => ({
-        ...current,
-        phase: "loading",
-      }));
+      if (!sameDaemon) clientsRef.current = [];
+      setClientsState((current) =>
+        sameDaemon && current.phase === "ready"
+          ? current
+          : { clients: [], phase: "loading" },
+      );
       void (async () => {
         try {
           for await (const event of subscribeRpc(
-            snapshotRpcSession,
+            source.rpc,
             subscribeClientsProc,
             undefined,
             controller.signal,
@@ -278,27 +305,18 @@ export function DaemonTool() {
   );
   createEffect(
     subscriptionKey,
-    ([
-      snapshotDaemonInfoPhase,
-      snapshotRecovering,
-      snapshotIsPaired,
-      ,
-      ,
-      ,
-      snapshotMachineId,
-      ,
-      snapshotRpcSession,
-      ,
-    ]) => {
-      if (!snapshotMachineId || snapshotDaemonInfoPhase !== "ready") {
-        if (snapshotMachineId && snapshotRecovering) return;
+    ({ phase, retaining, source, instance }, previous) => {
+      const sameDaemon =
+        previous?.source === source && previous.instance === instance;
+      if (!source.id || phase !== "ready") {
+        if (source.id && source.paired && retaining) return;
         setTerminalSessionsState({
           phase: "idle",
           sessions: [],
         });
         return;
       }
-      if (!snapshotIsPaired) {
+      if (!source.paired) {
         setTerminalSessionsState({
           phase: "idle",
           sessions: [],
@@ -306,14 +324,15 @@ export function DaemonTool() {
         return;
       }
       const controller = new AbortController();
-      setTerminalSessionsState((current) => ({
-        ...current,
-        phase: "loading",
-      }));
+      setTerminalSessionsState((current) =>
+        sameDaemon && current.phase === "ready"
+          ? current
+          : { sessions: [], phase: "loading" },
+      );
       void (async () => {
         try {
           for await (const event of subscribeRpc(
-            snapshotRpcSession,
+            source.rpc,
             subscribeTerminalSessionsProc,
             undefined,
             controller.signal,
@@ -459,12 +478,12 @@ export function DaemonTool() {
                   categoryId={rpcSupportCategory()?.id}
                   onOpenCategory={openRpcSupportCategory}
                 />
-              ) : updatesOpen() && readyDaemonInfo() ? (
+              ) : updatesOpen() && hasInfo() ? (
                 <DaemonUpdatePage
                   version={readyDaemonInfo()!.version}
                   recovering={recovering()}
                 />
-              ) : readyDaemonInfo() ? (
+              ) : hasInfo() ? (
                 <DaemonInfoView
                   recovering={recovering()}
                   endpoint={machine()?.baseUrl}

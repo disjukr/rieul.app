@@ -52,7 +52,8 @@ export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
   const rpcSession = useBunja(rpcSessionBunja);
   const tabState = useBunja(workbenchTabBunja);
   const machine = () => machineState().machine();
-  const isPaired = () => machineState().isPaired();
+  const hasMachine = createMemo(() => !!machine());
+  const isPaired = createMemo(() => machineState().isPaired());
   const daemonInfo = () => rpcSession().daemonInfo();
   const readyDaemonInfo = createMemo(() => {
     const value = daemonInfo();
@@ -82,7 +83,7 @@ export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
   return (
     <>
       {(() => {
-        if (!machine()) {
+        if (!hasMachine()) {
           return (
             <SystemTool>
               {props.onOpenDaemon ? breadcrumb() : null}
@@ -121,6 +122,7 @@ export function WindowsTool(props: { onOpenDaemon?: () => void } = {}) {
             {breadcrumb()}
             {selectedWindowId() === undefined ? (
               <WindowListView
+                instanceId={readyDaemonInfo()?.instanceId}
                 daemonInfoPhase={daemonInfo().phase}
                 machineId={machine()!.id}
                 rpcSession={rpcSession()}
@@ -191,6 +193,7 @@ function WindowsBreadcrumb(props: WindowsBreadcrumbProps) {
   );
 }
 interface WindowListViewProps {
+  instanceId?: string;
   daemonInfoPhase: string;
   machineId: string;
   rpcSession: WindowsRpcSession;
@@ -199,9 +202,7 @@ interface WindowListViewProps {
 }
 function WindowListView(props: WindowListViewProps) {
   const icons = useProcessIcons();
-  const rowsRef = {
-    current: [] as WindowInfo[],
-  };
+  let lastInstance: string | undefined;
   const [state, setState] = createSignal<WindowsState>({
     phase: "idle",
     rows: [],
@@ -212,6 +213,7 @@ function WindowListView(props: WindowListViewProps) {
         [
           props.daemonInfoPhase,
           props.machineId,
+          props.instanceId,
           props.rpcSession,
           props.supported,
           !!recoveryOf(props.rpcSession.connection()),
@@ -222,15 +224,21 @@ function WindowListView(props: WindowListViewProps) {
           a.every((value, index) => Object.is(value, b[index])),
       },
     ),
-    ([
-      snapshotDaemonInfoPhase,
-      ,
-      snapshotRpcSession,
-      snapshotSupported,
-      recovering,
-    ]) => {
+    (
+      [
+        snapshotDaemonInfoPhase,
+        machineId,
+        instanceId,
+        snapshotRpcSession,
+        snapshotSupported,
+        recovering,
+      ],
+      previous,
+    ) => {
+      const sameSource =
+        previous?.[1] === machineId && previous[3] === snapshotRpcSession;
+
       if (snapshotDaemonInfoPhase === "error") {
-        rowsRef.current = [];
         setState({
           message: "Daemon info unavailable",
           phase: "error",
@@ -239,19 +247,16 @@ function WindowListView(props: WindowListViewProps) {
         return;
       }
       if (snapshotDaemonInfoPhase !== "ready") {
-        if (recovering && rowsRef.current.length) {
-          setState({ phase: "stale", rows: rowsRef.current });
-          return;
-        }
-        rowsRef.current = [];
-        setState({
-          phase: "loading",
-          rows: [],
-        });
+        setState((current) =>
+          sameSource &&
+          (recovering || snapshotDaemonInfoPhase === "loading") &&
+          (current.phase === "ready" || current.phase === "stale")
+            ? { phase: "stale", rows: current.rows }
+            : { phase: "loading", rows: [] },
+        );
         return;
       }
       if (!snapshotSupported) {
-        rowsRef.current = [];
         setState({
           message: "This daemon does not support window subscriptions.",
           phase: "unavailable",
@@ -261,8 +266,13 @@ function WindowListView(props: WindowListViewProps) {
       }
       const controller = new AbortController();
       setState((current) =>
-        current.phase === "stale" ? current : { phase: "loading", rows: [] },
+        sameSource &&
+        instanceId === lastInstance &&
+        (current.phase === "stale" || current.phase === "ready")
+          ? { phase: "stale", rows: current.rows }
+          : { phase: "loading", rows: [] },
       );
+      lastInstance = instanceId;
       void (async () => {
         try {
           for await (const event of subscribeRpc(
@@ -270,19 +280,21 @@ function WindowListView(props: WindowListViewProps) {
             subscribeWindowsProc,
             undefined,
             controller.signal,
-            () => setState({ phase: "stale", rows: rowsRef.current }),
+            () =>
+              setState((current) =>
+                current.phase === "ready"
+                  ? { ...current, phase: "stale" }
+                  : current,
+              ),
           )) {
             if (controller.signal.aborted) return;
-            const rows = applyWindowsEvent(rowsRef.current, event);
-            rowsRef.current = rows;
-            setState({
+            setState((current) => ({
               phase: "ready",
-              rows,
-            });
+              rows: applyWindowsEvent(current.rows, event),
+            }));
           }
         } catch (err) {
           if (controller.signal.aborted) return;
-          rowsRef.current = [];
           setState({
             message: err instanceof Error ? err.message : String(err),
             phase: "error",
@@ -293,10 +305,15 @@ function WindowListView(props: WindowListViewProps) {
       return () => controller.abort();
     },
   );
+  // Subscription patches must not replace the table's scroll container.
+  const view = createMemo(() => {
+    const phase = state().phase;
+    return phase === "stale" ? "ready" : phase;
+  });
   return (
     <>
       {(() => {
-        if (state().phase === "loading" || state().phase === "idle") {
+        if (view() === "loading" || view() === "idle") {
           return (
             <EmptyState
               class={layout.empty().class}
@@ -305,13 +322,13 @@ function WindowListView(props: WindowListViewProps) {
             />
           );
         }
-        if (state().phase === "unavailable" || state().phase === "error") {
+        if (view() === "unavailable" || view() === "error") {
           return (
             <EmptyState
               class={layout.empty().class}
               icon={<AppWindow size={28} />}
               title={
-                state().phase === "unavailable"
+                view() === "unavailable"
                   ? "Windows unavailable"
                   : "Failed to load windows"
               }

@@ -380,3 +380,65 @@ test("process detail keeps long code values readable and copies their exact text
     await expect.poll(() => copied.at(-1)).toBe(text);
   }
 });
+
+for (const name of ["Overview", "Windows", "Processes"]) {
+  test(`${name} preserves visible data through patches and daemon refresh`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 980, height: 540 });
+    await page.goto("/tests/fixtures/windows.html?daemon&long-lists&legacy");
+    await page
+      .getByRole("navigation", { name: "Workbench tools" })
+      .getByRole("button", { name: "Daemon", exact: true })
+      .click();
+    const cards = page.locator('[aria-label="Daemon management"]');
+    await expect(cards).toContainText("100 processes");
+    const overview = name === "Overview";
+    const grid = page.getByRole("grid", { name });
+    const viewport = grid.locator("..");
+    async function checkRows(patched: boolean) {
+      const windows = patched ? 103 : 104;
+      const processes = patched ? 101 : 100;
+      if (overview) {
+        await expect(cards).toBeVisible();
+        await expect(cards).toContainText(windows + " windows");
+        await expect(cards).toContainText(processes + " processes");
+      } else {
+        await expect(grid.locator("tbody tr")).toHaveCount(
+          name === "Windows" ? windows : processes,
+        );
+        expect(await viewport.evaluate((node) => node.scrollTop)).toBe(760);
+      }
+    }
+    if (!overview) {
+      await cards.getByRole("button", { name, exact: true }).click();
+      await expect(grid.locator("tbody tr")).toHaveCount(
+        name === "Windows" ? 104 : 100,
+      );
+      await viewport.evaluate((node) => (node.scrollTop = 760));
+    }
+    await page.evaluate(() =>
+      (
+        window as unknown as { daemonCountsFixture: { patch(): void } }
+      ).daemonCountsFixture.patch(),
+    );
+    await checkRows(true);
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    await checkRows(true);
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("fixture-loading")),
+    );
+    if (overview)
+      await expect(
+        page.locator('[inert] [aria-label="Daemon management"]'),
+      ).toBeVisible();
+    else await expect(page.getByText(/Last snapshot/)).toBeVisible();
+    await checkRows(true);
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-ready")));
+    await checkRows(false);
+  });
+}

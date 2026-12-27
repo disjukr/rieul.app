@@ -2,7 +2,7 @@ import "../../src/solid/scopes.ts";
 import "../../src/theme.css";
 import { render } from "@solidjs/web";
 import { override, type Bunja } from "bunja";
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
 
 import { decodeCbor, encodeCbor } from "../../src/protocol/cbor.ts";
 import {
@@ -34,7 +34,10 @@ import {
 } from "../../src/protocol/wire.ts";
 import { machineModalBunja } from "../../src/state/machine-modal.ts";
 import { machineBunja } from "../../src/state/machine-store.ts";
-import { rpcSessionBunja } from "../../src/state/rpc-session.ts";
+import {
+  rpcSessionBunja,
+  type DaemonInfoState,
+} from "../../src/state/rpc-session.ts";
 import {
   type WorkbenchTab,
   type WorkbenchWindowsTabConfig,
@@ -61,6 +64,11 @@ const vanishedWindow: WindowInfo = {
 const rows = [windowWithPid, windowWithoutPid, titledWindow, vanishedWindow];
 const options = new URLSearchParams(location.search);
 const daemonPage = options.has("daemon");
+const longLists = options.has("long-lists");
+if (longLists) {
+  for (let i = 0; i < 100; i++)
+    rows.push({ windowId: "window-" + i, title: "Window " + i });
+}
 const processPages = options.has("process-pages")
   ? new Map([
       [
@@ -295,17 +303,23 @@ function Fixture() {
                     : procId === ProcId.SubscribeProcesses
                       ? encodeProcessesTableEventValue({
                           type: "snapshot",
-                          rows: processPages
-                            ? [
-                                process,
-                                {
-                                  ...process,
-                                  pid: 4126,
-                                  ppid: process.pid,
-                                  name: "Fixture child",
-                                },
-                              ]
-                            : [process],
+                          rows: longLists
+                            ? Array.from({ length: 100 }, (_, index) => ({
+                                ...process,
+                                pid: process.pid + index,
+                                name: "Process " + index,
+                              }))
+                            : processPages
+                              ? [
+                                  process,
+                                  {
+                                    ...process,
+                                    pid: 4126,
+                                    ppid: process.pid,
+                                    name: "Fixture child",
+                                  },
+                                ]
+                              : [process],
                         })
                       : procId === ProcId.SubscribeProcessDetail
                         ? encodeProcessDetailEventValue({
@@ -357,42 +371,55 @@ function Fixture() {
       };
     },
   };
-  const rpc = rpcSessionStub({
-    daemonInfo: createSignal<
-      ReturnType<Model<typeof rpcSessionBunja>["daemonInfo"]>
-    >(
-      rpcFixture === "unknown"
-        ? { phase: "idle" }
-        : {
-            phase: "ready",
-            receivedAtMs: 0,
-            daemonInfo: {
-              instanceId: "fixture",
-              version: "fixture",
-              os: "macos",
-              supportedProcIds:
-                rpcFixture === "empty"
-                  ? []
-                  : [
-                      ProcId.SubscribeWindows,
-                      ProcId.SubscribeWindowDetail,
-                      ...(daemonPage
-                        ? [
-                            ProcId.SubscribeProcesses,
-                            ProcId.SubscribeProcessDetail,
-                            ...(processPages?.keys() ?? []),
-                          ]
-                        : []),
-                      ...(daemonIcons ? [ProcId.GetProcessIcons] : []),
-                      ...(rpcFixture === "advertised"
-                        ? [ProcId.SubscribeProcesses, 65000]
-                        : []),
-                    ],
-              startedAtMs: 0,
-              serverTimeMs: 0,
-            },
+  const [daemonInfo, setDaemonInfo] = createSignal<DaemonInfoState>(
+    rpcFixture === "unknown"
+      ? { phase: "idle" }
+      : {
+          phase: "ready",
+          receivedAtMs: 0,
+          daemonInfo: {
+            instanceId: "fixture",
+            version: "fixture",
+            os: "macos",
+            supportedProcIds:
+              rpcFixture === "empty"
+                ? []
+                : [
+                    ProcId.SubscribeWindows,
+                    ProcId.SubscribeWindowDetail,
+                    ...(daemonPage
+                      ? [
+                          ProcId.SubscribeProcesses,
+                          ProcId.SubscribeProcessDetail,
+                          ...(processPages?.keys() ?? []),
+                        ]
+                      : []),
+                    ...(daemonIcons ? [ProcId.GetProcessIcons] : []),
+                    ...(rpcFixture === "advertised"
+                      ? [ProcId.SubscribeProcesses, 65000]
+                      : []),
+                  ],
+            startedAtMs: 0,
+            serverTimeMs: 0,
           },
-    )[0],
+        },
+  );
+  if (longLists) {
+    const initial = untrack(daemonInfo);
+    if (initial.phase !== "ready") throw new Error("Expected daemon metadata");
+    window.addEventListener("fixture-loading", () =>
+      setDaemonInfo({ phase: "loading" }),
+    );
+    window.addEventListener("fixture-ready", () =>
+      setDaemonInfo({
+        ...initial,
+        receivedAtMs: Date.now(),
+        daemonInfo: { ...initial.daemonInfo, version: "refreshed" },
+      }),
+    );
+  }
+  const rpc = rpcSessionStub({
+    daemonInfo,
     webTransport: async () => transport as unknown as WebTransport,
   });
   const changeDetail = (windowDetailId?: string, title = "Windows") =>

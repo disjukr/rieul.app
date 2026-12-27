@@ -183,12 +183,22 @@ test("disconnect/reconnect clears rows and cancels old streams", async () => {
   f.streams[1].send({ type: "snapshot", rows: [row(2)] });
   await flush();
   assert.deepEqual((flushSolid(), entry.value.state()).rows, [row(2)]);
+  f.sessions[0].setDaemonInfo(ready());
+  flushSolid();
+  await flush();
+  assert.equal(
+    f.streams.length,
+    2,
+    "metadata changes keep the live subscription",
+  );
   f.sessions[0].setDaemonInfo({ phase: "loading" });
   flushSolid();
+  assert.deepEqual(entry.value.state(), { phase: "stale", rows: [row(2)] });
   f.sessions[0].setDaemonInfo(ready());
   flushSolid();
   await flush();
   assert.equal(f.streams[1].returns(), 1, "old stream canceled on restart");
+  assert.deepEqual(entry.value.state(), { phase: "stale", rows: [row(2)] });
   f.streams[2].send({ type: "snapshot", rows: [row(3)] });
   await flush();
   assert.deepEqual((flushSolid(), entry.value.state()).rows, [row(3)]);

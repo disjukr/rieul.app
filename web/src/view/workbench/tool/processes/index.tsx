@@ -115,7 +115,8 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
   const rpcSession = useBunja(rpcSessionBunja);
   const tabState = useBunja(workbenchTabBunja);
   const machine = () => machineState().machine();
-  const isPaired = () => machineState().isPaired();
+  const hasMachine = createMemo(() => !!machine());
+  const isPaired = createMemo(() => machineState().isPaired());
   const daemonInfo = () => rpcSession().daemonInfo();
   const readyDaemonInfo = createMemo(() => {
     const value = daemonInfo();
@@ -190,7 +191,7 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
   return (
     <>
       {(() => {
-        if (!machine()) {
+        if (!hasMachine()) {
           return (
             <SystemTool>
               {props.onOpenDaemon ? breadcrumb() : null}
@@ -375,10 +376,15 @@ function ProcessListView(props: ProcessListViewProps) {
   const icons = useProcessIcons();
   const _model = useBunja(processesBunja);
   const state = () => _model().state();
+  // Subscription patches must not replace the table's scroll container.
+  const view = createMemo(() => {
+    const phase = state().phase;
+    return phase === "stale" ? "ready" : phase;
+  });
   return (
     <>
       {(() => {
-        if (state().phase === "loading") {
+        if (view() === "loading") {
           return (
             <EmptyState
               class={layout.empty().class}
@@ -387,13 +393,13 @@ function ProcessListView(props: ProcessListViewProps) {
             />
           );
         }
-        if (state().phase === "unsupported" || state().phase === "error") {
+        if (view() === "unsupported" || view() === "error") {
           return (
             <EmptyState
               class={layout.empty().class}
               icon={<Activity size={28} />}
               title={
-                state().phase === "unsupported"
+                view() === "unsupported"
                   ? "Processes unavailable"
                   : "Failed to load processes"
               }
@@ -463,10 +469,15 @@ function ProcessChildrenView(props: ProcessChildrenViewProps) {
   const _model2 = useBunja(processesBunja);
   const state = () => _model2().state();
   const tree = createMemo(() => buildProcessTreeNodes(state().rows, props.pid));
+  // Subscription patches must not replace the table's scroll container.
+  const view = createMemo(() => {
+    const phase = state().phase;
+    return phase === "stale" ? "ready" : phase;
+  });
   return (
     <>
       {(() => {
-        if (state().phase === "loading") {
+        if (view() === "loading") {
           return (
             <EmptyState
               class={layout.empty().class}
@@ -475,13 +486,13 @@ function ProcessChildrenView(props: ProcessChildrenViewProps) {
             />
           );
         }
-        if (state().phase === "unsupported" || state().phase === "error") {
+        if (view() === "unsupported" || view() === "error") {
           return (
             <EmptyState
               class={layout.empty().class}
               icon={<Activity size={28} />}
               title={
-                state().phase === "unsupported"
+                view() === "unsupported"
                   ? "Process tree unavailable"
                   : "Failed to load process tree"
               }
