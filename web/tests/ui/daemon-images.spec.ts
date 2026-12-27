@@ -307,3 +307,41 @@ test("a missing save acknowledgement refreshes the snapshot without replaying th
   ]);
   expect(calls.filter((r) => r === "studio subscribe")).toHaveLength(2);
 });
+
+test("photo captions allow drag selection without opening the photo and Edit fits its label", async ({
+  page,
+}) => {
+  await page.goto(fixture);
+  await expect(button(page, "Add photo")).toBeVisible();
+  await notify(page, "studio", "photo", await photo(page));
+  const header = page.locator("header[data-photo]");
+  await expect(header).toBeVisible();
+  for (const width of [1350, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    const edit = button(page, "Edit appearance");
+    await edit.hover();
+    await expect(edit).toBeVisible();
+    expect(
+      await edit.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.scrollHeight <= el.clientHeight,
+      ),
+    ).toBe(true);
+    for (const text of ["studio", "https://studio.example.test:9012"]) {
+      const label = header.getByText(text, { exact: true });
+      const box = (await label.boundingBox())!;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(box.x + 1, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width - 1, y, { steps: 8 });
+      await page.mouse.up();
+      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+        text,
+      );
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    }
+  }
+  await button(page, "View machine photo").click();
+  await expect(button(page, "Close photo")).toBeVisible();
+});

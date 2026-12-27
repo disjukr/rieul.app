@@ -99,7 +99,7 @@ export function DaemonAppearance(props: {
             aria-label="Edit appearance"
             onClick={() => images().setEditor("edit")}
           >
-            <Pencil size={13} /> Edit
+            <Pencil size={13} /> <span>Edit</span>
           </Button>
         ) : null}
       </div>
@@ -135,7 +135,11 @@ namespace styles {
         pointerEvents: "none",
       },
       "&[data-photo] > div button": { pointerEvents: "auto" },
-      "&[data-photo] > div [title]": { color: "inherit" },
+      "&[data-photo] > div [title]": {
+        color: "inherit",
+        pointerEvents: "auto",
+        width: "fit-content",
+      },
     },
   });
   export const photo = style({
@@ -203,6 +207,7 @@ namespace styles {
     minWidth: "0",
     selectors: {
       "& h1": {
+        userSelect: "text",
         fontSize: "clamp(19px, 3cqi, 23px)",
         fontWeight: 760,
         lineHeight: 1.25,
