@@ -1024,7 +1024,21 @@ test("DockLayout floats a live page, restores window geometry and docks it again
     (p: { bounds?: unknown }) => p.bounds,
   ).bounds;
   expect(saved.x).toBeGreaterThan(8);
-  const geometry = await windowPane.boundingBox();
+  const frame = (await windowPane.boundingBox())!;
+  const resize = page.getByRole("button", { name: /Resize floating pane/ });
+  await expect(resize.locator("svg")).toHaveCount(0);
+  const corner = (await resize.boundingBox())!;
+  expect(Math.abs(corner.x - frame.x - frame.width)).toBeLessThan(1);
+  expect(Math.abs(corner.y - frame.y - frame.height)).toBeLessThan(1);
+  await page.mouse.move(corner.x + 4, corner.y + 4);
+  await expect(resize).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(resize).toHaveCSS("cursor", "nwse-resize");
+  await page.mouse.down();
+  await page.mouse.move(corner.x - 36, corner.y - 26, { steps: 5 });
+  await page.mouse.up();
+  const geometry = (await windowPane.boundingBox())!;
+  expect(geometry.width).toBeCloseTo(frame.width - 40, 0);
+  expect(geometry.height).toBeCloseTo(frame.height - 30, 0);
   await page.reload();
   await expect(windowPane).toBeVisible();
   await expect.poll(() => windowPane.boundingBox()).toEqual(geometry);
