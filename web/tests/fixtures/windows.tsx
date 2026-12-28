@@ -156,10 +156,55 @@ function Fixture() {
   let detailEpoch = 0;
   let list: ReadableStreamDefaultController<Uint8Array> | undefined;
   let detail: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const initialUsage = {
+    memoryBytes: 0,
+    virtualMemoryBytes: 0,
+    cpuUsagePercent: 0,
+    accumulatedCpuTimeMs: 0,
+    ioUsage: {
+      readBytes: 0,
+      writtenBytes: 0,
+      totalReadBytes: 0,
+      totalWrittenBytes: 0,
+    },
+  };
+  let processDetail: ReadableStreamDefaultController<Uint8Array> | undefined;
   let processList: ReadableStreamDefaultController<Uint8Array> | undefined;
   if (daemonPage)
     Object.assign(window, {
       daemonCountsFixture: {
+        endDetailStream() {
+          detail?.close();
+          processDetail?.close();
+        },
+        updateDetail(value: number) {
+          detail?.enqueue(
+            encodeReqResMessageSequence([
+              {
+                kind: ReqResMessageKind.ResponseStreamChunk,
+                payload: encodeCbor(
+                  encodeWindowDetailEventValue({
+                    type: "boundsChanged",
+                    bounds: { x: value, y: 54, width: 480, height: 120 },
+                  }),
+                ),
+              },
+            ]),
+          );
+          processDetail?.enqueue(
+            encodeReqResMessageSequence([
+              {
+                kind: ReqResMessageKind.ResponseStreamChunk,
+                payload: encodeCbor(
+                  encodeProcessDetailEventValue({
+                    type: "usageChanged",
+                    usage: { ...initialUsage, cpuUsagePercent: value },
+                  }),
+                ),
+              },
+            ]),
+          );
+        },
         patch() {
           list?.enqueue(
             encodeReqResMessageSequence([
@@ -206,6 +251,8 @@ function Fixture() {
             setCancelledLists((n) => n + 1);
           } else if (detail === controller) {
             detail = undefined;
+          } else if (processDetail === controller) {
+            processDetail = undefined;
           } else if (processList === controller) {
             processList = undefined;
           }
@@ -292,6 +339,8 @@ function Fixture() {
             } else if (daemonPage) {
               if (procId === ProcId.SubscribeProcesses)
                 processList = controller;
+              if (procId === ProcId.SubscribeProcessDetail)
+                processDetail = controller;
               const payload =
                 procId === ProcId.SubscribeClients
                   ? encodeClientsTableEventValue({ type: "snapshot", rows: [] })
@@ -342,18 +391,7 @@ function Fixture() {
                                   : undefined,
                                 startTimeUnix: 0,
                               },
-                              usage: {
-                                memoryBytes: 0,
-                                virtualMemoryBytes: 0,
-                                cpuUsagePercent: 0,
-                                accumulatedCpuTimeMs: 0,
-                                ioUsage: {
-                                  readBytes: 0,
-                                  writtenBytes: 0,
-                                  totalReadBytes: 0,
-                                  totalWrittenBytes: 0,
-                                },
-                              },
+                              usage: initialUsage,
                             },
                           })
                         : processPages?.get(procId);

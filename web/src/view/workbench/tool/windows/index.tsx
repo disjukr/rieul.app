@@ -420,6 +420,8 @@ function WindowDetailView(props: WindowDetailViewProps) {
   const [state, setState] = createSignal<WindowDetailState>({
     phase: "idle",
   });
+  // Keep the scroll container mounted across snapshots and incremental updates.
+  const view = createMemo(() => (state().detail ? "detail" : state().phase));
   createEffect(
     createMemo(
       () =>
@@ -475,10 +477,11 @@ function WindowDetailView(props: WindowDetailViewProps) {
             { windowId: snapshotWindowId },
             controller.signal,
             () =>
-              setState({
-                phase: "unavailable",
+              setState((current) => ({
+                ...current,
+                phase: current.detail ? "ready" : "unavailable",
                 message: "Reconnecting to window details…",
-              }),
+              })),
           )) {
             if (controller.signal.aborted) return;
             setState((current) => applyWindowDetailEvent(current, event));
@@ -502,7 +505,7 @@ function WindowDetailView(props: WindowDetailViewProps) {
   return (
     <>
       {(() => {
-        if (state().phase === "loading" || state().phase === "idle") {
+        if (view() === "loading" || view() === "idle") {
           return (
             <EmptyState
               class={layout.loading().class}
@@ -511,13 +514,13 @@ function WindowDetailView(props: WindowDetailViewProps) {
             />
           );
         }
-        if (state().phase === "unavailable" || state().phase === "error") {
+        if (view() === "unavailable" || view() === "error") {
           return (
             <EmptyState
               class={layout.empty().class}
               icon={<AppWindow size={28} />}
               title={
-                state().phase === "unavailable"
+                view() === "unavailable"
                   ? "Window detail unavailable"
                   : "Failed to load window"
               }
@@ -526,7 +529,7 @@ function WindowDetailView(props: WindowDetailViewProps) {
             </EmptyState>
           );
         }
-        if (!state().detail) {
+        if (view() !== "detail") {
           return (
             <EmptyState
               class={layout.empty().class}
@@ -542,7 +545,7 @@ function WindowDetailView(props: WindowDetailViewProps) {
               onOpenProcess={props.onOpenProcess}
             />
             <footer {...layout.footer()}>
-              {state().detail!.info.windowId}
+              {state().message ?? state().detail!.info.windowId}
             </footer>
           </div>
         );

@@ -495,3 +495,64 @@ for (const name of ["Overview", "Windows", "Processes"]) {
     await checkRows(false);
   });
 }
+
+for (const name of ["Windows", "Processes"]) {
+  test(`${name} detail retains scroll while live values change`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 400 });
+    await page.goto("/tests/fixtures/windows.html?daemon&process-pages");
+    await page
+      .getByRole("navigation", { name: "Workbench tools" })
+      .getByRole("button", { name: "Daemon", exact: true })
+      .click();
+    await page
+      .getByRole("navigation", { name: "Daemon management" })
+      .getByRole("button", { name, exact: true })
+      .click();
+    const windows = name === "Windows";
+    await page
+      .getByRole("row")
+      .filter({
+        hasText: windows ? "Untitled window (PID 4125)" : "Fixture process",
+      })
+      .press("Enter");
+    const value = page
+      .locator("dl > div")
+      .filter({ has: page.getByText(windows ? "X" : "CPU", { exact: true }) })
+      .locator("dd code");
+    const scroll = page
+      .getByRole("heading", {
+        name: windows ? "Position and size" : "Resource usage",
+      })
+      .locator("../../..");
+    const initial = windows ? "-132" : "0.00%";
+    await expect(value).toHaveText(initial);
+    await scroll.evaluate((node) => (node.scrollTop = 120));
+    expect(await scroll.evaluate((node) => node.scrollTop)).toBe(120);
+    for (const next of [34, 56]) {
+      await page.evaluate(
+        (n) =>
+          (
+            window as unknown as {
+              daemonCountsFixture: { updateDetail(value: number): void };
+            }
+          ).daemonCountsFixture.updateDetail(n),
+        next,
+      );
+      await expect(value).toHaveText(
+        windows ? String(next) : next.toFixed(2) + "%",
+      );
+      expect(await scroll.evaluate((node) => node.scrollTop)).toBe(120);
+    }
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          daemonCountsFixture: { endDetailStream(): void };
+        }
+      ).daemonCountsFixture.endDetailStream(),
+    );
+    await expect(value).toHaveText(initial);
+    expect(await scroll.evaluate((node) => node.scrollTop)).toBe(120);
+  });
+}

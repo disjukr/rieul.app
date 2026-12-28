@@ -592,9 +592,12 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
     "idle" | "confirming" | "killing" | "error"
   >("idle");
   const [killError, setKillError] = createSignal<string>();
-  const showActions = createMemo(
-    () => !!state().detail && props.daemonInfoPhase === "ready",
-  );
+  // Keep the scroll container mounted across snapshots and incremental updates.
+  const view = createMemo(() => {
+    if (props.daemonInfoPhase !== "ready") return "loading";
+    return state().detail ? "detail" : state().phase;
+  });
+  const showActions = createMemo(() => view() === "detail");
   async function killSelectedProcess() {
     setKillPhase("killing");
     setKillError(undefined);
@@ -800,7 +803,7 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
         <Alert urgent>{killError()}</Alert>
       ) : null}
       {(() => {
-        if (state().phase === "loading" || props.daemonInfoPhase !== "ready") {
+        if (view() === "loading") {
           return (
             <EmptyState
               class={layout.loading().class}
@@ -809,13 +812,13 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
             />
           );
         }
-        if (state().phase === "unsupported" || state().phase === "error") {
+        if (view() === "unsupported" || view() === "error") {
           return (
             <EmptyState
               class={layout.empty().class}
               icon={<Activity size={28} />}
               title={
-                state().phase === "unsupported"
+                view() === "unsupported"
                   ? "Process detail unavailable"
                   : "Failed to load process"
               }
@@ -824,7 +827,7 @@ function ProcessDetailView(props: ProcessDetailViewProps) {
             </EmptyState>
           );
         }
-        if (!state().detail) {
+        if (view() !== "detail") {
           return (
             <EmptyState
               class={layout.empty().class}
