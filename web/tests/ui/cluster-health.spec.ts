@@ -91,3 +91,43 @@ test("cluster health refresh reports outbound peer status from the selected daem
   await expect(replica.getByText("Unknown", { exact: true })).toBeVisible();
   await expect(graph).toContainText("Health check did not complete.");
 });
+
+test("cluster cards open a new daemon tab for the selected machine", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/cluster-health.html");
+  const graph = page.getByRole("figure", { name: "Cluster topology" });
+  const activeTabs = () =>
+    page.evaluate(() => {
+      const state = JSON.parse(localStorage.getItem("rieul.workbench.v2")!);
+      const pane = state.panes.find(
+        (item: { id: string }) => item.id === state.activePaneId,
+      );
+      return pane.tabs.map(
+        (tab: { tool: string; machineId: string; id: string }) => [
+          tab.tool,
+          tab.machineId,
+          tab.id === pane.activeTabId,
+        ],
+      );
+    });
+  const peer = graph.getByRole("button", {
+    name: "Open Replica server daemon in a new tab",
+  });
+  await peer.focus();
+  await peer.press("Enter");
+  await expect.poll(activeTabs).toEqual([["daemon", "health-peer", true]]);
+  await graph
+    .locator('[data-role="Primary"]')
+    .click({ position: { x: 6, y: 8 } });
+  await expect.poll(activeTabs).toEqual([
+    ["daemon", "health-peer", false],
+    ["daemon", "health-local", true],
+  ]);
+  await graph.getByText("Replica server", { exact: true }).click();
+  await expect.poll(activeTabs).toEqual([
+    ["daemon", "health-peer", false],
+    ["daemon", "health-local", false],
+    ["daemon", "health-peer", true],
+  ]);
+});

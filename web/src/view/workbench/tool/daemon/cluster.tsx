@@ -13,6 +13,7 @@ import {
 import { createSignal, createEffect, createMemo } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { useBunja } from "bunja/solid";
+import { workbenchBunja } from "../../../../state/workbench.ts";
 import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import {
   machineBunja,
@@ -39,6 +40,7 @@ import { ClusterTopology } from "./cluster-topology.tsx";
 import { daemonOverviewHeading } from "./overview-layout.tsx";
 import { style, theme } from "../../../../zyzz.config.ts";
 export function ClusterSection() {
+  const workbench = useBunja(workbenchBunja);
   const session = useBunja(rpcSessionBunja),
     machines = useBunja(machineStoreBunja);
   const owner = useBunja(machineBunja);
@@ -344,6 +346,7 @@ export function ClusterSection() {
               busy={busy()}
               canLeave={canLeave()}
               transferLabel={transferLabel}
+              onOpenDaemon={(id) => workbench().openTab(id, { tool: "daemon" })}
               onTransfer={confirmTransfer}
               onLeave={() => setConfirmation("leave")}
               health={health()}

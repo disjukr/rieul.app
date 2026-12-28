@@ -37,6 +37,7 @@ interface ClusterTopologyProps {
   peerHealth: (
     admissionId: string,
   ) => ClusterPeerHealthStatus["type"] | undefined;
+  onOpenDaemon: (machineId: string) => void;
   onRefresh: () => void;
   onLeave: () => void;
 }
@@ -78,6 +79,7 @@ export function ClusterTopology(props: ClusterTopologyProps) {
     nodes().filter((node) => node.admissionId !== primaryId());
 
   function renderNode(node: Node, role: "Primary" | "Replica") {
+    const machine = node.machine;
     const local = () => node.admissionId === localId();
     const leaveBlocked = () => !props.canLeave || props.busy;
     const transfer = () => props.transferLabel(node.admissionId);
@@ -105,8 +107,8 @@ export function ClusterTopology(props: ClusterTopologyProps) {
     const content = () => (
       <>
         <span {...styles.icon()}>
-          {node.machine ? (
-            <MachineIcon machine={node.machine} size={22} />
+          {machine ? (
+            <MachineIcon machine={machine} size={22} />
           ) : (
             <Server size={18} aria-hidden="true" />
           )}
@@ -130,50 +132,58 @@ export function ClusterTopology(props: ClusterTopologyProps) {
       </>
     );
     return (
-      <Card
-        variant="glass"
-        aria-current={local() ? "true" : undefined}
+      <div
+        {...styles.nodeGroup()}
         data-role={role}
         data-local={local() ? "true" : undefined}
-        title={node.origin}
       >
-        <div {...styles.node()}>
-          {content()}
-          {local() || transfer() ? (
-            <div {...styles.nodeActions()}>
-              {local() ? (
-                <span
-                  title={
-                    props.canLeave
-                      ? "Leave cluster"
-                      : "Transfer primary before leaving"
-                  }
-                >
-                  <Button
-                    variant="danger"
-                    aria-label="Leave cluster"
-                    disabled={leaveBlocked()}
-                    onClick={props.onLeave}
-                  >
-                    <Unlink size={16} aria-hidden="true" />
-                  </Button>
-                </span>
-              ) : null}
-              {transfer() ? (
+        <Card
+          as={machine ? "button" : "div"}
+          variant="glass"
+          class={styles.card().class}
+          aria-current={local() ? "true" : undefined}
+          aria-label={
+            machine ? `Open ${node.name} daemon in a new tab` : undefined
+          }
+          title={node.origin}
+          onClick={machine ? () => props.onOpenDaemon(machine.id) : undefined}
+        >
+          <span {...styles.node()}>{content()}</span>
+        </Card>
+        {local() || transfer() ? (
+          <div {...styles.nodeActions()}>
+            {local() ? (
+              <span
+                title={
+                  props.canLeave
+                    ? "Leave cluster"
+                    : "Transfer primary before leaving"
+                }
+              >
                 <Button
                   variant="danger"
-                  aria-label={transfer()!}
-                  title={transfer()}
-                  disabled={props.busy}
-                  onClick={() => props.onTransfer(node.admissionId)}
+                  aria-label="Leave cluster"
+                  disabled={leaveBlocked()}
+                  onClick={props.onLeave}
                 >
-                  <ArrowUp size={16} aria-hidden="true" />
+                  <Unlink size={16} aria-hidden="true" />
                 </Button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      </Card>
+              </span>
+            ) : null}
+            {transfer() ? (
+              <Button
+                variant="danger"
+                aria-label={transfer()!}
+                title={transfer()}
+                disabled={props.busy}
+                onClick={() => props.onTransfer(node.admissionId)}
+              >
+                <ArrowUp size={16} aria-hidden="true" />
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
     );
   }
 
@@ -240,9 +250,22 @@ namespace styles {
     alignItems: "center",
     gap: "6px",
   });
+  // The actions share the card's row without nesting buttons.
+  export const nodeGroup = style({
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1fr) auto",
+    minWidth: 0,
+  });
+  export const card = style({
+    gridArea: "1 / 1 / 2 / -1",
+    display: "grid",
+    gridTemplateColumns: "subgrid",
+  });
   export const nodeActions = style({
-    marginLeft: "auto",
-    flexShrink: 0,
+    gridArea: "1 / 2",
+    alignSelf: "center",
+    zIndex: 1,
+    marginInline: "8px 0.75em",
     display: "flex",
     gap: "4px",
   });

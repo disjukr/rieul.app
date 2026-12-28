@@ -44,9 +44,10 @@ test("daemon cluster topology draws signed primary-to-replica relationships on m
     await graph.evaluate((node) => node.scrollWidth <= node.clientWidth),
   ).toBe(true);
   const local = graph.locator('[data-local="true"]');
-  const primary = graph.locator('[data-role="Primary"]');
-  const replicaCard = graph.locator('[data-role="Replica"]');
-  const transfer = replicaCard.getByRole("button", {
+  const primary = graph.locator('[data-role="Primary"] > :first-child');
+  const replicaGroup = graph.locator('[data-role="Replica"]');
+  const replicaCard = replicaGroup.locator(":scope > :first-child");
+  const transfer = replicaGroup.getByRole("button", {
     name: "Transfer primary to Windows lab",
   });
   await expect(transfer).toBeEnabled();
@@ -62,7 +63,11 @@ test("daemon cluster topology draws signed primary-to-replica relationships on m
       () => (window as unknown as TopologyWindow).clusterFixture.counters,
     );
   expect(await getCounts()).toEqual({ refreshCount: 1, mutationAttempts: 0 });
+  const workbench = () =>
+    page.evaluate(() => localStorage.getItem("rieul.workbench.v2"));
+  const before = await workbench();
   await transfer.click();
+  expect(await workbench()).toBe(before);
   const confirm = page.getByRole("dialog", { name: "Transfer primary" });
   await expect(confirm).toContainText("Windows lab");
   await expect(confirm.getByRole("combobox")).toHaveCount(0);
@@ -77,7 +82,7 @@ test("daemon cluster topology draws signed primary-to-replica relationships on m
   await page.evaluate(() =>
     (window as unknown as TopologyWindow).clusterFixture.management("replica"),
   );
-  await expect(replicaCard).toHaveAttribute("data-local", "true");
+  await expect(replicaGroup).toHaveAttribute("data-local", "true");
   expect(
     await replicaCard.evaluate(
       (card) => getComputedStyle(card).backgroundColor,
@@ -94,8 +99,9 @@ test("daemon cluster topology draws signed primary-to-replica relationships on m
   await expect(
     graph.getByRole("button", { name: /Transfer primary/ }),
   ).toHaveCount(0);
-  const leave = replicaCard.getByRole("button", { name: "Leave cluster" });
+  const leave = replicaGroup.getByRole("button", { name: "Leave cluster" });
   await leave.click();
+  expect(await workbench()).toBe(before);
   const leaveDialog = page.getByRole("dialog", { name: "Leave cluster" });
   await expect(leaveDialog).toContainText(
     "Removal must be confirmed by the primary",
