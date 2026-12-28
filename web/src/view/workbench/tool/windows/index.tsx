@@ -1,4 +1,14 @@
-import { Button, DataList, EmptyState, Spinner, Table, Toolbar } from "iu";
+import {
+  Button,
+  Code,
+  DataList,
+  EmptyState,
+  Heading,
+  Separator,
+  Spinner,
+  Table,
+  Toolbar,
+} from "iu";
 import {
   SystemTool,
   rowAction,
@@ -545,109 +555,88 @@ interface WindowDetailSummaryProps {
   onOpenProcess: (pid: number) => void;
 }
 function WindowDetailSummary(props: WindowDetailSummaryProps) {
-  const _value = createMemo(() => props.detail);
+  const info = () => props.detail.info;
+  const state = () => props.detail.state;
+  const bounds = () => props.detail.bounds;
+  function field(
+    label: string,
+    read: () => string | number | boolean | undefined,
+  ) {
+    return {
+      label,
+      get value() {
+        const value = read();
+        if (typeof value === "boolean")
+          return <Code>{value ? "Yes" : "No"}</Code>;
+        if (typeof value === "string")
+          return <Code class={styles.textValue().class}>{value}</Code>;
+        return <Code>{String(value ?? "Unknown")}</Code>;
+      },
+    };
+  }
   return (
-    <>
-      {(() => {
-        return (
-          <div {...layout.scroll()}>
-            <div {...layout.body()}>
-              <DataList
-                items={[
-                  {
-                    label: "Title",
-                    get value() {
-                      return _value().info.title?.trim() || "Unknown";
-                    },
-                  },
-                  {
-                    label: "Window ID",
-                    get value() {
-                      return _value().info.windowId;
-                    },
-                  },
-                  {
-                    label: "PID",
-                    get value() {
-                      const pid = _value().info.processId;
-                      return pid === undefined ? (
-                        "Unknown"
-                      ) : (
-                        <span {...styles.inlineAction()}>
-                          {pid}
-                          <Button
-                            onClick={() => props.onOpenProcess(pid)}
-                            title={`Open process ${pid}`}
-                          >
-                            Open
-                          </Button>
-                        </span>
-                      );
-                    },
-                  },
-                  {
-                    label: "Focused",
-                    get value() {
-                      return booleanLabel(_value().info.focused);
-                    },
-                  },
-                ]}
-              />
-              <DataList
-                items={[
-                  {
-                    label: "Visible",
-                    get value() {
-                      return booleanLabel(_value().state.visible);
-                    },
-                  },
-                  {
-                    label: "Minimized",
-                    get value() {
-                      return booleanLabel(_value().state.minimized);
-                    },
-                  },
-                  {
-                    label: "Maximized",
-                    get value() {
-                      return booleanLabel(_value().state.maximized);
-                    },
-                  },
-                ]}
-              />
-              <DataList
-                items={[
-                  {
-                    label: "X",
-                    get value() {
-                      return formatBoundsNumber(_value().bounds?.x);
-                    },
-                  },
-                  {
-                    label: "Y",
-                    get value() {
-                      return formatBoundsNumber(_value().bounds?.y);
-                    },
-                  },
-                  {
-                    label: "Width",
-                    get value() {
-                      return formatBoundsNumber(_value().bounds?.width);
-                    },
-                  },
-                  {
-                    label: "Height",
-                    get value() {
-                      return formatBoundsNumber(_value().bounds?.height);
-                    },
-                  },
-                ]}
-              />
-            </div>
-          </div>
-        );
-      })()}
-    </>
+    <div {...layout.scroll()}>
+      <div {...layout.body()}>
+        <section>
+          <Heading as="h3" size="sm" spacing="none">
+            Window information
+          </Heading>
+          <DataList
+            items={[
+              field("Title", () => info().title?.trim() || undefined),
+              field("Window ID", () => info().windowId),
+              {
+                label: "PID",
+                get value() {
+                  const pid = info().processId;
+                  return pid === undefined ? (
+                    <Code>Unknown</Code>
+                  ) : (
+                    <span {...styles.inlineAction()}>
+                      <Code>{String(pid)}</Code>
+                      <Button
+                        onClick={() => props.onOpenProcess(pid)}
+                        title={`Open process ${pid}`}
+                      >
+                        Open
+                      </Button>
+                    </span>
+                  );
+                },
+              },
+            ]}
+          />
+        </section>
+        <Separator />
+        <section>
+          <Heading as="h3" size="sm" spacing="none">
+            Window state
+          </Heading>
+          <DataList
+            items={[
+              field("Focused", () => info().focused),
+              field("Visible", () => state().visible),
+              field("Minimized", () => state().minimized),
+              field("Maximized", () => state().maximized),
+            ]}
+          />
+        </section>
+        <Separator />
+        <section>
+          <Heading as="h3" size="sm" spacing="none">
+            Position and size
+          </Heading>
+          <DataList
+            items={[
+              field("X", () => bounds()?.x),
+              field("Y", () => bounds()?.y),
+              field("Width", () => bounds()?.width),
+              field("Height", () => bounds()?.height),
+            ]}
+          />
+        </section>
+      </div>
+    </div>
   );
 }
 function applyWindowDetailEvent(
@@ -742,15 +731,15 @@ function windowTitle(window: WindowInfo): string {
       : `Untitled window (PID ${window.processId})`)
   );
 }
-function booleanLabel(value: boolean | undefined): string {
-  if (value === undefined) return "Unknown";
-  return value ? "Yes" : "No";
-}
-function formatBoundsNumber(value: number | undefined): string {
-  return value === undefined ? "Unknown" : String(value);
-}
 
 namespace styles {
+  export const textValue = style({
+    display: "inline-block",
+    maxWidth: "100%",
+    lineHeight: 1.4,
+    whiteSpace: "pre-wrap",
+    verticalAlign: "middle",
+  });
   export const inlineAction = style({
     display: "inline-flex",
     alignItems: "center",

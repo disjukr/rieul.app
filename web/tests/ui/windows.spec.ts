@@ -22,6 +22,16 @@ test("Windows renews lost subscriptions but respects removed windows", async ({
     "Untitled window (PID 4125)",
   );
   await expect(page.getByLabel("Cancelled list count")).toHaveText("1");
+  for (const [name, count] of [
+    ["Window information", 3],
+    ["Window state", 4],
+    ["Position and size", 4],
+  ] as const) {
+    const section = page
+      .getByRole("heading", { name, exact: true })
+      .locator("..");
+    await expect(section.locator("dd code")).toHaveCount(count);
+  }
   const property = (label: string) =>
     page
       .locator("dl > div")
