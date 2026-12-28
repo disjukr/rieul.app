@@ -7,6 +7,7 @@ const sectionGapPx = 20;
 export const daemonOverview = style({
   width: "min(100%, 1000px)",
   marginInline: "auto",
+  paddingBlockEnd: `calc(2 * ${sectionGapPx}px)`,
   minWidth: 0,
   display: "grid",
   gridTemplateColumns: "minmax(0, 1fr)",
@@ -14,6 +15,8 @@ export const daemonOverview = style({
   alignItems: "start",
   "@container workbench-tab-page (min-width:1000px)": {
     gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    // Each measured row span already includes one trailing gap.
+    paddingBlockEnd: `${sectionGapPx}px`,
     gridAutoRows: "1px",
     gridAutoFlow: "row dense",
     rowGap: "0",
