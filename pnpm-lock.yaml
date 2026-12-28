@@ -72,8 +72,8 @@ importers:
         specifier: 4.0.0-alpha.3
         version: 4.0.0-alpha.3(solid-js@2.0.4)
       iu:
-        specifier: file:../third_party/iu/iu-0.2.1-resize.49f63ea.tgz
-        version: file:third_party/iu/iu-0.2.1-resize.49f63ea.tgz(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+        specifier: file:../third_party/iu/iu-0.2.1-edges.f07ac26.tgz
+        version: file:third_party/iu/iu-0.2.1-edges.f07ac26.tgz(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       marked:
         specifier: 18.0.5
         version: 18.0.5
@@ -1550,9 +1550,9 @@ packages:
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
 
-  iu@file:third_party/iu/iu-0.2.1-resize.49f63ea.tgz:
-    resolution: {integrity: sha512-nvUJPhaXGBYb1kCC724JKIpl0bQUo4RPS+fO0Zc9O9R2obYNyN18l4UT3f+BHgCWimhduDx8/zlyMLMeEudczw==, tarball: file:third_party/iu/iu-0.2.1-resize.49f63ea.tgz}
-    version: 0.2.1-resize.49f63ea
+  iu@file:third_party/iu/iu-0.2.1-edges.f07ac26.tgz:
+    resolution: {integrity: sha512-b42U3r/q6atD26BJe/V3y6xEAdCNrL/OvSF9H24ECmTUSTkR/m6zJMPuMOLGNDedAMM7ARyYL7orixkg3sMLGA==, tarball: file:third_party/iu/iu-0.2.1-edges.f07ac26.tgz}
+    version: 0.2.1-edges.f07ac26
     engines: {node: '>=24'}
     peerDependencies:
       '@solidjs/web': ^2.0.0-rc.20
@@ -3394,7 +3394,7 @@ snapshots:
 
   isexe@2.0.0: {}
 
-  iu@file:third_party/iu/iu-0.2.1-resize.49f63ea.tgz(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4):
+  iu@file:third_party/iu/iu-0.2.1-edges.f07ac26.tgz(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4):
     dependencies:
       '@floating-ui/dom': 1.8.0
       '@iconify-icons/material-symbols': 2.0.9
