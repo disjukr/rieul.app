@@ -132,6 +132,15 @@ test("Windows and Processes are pages within the same Daemon tab", async ({
   await page.getByTitle("Open process 4125").click();
   const processes = page.getByRole("navigation", { name: "Process location" });
   await expect(processes).toContainText("PID 4125");
+  await page.reload();
+  await processes
+    .getByRole("button", { name: "Back to window details" })
+    .click();
+  await expect(windows).toContainText("Details");
+  await expect(
+    page.locator("dd code").filter({ hasText: "opaque-epoch-fixture-a" }),
+  ).toBeVisible();
+  await page.getByTitle("Open process 4125").click();
   await processes
     .getByRole("button", { name: "Processes", exact: true })
     .click();
@@ -149,6 +158,8 @@ test("Windows and Processes are pages within the same Daemon tab", async ({
     .click();
   await page.getByText("Fixture process", { exact: true }).dblclick();
   await expect(processes).toContainText("PID 4125");
+  await processes.getByRole("button", { name: "Back to Processes" }).click();
+  await expect(processGrid).toBeVisible();
   await expect(daemonTab).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(tabCount);
 });

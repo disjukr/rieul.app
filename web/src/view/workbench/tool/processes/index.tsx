@@ -179,8 +179,17 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
         ProcId.SubscribeProcessModules,
       ),
   );
+  const backToWindow = createMemo(() => {
+    const windowId = tab()?.processOriginWindowId;
+    if (windowId === undefined || selectedPage() !== "detail") return undefined;
+    return {
+      label: "Back to window details",
+      onClick: () => tabState().setDaemonManagementPage("windows", windowId),
+    };
+  });
   const breadcrumb = () => (
     <ProcessesBreadcrumb
+      back={backToWindow()}
       selectedPid={selectedPid()}
       selectedPage={selectedPage()}
       onOpenProcess={() => tabState().setProcessPage("detail")}
@@ -307,6 +316,7 @@ export function ProcessesTool(props: { onOpenDaemon?: () => void } = {}) {
   );
 }
 interface ProcessesBreadcrumbProps {
+  back?: Required<DaemonPage>;
   selectedPage?: WorkbenchProcessPage;
   selectedPid?: number;
   onOpenDaemon?: () => void;
@@ -344,7 +354,11 @@ function ProcessesBreadcrumb(props: ProcessesBreadcrumbProps) {
         }
         return (
           <Toolbar label="Daemon">
-            <DaemonTrail label="Process location" items={items} />
+            <DaemonTrail
+              label="Process location"
+              items={items}
+              back={props.back}
+            />
           </Toolbar>
         );
       })()}

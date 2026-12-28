@@ -9,6 +9,7 @@ export interface DaemonPage {
 export function DaemonTrail(props: {
   label: string;
   items: readonly DaemonPage[];
+  back?: Required<DaemonPage>;
 }) {
   // Keep focused ancestors mounted as the selected page changes.
   const items = createMemo((previous: DaemonPage[] | undefined) =>
@@ -23,7 +24,8 @@ export function DaemonTrail(props: {
     <Breadcrumbs
       label={props.label}
       items={items()}
-      onBack={items().at(-2)?.onClick}
+      onBack={props.back?.onClick ?? items().at(-2)?.onClick}
+      backLabel={props.back?.label}
     />
   );
 }

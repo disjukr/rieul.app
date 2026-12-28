@@ -56,6 +56,7 @@ export interface WorkbenchTab {
   readonly id: string;
   previousActiveTabId?: string;
   processDetailPid?: number;
+  processOriginWindowId?: string;
   processPage?: WorkbenchProcessPage;
   title: string;
   tool: WorkbenchTool | "agent";
@@ -724,8 +725,10 @@ export const workbenchTabBunja = bunja(() => {
     );
   }
   function setDaemonManagementPage(
-    page: DaemonManagementPage | undefined,
-    pid?: number,
+    ...[page, detail]:
+      | [page: DaemonManagementPage | undefined]
+      | [page: "processes", pid: number]
+      | [page: "windows", windowId: string]
   ) {
     update((tab) =>
       tab.tool === "daemon"
@@ -734,10 +737,18 @@ export const workbenchTabBunja = bunja(() => {
             daemonManagementPage: page,
             daemonClientDetailId: undefined,
             daemonClientsPageOpen: false,
-            processDetailPid: page === "processes" ? pid : undefined,
+            processDetailPid: page === "processes" ? detail : undefined,
+            processOriginWindowId:
+              page === "processes" &&
+              detail !== undefined &&
+              tab.daemonManagementPage === "windows"
+                ? tab.windowDetailId
+                : undefined,
             processPage:
-              page === "processes" && pid !== undefined ? "detail" : undefined,
-            windowDetailId: undefined,
+              page === "processes" && detail !== undefined
+                ? "detail"
+                : undefined,
+            windowDetailId: page === "windows" ? detail : undefined,
           }
         : tab,
     );
@@ -748,6 +759,7 @@ export const workbenchTabBunja = bunja(() => {
         ? {
             ...tab,
             processDetailPid,
+            processOriginWindowId: undefined,
             processPage: processDetailPid === undefined ? undefined : "detail",
           }
         : tab,
