@@ -241,6 +241,29 @@ test("Daemon overview uses equal headings and two independently packed columns",
       );
     })
     .toBe(true);
+  const overview = page.getByLabel("Daemon overview");
+  for (const [width, height] of [
+    [390, 740],
+    [1450, 520],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() =>
+        overview.evaluate((node) => {
+          const scroll = node.parentElement!;
+          scroll.scrollTop = scroll.scrollHeight;
+          const last = Math.max(
+            ...Array.from(
+              node.children,
+              (child) => child.getBoundingClientRect().bottom,
+            ),
+          );
+          const gap = scroll.getBoundingClientRect().bottom - last;
+          return Math.abs(gap - scroll.parentElement!.clientHeight / 2);
+        }),
+      )
+      .toBeLessThan(1);
+  }
 });
 
 test("daemon tables retain compact heights and keyboard navigation on a narrow pane", async ({
