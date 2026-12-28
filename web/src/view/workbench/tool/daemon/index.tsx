@@ -467,6 +467,9 @@ export function DaemonTool() {
             </Toolbar>
             <div
               {...styles.daemonContent()}
+              data-scroll-space={
+                hasInfo() || rpcSupportPageOpen() ? "" : undefined
+              }
               inert={recovering()}
               ref={(node) => {
                 content = node;
@@ -1638,6 +1641,7 @@ namespace styles {
     minHeight: "0",
     overflow: "auto",
     padding: "1rem",
+    selectors: { "&[data-scroll-space]": { paddingBlockEnd: "30cqh" } },
   });
   export const facts = style({
     backgroundColor: "var(--workspace-card, transparent)",

@@ -30,6 +30,7 @@ export function rowAction(open?: () => void, select?: () => void) {
 
 export namespace styles {
   export const tool = style({
+    containerType: "size",
     height: "100%",
     minHeight: 0,
     minWidth: 0,
@@ -50,6 +51,12 @@ export namespace styles {
     overflow: "hidden",
     selectors: {
       "& > div:has(> table)": { flex: "1 1 0%", minHeight: 0 },
+      // Keep the extra scroll range inside the table viewport, above the footer.
+      "& > div:has(> table)::after": {
+        content: '""',
+        display: "block",
+        height: "30cqh",
+      },
       "& thead": {
         position: "sticky",
         top: 0,
@@ -107,7 +114,7 @@ export namespace styles {
     minWidth: 0,
     gridTemplateColumns: "minmax(0, 1fr)",
     gap: "1rem",
-    padding: "1rem",
+    padding: "1rem 1rem 30cqh",
     userSelect: "text",
   });
 }

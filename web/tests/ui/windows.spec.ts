@@ -259,7 +259,7 @@ test("Daemon overview uses equal headings and two independently packed columns",
             ),
           );
           const gap = scroll.getBoundingClientRect().bottom - last;
-          return Math.abs(gap - scroll.parentElement!.clientHeight / 2);
+          return Math.abs(gap - scroll.parentElement!.clientHeight * 0.3);
         }),
       )
       .toBeLessThan(1);
@@ -459,6 +459,15 @@ for (const name of ["Overview", "Windows", "Processes"]) {
       await expect(grid.locator("tbody tr")).toHaveCount(
         name === "Windows" ? 104 : 100,
       );
+      const gapError = await grid.evaluate((table) => {
+        const scroll = table.parentElement!;
+        scroll.scrollTop = scroll.scrollHeight;
+        const gap =
+          scroll.getBoundingClientRect().bottom -
+          table.getBoundingClientRect().bottom;
+        return Math.abs(gap - table.closest("section")!.clientHeight * 0.3);
+      });
+      expect(gapError).toBeLessThan(1);
       await viewport.evaluate((node) => (node.scrollTop = 760));
     }
     await page.evaluate(() =>

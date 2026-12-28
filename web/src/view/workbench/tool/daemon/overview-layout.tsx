@@ -7,8 +7,6 @@ const sectionGapPx = 20;
 export const daemonOverview = style({
   width: "min(100%, 1000px)",
   marginInline: "auto",
-  // Leave half the pane below the last entry, including the content padding.
-  paddingBlockEnd: "calc(50cqh - 1rem)",
   minWidth: 0,
   display: "grid",
   gridTemplateColumns: "minmax(0, 1fr)",
@@ -17,7 +15,7 @@ export const daemonOverview = style({
   "@container workbench-tab-page (min-width:1000px)": {
     gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
     // Each measured row span already includes one trailing gap.
-    paddingBlockEnd: `calc(50cqh - 1rem - ${sectionGapPx}px)`,
+    marginBlockEnd: `-${sectionGapPx}px`,
     gridAutoRows: "1px",
     gridAutoFlow: "row dense",
     rowGap: "0",
