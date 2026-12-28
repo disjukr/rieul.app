@@ -87,20 +87,21 @@ export function ClusterTopology(props: ClusterTopologyProps) {
         : local() && props.transition === "awaitingActivation"
           ? "Awaiting activation"
           : undefined;
-    const peerHealth = () => props.peerHealth(node.admissionId);
-    const healthLabel = () => {
-      if (props.health === "checking" && !peerHealth()) return "Checking";
-      switch (peerHealth()) {
+    const status = createMemo(() => {
+      const health = props.peerHealth(node.admissionId);
+      if (props.health === "checking" && !health)
+        return { label: "Checking", tone: "neutral" } as const;
+      switch (health) {
         case "reachable":
-          return "Reachable";
+          return { label: "Reachable", tone: "success" } as const;
         case "unreachable":
-          return "Unreachable";
+          return { label: "Unreachable", tone: "danger" } as const;
         case "unverified":
-          return "Identity not verified";
+          return { label: "Identity not verified", tone: "warning" } as const;
         default:
-          return "Unknown";
+          return { label: "Unknown", tone: "neutral" } as const;
       }
-    };
+    });
     const content = () => (
       <>
         <span {...styles.icon()}>
@@ -120,14 +121,8 @@ export function ClusterTopology(props: ClusterTopologyProps) {
           {!local() && props.health !== "unsupported" ? (
             <StatusDot
               showLabel
-              label={healthLabel()}
-              tone={
-                peerHealth() === "reachable"
-                  ? "success"
-                  : peerHealth()
-                    ? "warning"
-                    : "neutral"
-              }
+              label={status().label}
+              tone={status().tone}
               pulse={props.health === "checking"}
             />
           ) : null}
