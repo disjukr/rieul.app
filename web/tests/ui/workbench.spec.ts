@@ -1008,11 +1008,17 @@ test("DockLayout floats a live page, restores window geometry and docks it again
   const windowPane = page.locator("[data-pane][data-floating]");
   await expect(windowPane.locator('[data-tab-id="t1"]')).toHaveCount(1);
   await expect(original).toHaveAttribute("data-retained", "true");
-  const handle = windowPane.getByRole("button", { name: /Move floating pane/ });
+  await expect(
+    windowPane.getByRole("button", { name: /Move floating pane/ }),
+  ).toHaveCount(0);
+  await expect(windowPane).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(windowPane).toHaveCSS("backdrop-filter", "none");
+  const handle = windowPane.getByRole("group", { name: /Move floating pane/ });
   const box = (await handle.boundingBox())!;
-  await page.mouse.move(box.x + 6, box.y + 6);
+  const x = box.x + box.width / 2;
+  await page.mouse.move(x, box.y + 6);
   await page.mouse.down();
-  await page.mouse.move(box.x + 62, box.y + 40, { steps: 5 });
+  await page.mouse.move(x + 56, box.y + 40, { steps: 5 });
   await page.mouse.up();
   const saved = (await state(page)).panes.find(
     (p: { bounds?: unknown }) => p.bounds,
