@@ -304,14 +304,7 @@ function RpcSupportCategoryPage(props: {
               {...styles.procedureRow()}
               data-unsupported={entry.supported === false ? "" : undefined}
             >
-              <Card
-                variant="glass"
-                class={
-                  entry.supported === false
-                    ? styles.unsupported().class
-                    : undefined
-                }
-              >
+              <Card variant={entry.supported === false ? "muted" : "glass"}>
                 <Stack gap="5px">
                   <div {...styles.procedureHeader()}>
                     <h3>
@@ -427,13 +420,6 @@ namespace styles {
   export const procedureRow = style({
     display: "grid",
     minWidth: "0",
-  });
-  export const unsupported = style({
-    borderStyle: "dashed",
-    borderWidth: "1px",
-    borderColor: theme.borderMedium,
-    color: theme.textSecondary,
-    boxShadow: "none",
   });
   export const procedureHeader = style({
     display: "flex",

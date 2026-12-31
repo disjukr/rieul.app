@@ -181,18 +181,16 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     expect(procedureColumns).toBe(width > 640 ? 2 : 1);
     const unavailable = detail.locator("li[data-unsupported]");
     await expect(unavailable).toHaveCount(screenUnsupported);
-    for (const [row, border] of [
-      [procedures.first(), "solid"],
-      [unavailable.first(), "dashed"],
-    ] as const) {
-      const card = row.locator(":scope > div");
-      await expect(card).toHaveCSS("backdrop-filter", /blur/);
-      await expect(card).toHaveCSS("border-top-style", border);
-    }
-    await expect(unavailable.first().locator(":scope > div")).toHaveCSS(
-      "border-top-width",
-      "1px",
+    const supportedCard = procedures.first().locator(":scope > div");
+    const unsupportedCard = unavailable.first().locator(":scope > div");
+    await expect(supportedCard).toHaveCSS("backdrop-filter", /blur/);
+    await expect(supportedCard).not.toHaveCSS("box-shadow", "none");
+    await expect(unsupportedCard).toHaveCSS(
+      "backdrop-filter",
+      /blur.*saturate\(0\./,
     );
+    await expect(unsupportedCard).toHaveCSS("box-shadow", "none");
+    await expect(unsupportedCard).toHaveCSS("border-top-width", "0px");
     await expect(detail.locator('[data-tone="neutral"]')).toHaveCount(
       screenUnsupported,
     );
@@ -249,7 +247,7 @@ test("unknown, zero and full support stay distinct in an open category", async (
   );
   await expect(
     screen.getByRole("listitem").first().locator(":scope > div"),
-  ).toHaveCSS("border-top-style", "solid");
+  ).not.toHaveCSS("box-shadow", "none");
   await expect(screen.getByText("Unknown", { exact: true })).toHaveCount(
     screenTotal,
   );

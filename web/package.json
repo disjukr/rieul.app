@@ -26,7 +26,7 @@
     "@xterm/addon-webgl": "0.18.0",
     "@xterm/xterm": "5.5.0",
     "bunja": "4.0.0-alpha.3",
-    "iu": "0.3.0",
+    "iu": "file:../../iu/packages/iu",
     "marked": "18.0.5",
     "monaco-editor": "0.55.1",
     "pdfjs-dist": "5.7.284",
