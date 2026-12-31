@@ -245,9 +245,11 @@ test("unknown, zero and full support stay distinct in an open category", async (
   await expect(screen.locator('[data-tone="neutral"]')).toHaveCount(
     screenTotal,
   );
-  await expect(
-    screen.getByRole("listitem").first().locator(":scope > div"),
-  ).not.toHaveCSS("box-shadow", "none");
+  const firstCard = screen
+    .getByRole("listitem")
+    .first()
+    .locator(":scope > div");
+  await expect(firstCard).not.toHaveCSS("box-shadow", "none");
   await expect(screen.getByText("Unknown", { exact: true })).toHaveCount(
     screenTotal,
   );
@@ -255,6 +257,8 @@ test("unknown, zero and full support stay distinct in an open category", async (
     0,
   );
   await page.getByRole("button", { name: "None supported" }).click();
+  await expect(firstCard).toHaveCSS("box-shadow", "none");
+  await expect(firstCard.locator('[data-tone="neutral"]')).toBeVisible();
   await expect(
     screen.getByText(`0 of ${screenTotal} RPCs supported`),
   ).toBeVisible();
@@ -262,6 +266,8 @@ test("unknown, zero and full support stay distinct in an open category", async (
     screenTotal,
   );
   await page.getByRole("button", { name: "All supported" }).click();
+  await expect(firstCard).not.toHaveCSS("box-shadow", "none");
+  await expect(firstCard.locator('[data-tone="success"]')).toBeVisible();
   await expect(
     screen.getByText(`${screenTotal} of ${screenTotal} RPCs supported`),
   ).toBeVisible();
