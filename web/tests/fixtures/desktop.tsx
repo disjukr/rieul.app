@@ -236,7 +236,14 @@ function Fixture() {
             ],
       )[0],
       supported: createMemo(() => true),
-      connect: async () => {},
+      async connect() {
+        const id = selectedDisplayId();
+        if (!id) return;
+        model.disconnect();
+        setPhase("connecting");
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        await model.selectDisplay(id);
+      },
       serverOwnsGeometry: createMemo(() =>
         new URLSearchParams(location.search).has("automatic"),
       ),
@@ -314,7 +321,7 @@ function Fixture() {
         setPhase("viewing");
         setInputReady(!new URLSearchParams(location.search).has("no-input"));
         setConfiguration({
-          totalBitrate: 1,
+          totalBitrate: 20_000_000,
           layoutEpoch: 1,
           tracks: [
             {
@@ -333,7 +340,7 @@ function Fixture() {
                 width: display.bounds.width,
                 height: display.bounds.height,
                 fps: 60,
-                bitrate: 1,
+                bitrate: 20_000_000,
               },
             },
           ],
@@ -398,6 +405,11 @@ function Fixture() {
         );
       },
     };
+    if (initialDisplayId && params.has("quality")) {
+      Object.assign(window, {
+        updateStreamQuality: () => model.applyQuality({ type: "auto" }),
+      });
+    }
     if (initialDisplayId && params.has("recovery")) {
       Object.assign(window, {
         screenFixture: {

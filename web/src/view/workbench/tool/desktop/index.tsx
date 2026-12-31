@@ -1,14 +1,24 @@
 import { global } from "zyzz/web";
 import { style, theme } from "../../../../zyzz.config.ts";
 import {
-  ArrowLeft,
-  Activity,
-  Wifi,
-  RefreshCw,
-  Radio,
-  Check,
-} from "../../../../solid/icons.tsx";
-import { Button } from "../../../ui/button.tsx";
+  Breadcrumbs,
+  Button,
+  Icon,
+  MenuButton,
+  Presence,
+  Spinner,
+  StatusDot,
+  Toolbar,
+  root,
+} from "iu";
+import back from "@iconify-icons/material-symbols/arrow-back";
+import refresh from "@iconify-icons/material-symbols/refresh";
+import check from "@iconify-icons/material-symbols/check";
+import unlock from "@iconify-icons/material-symbols/lock-open-outline";
+import tune from "@iconify-icons/material-symbols/tune";
+import keyboard from "@iconify-icons/material-symbols/keyboard-outline";
+import cursor from "@iconify-icons/material-symbols/arrow-selector-tool-outline";
+import { StreamSettings } from "./stream-settings.tsx";
 import { For, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { desktopContentRect } from "../../../../protocol/desktop-input.ts";
 import {
@@ -24,7 +34,6 @@ import { rpcSessionBunja } from "../../../../state/rpc-session.ts";
 import { managedDesktopBunja } from "../../../../state/desktop.ts";
 import { DesktopDisplayIdContext } from "../../../../state/desktop-context.ts";
 import {
-  DesktopQualityVerification,
   type DesktopTrack,
   type DesktopDisplay,
 } from "../../../../protocol/generated/rpc.ts";
@@ -78,12 +87,19 @@ function DesktopSelectedView(props: { onBack: () => void }) {
     return [];
   });
   const viewer = Symbol("Screen viewer");
-  const [fps, setFps] = createSignal(60);
-  const [mbps, setMbps] = createSignal(20);
-  const [candidateIndex, setCandidateIndex] = createSignal(0);
-  const candidate = createMemo(
-    () => desktop().qualitySupport()?.candidates[candidateIndex()],
-  );
+  const [settings, showSettings] = createSignal(false);
+  const controls = () => desktop().controlling() && desktop().ownsInput(viewer);
+  const viewport = () => visibleTracks()[0]?.viewport;
+  const bitrate = () => desktop().configuration()?.totalBitrate;
+  const automatic = () => desktop().qualityPolicy()?.type === "auto";
+  const loading = () =>
+    desktop().phase() === "connecting" || desktop().phase() === "idle";
+  const failure = () =>
+    desktop().phase() === "error" || desktop().phase() === "unsupported";
+  const inputSource = () => desktop().inputSources();
+  const sourceName = () =>
+    inputSource()?.sources.find((s) => s.id === inputSource()?.currentId)
+      ?.name ?? inputSource()?.currentId;
   createEffect(
     createMemo(() => desktop()),
     (model) => model.registerViewer(viewer),
@@ -99,38 +115,36 @@ function DesktopSelectedView(props: { onBack: () => void }) {
   );
   return (
     <section
-      {...styles.root({ className: "rieul-desktop" })}
+      {...styles.root({ className: "rieul-desktop " + root })}
       data-phase={desktop().phase()}
       data-controlling={desktop().controlling()}
       aria-label="Screen"
     >
-      <header
-        {...styles.toolbar({ className: "rieul-desktop-toolbar" })}
-        style={{ "max-height": "45%", overflow: "auto" }}
-      >
+      <Toolbar label="Display controls" class="rieul-desktop-toolbar">
         <Button
-          size="icon"
+          variant="ghost"
+          padding="fit"
           aria-label="Back to displays"
           title="Back to displays"
-          onClick={() => props.onBack()}
+          onClick={props.onBack}
         >
-          <ArrowLeft size={16} />
+          <Icon icon={back} size="1.2em" />
         </Button>
-        {desktop().controlling() && desktop().ownsInput(viewer) ? (
+        {controls() ? (
           <Button
-            size="sm"
+            variant="primary"
             aria-label="Release control"
             title="Release control"
             aria-pressed="true"
-            className={styles.activeControl().class}
             disabled={desktop().busy()}
             onClick={() => void desktop().release()}
           >
-            Release control
+            <Icon icon={unlock} size="1.2em" />
+            <span {...styles.controlLabel()}>Release control</span>
           </Button>
         ) : (
           <Button
-            size="sm"
+            variant="secondary"
             disabled={
               !desktop().inputReady() ||
               desktop().busy() ||
@@ -160,217 +174,80 @@ function DesktopSelectedView(props: { onBack: () => void }) {
                 : desktop().takeover(viewer))
             }
           >
-            {desktop().controlling()
-              ? "Control here"
-              : desktop().control().holderAttachId
-                ? "Take control"
-                : "Control screen"}
+            <Icon icon={cursor} size="1.2em" />
+            <span {...styles.controlLabel()}>
+              {desktop().controlling()
+                ? "Control here"
+                : desktop().control().holderAttachId
+                  ? "Take control"
+                  : "Control screen"}
+            </span>
           </Button>
         )}
-        {desktop().inputSources() && (
-          <select
-            {...styles.select()}
-            style={{ width: "120px" }}
-            aria-label="Host input source"
-            title={desktop().inputSourceMessage() ?? "Host input source (IME)"}
-            value={desktop().inputSources()?.currentId ?? ""}
-            disabled={
-              !desktop().controlling() ||
-              !desktop().ownsInput(viewer) ||
-              desktop().inputSourceBusy()
-            }
-            onFocus={() => void desktop().refreshInputSources()}
-            onChange={(event) => {
-              const sourceId = event.currentTarget.value;
-              // Keep the last confirmed value until the host acknowledges selection.
-              event.currentTarget.value =
-                desktop().inputSources()?.currentId ?? "";
-              void desktop().chooseInputSource(sourceId, viewer);
+        <span {...styles.spacer()} />
+        {viewport() && (
+          <span {...styles.quality()}>
+            {automatic()
+              ? "Auto"
+              : viewport()!.width +
+                " × " +
+                viewport()!.height +
+                " · " +
+                viewport()!.fps +
+                " fps"}
+          </span>
+        )}
+        {inputSource() && (
+          <MenuButton
+            label="Host input source"
+            icon={<Icon icon={keyboard} size="1.2em" />}
+            disabled={!controls() || desktop().inputSourceBusy()}
+            onOpenChange={(open) => {
+              if (open) void desktop().refreshInputSources();
             }}
-          >
-            {!desktop()
-              .inputSources()
-              ?.sources.some(
-                (source) => source.id === desktop().inputSources()?.currentId,
-              ) && (
-              <option
-                value={desktop().inputSources()?.currentId ?? ""}
-                disabled
-              >
-                {desktop().inputSources()?.currentId ?? "Input source"}
-              </option>
-            )}
-            <For each={desktop().inputSources()?.sources}>
-              {(source) => <option value={source.id}>{source.name}</option>}
-            </For>
-          </select>
-        )}
-        {desktop().inputSourceMessage() && (
-          <span role="alert">{desktop().inputSourceMessage()}</span>
-        )}
-        {!desktop().serverOwnsGeometry() && (
-          <label
-            {...styles.toolbarField()}
-            title="Maximum video size. Changes video only, not OS resolution; releases held inputs."
-          >
-            <select
-              {...styles.select()}
-              style={{ width: "112px" }}
-              aria-label="Maximum video size"
-              value={desktop().outputHeight()}
-              disabled={desktop().busy() || desktop().phase() === "connecting"}
-              onChange={(event) =>
-                void desktop().resize(Number(event.currentTarget.value))
-              }
-            >
-              <option value="720">1280 × 720</option>
-              <option value="1080">1920 × 1080</option>
-              <option value="2160">3840 × 2160</option>
-            </select>
-          </label>
-        )}
-        {desktop().qualitySupported() &&
-          desktop().phase() === "viewing" &&
-          !!desktop().configuration()?.tracks.length && (
-            <>
-              <label {...styles.toolbarField()} title="Target FPS">
-                <Activity size={16} />
-                <input
-                  {...styles.select()}
-                  type="number"
-                  aria-label="Target FPS"
-                  min="1"
-                  max="120"
-                  value={fps()}
-                  onInput={(event) => setFps(Number(event.currentTarget.value))}
-                />
-              </label>
-              <label
-                {...styles.toolbarField()}
-                title="Shared bitrate target (Mbps)"
-              >
-                <Wifi size={16} />
-                <input
-                  {...styles.select()}
-                  type="number"
-                  aria-label="Shared bitrate target (Mbps)"
-                  min="0.1"
-                  max="100"
-                  step="0.1"
-                  value={mbps()}
-                  onInput={(event) =>
-                    setMbps(Number(event.currentTarget.value))
+            actions={(inputSource()?.sources ?? []).map((source) => ({
+              label: source.name,
+              icon: (
+                <Icon
+                  icon={
+                    source.id === inputSource()?.currentId ? check : keyboard
                   }
+                  size="1.2em"
                 />
-              </label>
-              <Button
-                size="icon"
-                aria-label="Check quality support"
-                title={desktop().qualityMessage() ?? "Check quality support"}
-                disabled={
-                  desktop().qualityBusy() ||
-                  !Number.isInteger(fps()) ||
-                  fps() < 1 ||
-                  fps() > 120 ||
-                  !Number.isFinite(mbps()) ||
-                  mbps() < 0.1 ||
-                  mbps() > 100
-                }
-                onClick={() => {
-                  setCandidateIndex(0);
-                  void desktop().queryQuality({
-                    fps: fps(),
-                    totalBitrate: Math.round(mbps() * 1_000_000),
-                  });
-                }}
-              >
-                <RefreshCw size={16} />
-              </Button>
-              {desktop().qualitySupport() && (
-                <>
-                  <Button
-                    size="icon"
-                    aria-label="Use Auto"
-                    title={`Use automatic quality. Current: ${desktop().configuration()?.tracks[0]?.viewport.fps} FPS / ${(desktop().configuration()?.totalBitrate ?? 0) / 1_000_000} Mbps`}
-                    aria-pressed={
-                      desktop().qualityPolicy()?.type === "auto"
-                        ? "true"
-                        : "false"
-                    }
-                    disabled={
-                      desktop().qualityBusy() ||
-                      !desktop().qualitySupport()?.automaticAvailable
-                    }
-                    onClick={() =>
-                      void desktop().applyQuality({ type: "auto" })
-                    }
-                  >
-                    <Radio size={16} />
-                  </Button>
-                  <select
-                    {...styles.select()}
-                    style={{ width: "86px" }}
-                    aria-label="Verified video quality target"
-                    title="FPS / Mbps; only verified targets can be applied"
-                    value={candidateIndex()}
-                    disabled={desktop().qualityBusy()}
-                    onChange={(event) =>
-                      setCandidateIndex(Number(event.currentTarget.value))
-                    }
-                  >
-                    <For each={desktop().qualitySupport()?.candidates}>
-                      {(item, index) => (
-                        <option
-                          value={index()}
-                          disabled={
-                            item.verification !==
-                            DesktopQualityVerification.Verified
-                          }
-                          title={item.reason}
-                        >
-                          {item.target.fps} /{" "}
-                          {item.target.totalBitrate / 1_000_000}
-                        </option>
-                      )}
-                    </For>
-                  </select>
-                  <Button
-                    size="icon"
-                    aria-label="Apply verified video quality"
-                    title={
-                      candidate()
-                        ? `Apply ${candidate()!.target.fps} FPS / ${candidate()!.target.totalBitrate / 1_000_000} Mbps`
-                        : "No verified target selected"
-                    }
-                    disabled={
-                      desktop().qualityBusy() ||
-                      candidate()?.verification !==
-                        DesktopQualityVerification.Verified
-                    }
-                    onClick={() => {
-                      const selected = candidate();
-                      if (
-                        selected?.verification ===
-                        DesktopQualityVerification.Verified
-                      )
-                        void desktop().applyQuality({
-                          type: "manual",
-                          target: selected.target,
-                        });
-                    }}
-                  >
-                    <Check size={16} />
-                  </Button>
-                </>
-              )}
-              <output {...styles.screenReaderOnly()} role="status">
-                {desktop().qualityBusy()
-                  ? "Checking or applying quality…"
-                  : desktop().qualityMessage()}
-              </output>
-            </>
-          )}
-      </header>
+              ),
+              onSelect: () =>
+                void desktop().chooseInputSource(source.id, viewer),
+            }))}
+          />
+        )}
+        {(!desktop().serverOwnsGeometry() || desktop().qualitySupported()) && (
+          <Button
+            variant="ghost"
+            padding="fit"
+            aria-label="Stream settings"
+            title="Stream settings"
+            disabled={!viewport() || desktop().phase() !== "viewing"}
+            onClick={() => showSettings(true)}
+          >
+            <Icon icon={tune} size="1.2em" />
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          padding="fit"
+          aria-label="Reconnect display"
+          title="Reconnect display"
+          disabled={loading() || desktop().busy() || !desktop().supported()}
+          onClick={() => void desktop().connect()}
+        >
+          <Icon icon={refresh} size="1.2em" />
+        </Button>
+      </Toolbar>
+      {desktop().inputSourceMessage() && (
+        <span role="alert" {...styles.error()}>
+          {desktop().inputSourceMessage()}
+        </span>
+      )}
       <div
         {...styles.viewports({ className: "rieul-desktop-viewports" })}
         data-workbench-clear-scene=""
@@ -383,10 +260,60 @@ function DesktopSelectedView(props: { onBack: () => void }) {
             />
           )}
         </For>
+        {loading() && (
+          <div {...styles.loading()}>
+            <Spinner label="Connecting display" />
+          </div>
+        )}
+        {failure() && (
+          <p {...styles.catalogStatus()} role="alert">
+            {desktop().message() ??
+              desktop().availabilityMessage() ??
+              "Screen is unavailable."}
+          </p>
+        )}
       </div>
+      <footer {...styles.status()}>
+        <StatusDot
+          tone={failure() ? "danger" : loading() ? "warning" : "success"}
+          pulse={loading()}
+          label={"Display " + (desktop().selectedDisplayId() ?? "")}
+          showLabel
+        />
+        {controls() && sourceName() && <span>{sourceName()}</span>}
+        <span
+          title={
+            controls()
+              ? "Ctrl+Alt+Escape leaves screen keyboard focus"
+              : undefined
+          }
+        >
+          {controls()
+            ? "Ctrl+Alt+Esc to unfocus"
+            : automatic()
+              ? "Auto"
+              : bitrate()
+                ? Number((bitrate()! / 1_000_000).toFixed(2)) + " Mbps"
+                : ""}
+        </span>
+      </footer>
+      <Presence when={settings()}>
+        {(_, bindings) => (
+          <StreamSettings
+            bindings={bindings}
+            close={() => showSettings(false)}
+          />
+        )}
+      </Presence>
     </section>
   );
 }
+// Leave space between previews without moving their physical hit targets.
+function previewSize(shortSide: number) {
+  const gap = Math.min(10, shortSide * 0.15);
+  return shortSide > 0 ? (1 - gap / shortSide) * 100 + "%" : "100%";
+}
+
 function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
   const desktop = useBunja(managedDesktopBunja);
   const [pane, setPane] = createSignal<HTMLElement>();
@@ -401,6 +328,26 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
   );
   const fit = createMemo(() =>
     fitDesktopArrangement(arrangement(), size().width, size().height),
+  );
+  // Captions must never cover another monitor in a stacked layout.
+  const useList = createMemo(
+    () =>
+      narrow() ||
+      paneSize().height < 170 ||
+      arrangement().overlapping ||
+      arrangement().tiles.some(
+        (tile) =>
+          tile.width * fit().scale < 90 ||
+          tile.height * fit().scale < 24 ||
+          arrangement().tiles.some(
+            (other) =>
+              other !== tile &&
+              other.x < tile.x + tile.width &&
+              other.x + other.width > tile.x &&
+              other.y >= tile.y + tile.height &&
+              (other.y - tile.y - tile.height) * fit().scale < 50,
+          ),
+      ),
   );
   createEffect(
     createMemo(() => ({ catalog: catalog(), pane: pane() })),
@@ -453,13 +400,19 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
 
   return (
     <section
-      {...styles.root({ className: "rieul-desktop" })}
+      {...styles.root({ className: "rieul-desktop " + root })}
       ref={setPane}
       style={{ overflow: "auto" }}
       data-phase={desktop().phase()}
       data-controlling={desktop().controlling()}
       aria-label="Screen"
     >
+      <Toolbar label="Displays">
+        <Breadcrumbs label="Screen location" items={[{ label: "Displays" }]} />
+        {arrangement().tiles.length > 0 && (
+          <span {...styles.note()}>Choose a display</span>
+        )}
+      </Toolbar>
       <nav
         {...styles.catalog()}
         data-workbench-clear-scene=""
@@ -488,6 +441,11 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
               : undefined
           }
         >
+          {desktop().catalogStatusPending() && !arrangement().tiles.length && (
+            <div {...styles.loading()}>
+              <Spinner label="Loading displays" />
+            </div>
+          )}
           {emptyState() && (
             <p role="status" {...styles.catalogStatus()}>
               {emptyState()}
@@ -499,6 +457,9 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
                 type="button"
                 {...styles.previewTile()}
                 style={{
+                  "--preview-size": previewSize(
+                    Math.min(tile.width, tile.height) * fit().scale,
+                  ),
                   left: `${fit().left + tile.x * fit().scale}px`,
                   top: `${fit().top + tile.y * fit().scale}px`,
                   width: `${tile.width * fit().scale}px`,
@@ -510,6 +471,14 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
                 onClick={() => props.onSelect(tile.display.displayId)}
               >
                 <DesktopPreview display={tile.display} />
+                {!useList() && (
+                  <span {...styles.caption()}>
+                    <strong>Display {tile.display.displayId}</strong>
+                    <small>
+                      {tile.display.bounds.width} × {tile.display.bounds.height}
+                    </small>
+                  </span>
+                )}
               </button>
             )}
           </For>
@@ -518,11 +487,7 @@ function DesktopCatalogView(props: { onSelect: (displayId: string) => void }) {
       {paneSize().width > 0 &&
         paneSize().height > 0 &&
         desktop().displays().length > 0 &&
-        (narrow() ||
-          arrangement().overlapping ||
-          arrangement().tiles.some(
-            (tile) => Math.min(tile.width, tile.height) * fit().scale < 24,
-          )) && (
+        useList() && (
           <nav
             {...styles.displayChoices()}
             aria-label="Monitor list"
@@ -629,6 +594,15 @@ function DesktopSurface(props: { track: DesktopTrack; viewer: symbol }) {
     createMemo(() => canvas()),
     (element) => {
       if (!element) return;
+      // Start on the mounted frame, after Solid has adopted its template nodes.
+      const fade =
+        element.isConnected &&
+        !matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? element.parentElement?.animate([{ opacity: 0 }, { opacity: 1 }], {
+              duration: 200,
+              easing: "ease-out",
+            })
+          : undefined;
       const observer = new ResizeObserver(([entry]) =>
         setCanvasSize({
           width: entry.contentRect.width,
@@ -636,7 +610,10 @@ function DesktopSurface(props: { track: DesktopTrack; viewer: symbol }) {
         }),
       );
       observer.observe(element);
-      return () => observer.disconnect();
+      return () => {
+        observer.disconnect();
+        fade?.cancel();
+      };
     },
   );
   const contentRect = createMemo(() =>
@@ -780,44 +757,101 @@ function DesktopSurface(props: { track: DesktopTrack; viewer: symbol }) {
 }
 
 namespace styles {
-  export const toolbarField = style({
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "4px",
-    minWidth: "0",
-    maxWidth: "100%",
-  });
-  export const activeControl = style({
-    backgroundColor: theme.accentSoftStrong,
-    boxShadow: `inset 0 0 0 2px ${theme.accent}`,
-  });
-  export const screenReaderOnly = style({
-    position: "absolute",
-    width: "1px",
-    height: "1px",
-    padding: "0",
-    margin: "-1px",
-    overflow: "hidden",
-    clipPath: "inset(50%)",
+  export const spacer = style({ flex: 1 });
+  export const note = style({
+    fontSize: "12px",
+    color: theme.textSecondary,
     whiteSpace: "nowrap",
-    border: "0",
+    "@container screen (max-width:240px)": { display: "none" },
   });
-
+  export const controlLabel = style({
+    "@container screen (max-width:330px)": { display: "none" },
+  });
+  export const quality = style({
+    fontSize: "12px",
+    color: theme.textSecondary,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+    "@container screen (max-width:505px)": { display: "none" },
+  });
+  export const status = style({
+    display: "flex",
+    alignItems: "center",
+    flex: "none",
+    height: "var(--iu-row-height)",
+    "@container screen (max-height:90px)": { display: "none" },
+    justifyContent: "space-between",
+    gap: "10px",
+    paddingInline: "14px",
+    fontSize: "12px",
+    color: theme.textSecondary,
+    backgroundColor: "var(--workspace-bar, var(--rieul-bg-header))",
+    boxShadow: `inset 0 1px ${theme.borderLight}`,
+    selectors: {
+      "& > *": {
+        minWidth: "0",
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+      },
+      "& > :last-child": { flex: "none", maxWidth: "65%" },
+    },
+  });
+  export const error = style({
+    maxHeight: "25%",
+    overflow: "auto",
+    padding: "4px 12px",
+    fontSize: "12px",
+    overflowWrap: "anywhere",
+  });
+  export const loading = style({
+    position: "absolute",
+    inset: "0",
+    display: "grid",
+    placeItems: "center",
+    color: "white",
+    backgroundColor: "#192334a1",
+    fontSize: "2em",
+    pointerEvents: "none",
+  });
+  export const caption = style({
+    position: "absolute",
+    top: "calc(100% + 10px)",
+    insetInline: "0",
+    display: "grid",
+    gap: "3px",
+    lineHeight: 1.25,
+    color: "#f6f8ff",
+    pointerEvents: "none",
+    selectors: {
+      "& strong": {
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+      },
+      "& small": { fontSize: "11px", color: "#bdc7da" },
+    },
+  });
   export const previewTile = style({
     position: "absolute",
-    display: "block",
+    display: "grid",
+    placeItems: "center",
+    gridTemplateColumns: "minmax(0, 1fr)",
+    gridTemplateRows: "minmax(0, 1fr)",
     boxSizing: "border-box",
     padding: "0",
-    overflow: "hidden",
-    backgroundColor: "#000",
     border: "0",
-    borderRadius: "0",
+    borderRadius: "6px",
+    textAlign: "center",
     cursor: "pointer",
+    "@media (prefers-reduced-motion: no-preference)": {
+      transition: "scale .2s, outline-offset .2s",
+      selectors: { "&:hover:enabled": { scale: 1.012 } },
+    },
     selectors: {
-      "&:focus-visible": {
-        outline: "2px solid",
-        outlineColor: theme.focus,
-        outlineOffset: "-3px",
+      "&:hover:enabled, &:focus-visible": {
+        outline: "2px solid #a2d3ff",
+        outlineOffset: "2px",
         zIndex: 1,
       },
       "&:disabled": { opacity: 0.6, cursor: "default" },
@@ -825,10 +859,17 @@ namespace styles {
   });
   export const catalog = style({
     position: "relative",
-    backgroundColor: "var(--workspace-dark, #000)",
+    background: "radial-gradient(ellipse at 50% 48%, #323b4d, #121925 75%)",
     boxSizing: "border-box",
-    paddingBlock: "2rem",
-    paddingInline: "1rem",
+    paddingBlock: "min(7cqh, 52px)",
+    paddingInline: "5%",
+    "@container screen (max-width:600px)": {
+      paddingBlock: "2rem",
+      paddingInline: "1rem",
+    },
+    "@container screen (min-width:601px) and (min-height:170px)": {
+      paddingBlock: "56px",
+    },
     border: "0",
     borderRadius: "0",
     flex: "1 1 0",
@@ -844,6 +885,9 @@ namespace styles {
     minHeight: "0",
   });
   export const displayChoices = style({
+    backgroundColor: "#121925",
+    alignContent: "start",
+    "@container screen (max-width:600px)": { flexGrow: 1 },
     display: "grid",
     flexShrink: 0,
     overflow: "auto",
@@ -859,13 +903,11 @@ namespace styles {
     boxSizing: "border-box",
     textAlign: "left",
     overflowWrap: "anywhere",
-    backgroundColor: "var(--workspace-bar, var(--rieul-bg-primary))",
-    color: theme.textPrimary,
-    borderTop: "1px solid",
-    borderColor: theme.borderLight,
+    color: "#f6f8ff",
+    paddingInline: "1rem",
     cursor: "pointer",
     selectors: {
-      "&:hover": { backgroundColor: theme.bgHeader },
+      "&:hover": { backgroundColor: "rgb(255 255 255 / 8%)" },
       "&:focus-visible": {
         outline: "2px solid",
         outlineColor: theme.focus,
@@ -875,49 +917,14 @@ namespace styles {
     },
   });
   export const choiceMetadata = style({
-    color: theme.textTertiary,
+    color: "#bdc7da",
     fontSize: "12px",
-  });
-  export const displayMetadata = style({
-    display: "block",
-    marginLeft: "8px",
-    color: theme.textTertiary,
-    fontSize: "12px",
-  });
-  export const diagnostics = style({
-    margin: "0 12px 12px",
-    fontSize: "12px",
-    overflowWrap: "anywhere",
-    selectors: {
-      "& > summary": { cursor: "pointer", padding: "8px 0" },
-      "& > summary:focus-visible": {
-        outline: "2px solid currentColor",
-        outlineOffset: "2px",
-      },
-    },
-  });
-  export const select = style({
-    width: "58px",
-    minWidth: "0",
-    maxWidth: "100%",
-    margin: "0",
-    padding: "4px 8px",
-    border: "1px solid",
-    borderColor: theme.borderLight,
-    borderRadius: theme.radiusMd,
-    backgroundColor: theme.bgPrimary,
-    color: theme.textPrimary,
-    selectors: {
-      "&:disabled": { opacity: 0.6 },
-      "&:focus-visible": {
-        outline: "2px solid currentColor",
-        outlineOffset: "2px",
-      },
-    },
   });
   export const cursorImage = style({ width: "100%", display: "block" });
   export const root = style({
     containerType: "size",
+    containerName: "screen",
+    fontSize: "13px",
     display: "flex",
     flexDirection: "column",
     minWidth: "0",
@@ -926,26 +933,6 @@ namespace styles {
     overflow: "hidden",
     backgroundColor: "var(--workspace-screen-base, var(--rieul-bg-primary))",
     color: theme.textPrimary,
-  });
-  export const toolbar = style({
-    position: "relative",
-    flexShrink: 0,
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: "8px",
-    padding: "6px",
-    borderBottom: "1px solid",
-    borderBottomColor: theme.borderLight,
-    backgroundColor: "var(--workspace-bar, var(--rieul-bg-header))",
-  });
-  export const title = style({
-    margin: "0",
-    minWidth: "0",
-    overflowWrap: "anywhere",
-    marginRight: "auto",
-    fontSize: "14px",
-    fontWeight: 700,
   });
   export const catalogStatus = style({
     position: "absolute",
@@ -961,31 +948,9 @@ namespace styles {
     fontSize: "13px",
     lineHeight: 1.5,
   });
-  export const help = style({
-    margin: "6px 12px 12px",
-    color: theme.textTertiary,
-    fontSize: "12px",
-    lineHeight: 1.5,
-  });
-  export const displays = style({
-    display: "flex",
-    flexWrap: "wrap",
-    gap: "12px",
-    margin: "0 12px 12px",
-    padding: "8px",
-    border: "1px solid",
-    borderColor: theme.borderLight,
-    borderRadius: theme.radiusMd,
-    selectors: { "&:disabled": { opacity: 0.6 } },
-  });
-  export const displayOption = style({
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-    fontSize: "12px",
-  });
   export const viewports = style({
-    backgroundColor: "var(--workspace-dark, var(--rieul-bg-inverse))",
+    position: "relative",
+    backgroundColor: "#111825",
     display: "flex",
     flex: "1 1 0",
     minWidth: "0",
@@ -999,28 +964,13 @@ namespace styles {
     minHeight: "0",
     overflow: "hidden",
   });
-  export const viewportToolbar = style({
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "8px",
-    padding: "8px",
-    backgroundColor: theme.bgHeader,
-  });
-  export const displayTitle = style({
-    margin: "0",
-    fontSize: "12px",
-    fontWeight: 700,
-    overflowWrap: "anywhere",
-  });
   export const frame = style({
     flex: "1 1 0",
     minWidth: "0",
     minHeight: "0",
     overflow: "hidden",
     position: "relative",
-    backgroundColor: "var(--workspace-video-fill, var(--rieul-bg-inverse))",
+    backgroundColor: "transparent",
   });
   export const monitorBacking = style({
     position: "absolute",
@@ -1036,18 +986,14 @@ namespace styles {
     textShadow: "0 1px 2px black",
     selectors: { '&[data-visible="false"]': { display: "none" } },
   });
-  export const metrics = style({
-    margin: "0 12px 12px",
-    color: theme.textTertiary,
-    fontSize: "12px",
-  });
 }
 
 global({
   ".rieul-desktop-preview-canvas": {
+    borderRadius: "5px",
     display: "block",
-    width: "100%",
-    height: "100%",
+    width: "var(--preview-size)",
+    height: "var(--preview-size)",
     objectFit: "contain",
     pointerEvents: "none",
   },
@@ -1060,7 +1006,7 @@ global({
     maxWidth: "100%",
     outlineOffset: "-2px",
     touchAction: "none",
-    backgroundColor: "var(--workspace-video-fill, var(--rieul-bg-inverse))",
+    backgroundColor: "transparent",
   },
   ".rieul-desktop-canvas:focus-visible": {
     outline: "2px solid",

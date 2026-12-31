@@ -187,7 +187,7 @@ test("mirrored monitors keep their positions and each remains pointer-selectable
   await expect(page.getByLabel("Recorded input")).toHaveText("[]");
 });
 
-test("wide catalog fills available width and mobile list immediately follows the arrangement", async ({
+test("wide catalog reserves side margins and mobile list immediately follows the arrangement", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1200, height: 800 });
@@ -199,17 +199,17 @@ test("wide catalog fills available width and mobile list immediately follows the
   });
   await expect
     .poll(async () => (await tile.boundingBox())!.width)
-    .toBeCloseTo(588, 0);
+    .toBeCloseTo(540, 0);
   await expect(
     page.getByRole("navigation", { name: "Monitor list", exact: true }),
   ).toHaveCount(0);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
-    await expect(nav).toHaveCSS("background-color", "rgb(0, 0, 0)");
+    await expect(nav).toHaveCSS("background-image", /radial-gradient/);
   }
   const wideStage = (await nav.boundingBox())!;
   const wideTile = (await tile.boundingBox())!;
-  expect(wideTile.x - wideStage.x).toBeCloseTo(12, 1);
+  expect(wideTile.x - wideStage.x).toBeCloseTo(60, 1);
   const canvas = await tile.locator("canvas").elementHandle();
   await page.setViewportSize({ width: 390, height: 700 });
   const list = page.getByRole("navigation", {
@@ -228,7 +228,7 @@ test("wide catalog fills available width and mobile list immediately follows the
   const mobileTile = (await tile.boundingBox())!;
   expect(mobileTile.x - stage!.x).toBeCloseTo(12, 1);
   expect(mobileTile.y - stage!.y).toBeCloseTo(24, 1);
-  await expect(list).not.toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(list).not.toHaveCSS("background-image", /radial-gradient/);
   expect(rows!.height).toBeGreaterThanOrEqual(88);
   expect(rows!.y + rows!.height).toBeLessThan(700);
   await expect(nav.locator("canvas")).toHaveCount(2);
@@ -274,12 +274,15 @@ test("narrow split panes use their own width and locally scroll to a tappable li
     .poll(async () => (await nav.boundingBox())!.height)
     .toBeLessThanOrEqual(128.1);
   const screen = pane.getByRole("region", { name: "Screen", exact: true });
-  expect(
-    await screen.evaluate((element) => ({
-      scroll: element.scrollHeight > element.clientHeight,
-      overflow: getComputedStyle(element).overflowY,
-    })),
-  ).toEqual({ scroll: true, overflow: "auto" });
+  // Wait for the pane ResizeObserver to switch the list from capped to scrollable.
+  await expect
+    .poll(() =>
+      screen.evaluate((element) => ({
+        scroll: element.scrollHeight > element.clientHeight,
+        overflow: getComputedStyle(element).overflowY,
+      })),
+    )
+    .toEqual({ scroll: true, overflow: "auto" });
   const row = list.getByRole("button", {
     name: "Choose monitor second",
     exact: true,
@@ -298,7 +301,7 @@ test("narrow split panes use their own width and locally scroll to a tappable li
   await expect(page.getByLabel("Recorded input")).toHaveText("[]");
 });
 
-test("arrangement padding uses live rem units with square borderless tiles and keyboard focus", async ({
+test("arrangement padding uses live rem units with rounded borderless tiles and keyboard focus", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 700 });
@@ -324,10 +327,13 @@ test("arrangement padding uses live rem units with square borderless tiles and k
   });
   await expect(stage).toHaveCSS("padding-top", "40px");
   await expect(stage).toHaveCSS("padding-left", "20px");
-  await expect(stage).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(stage).toHaveCSS("background-image", /radial-gradient/);
   for (const element of [stage, tile]) {
     await expect(element).toHaveCSS("border-top-width", "0px");
-    await expect(element).toHaveCSS("border-radius", "0px");
+    await expect(element).toHaveCSS(
+      "border-radius",
+      element === tile ? "6px" : "0px",
+    );
   }
   await expect
     .poll(async () => (await tile.boundingBox())!.width)

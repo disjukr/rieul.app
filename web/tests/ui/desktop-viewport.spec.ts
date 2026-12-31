@@ -80,6 +80,7 @@ for (const portrait of [false, true]) {
       await expect(
         page.getByLabel("Screen options", { exact: true }),
       ).toHaveCount(0);
+      await page.getByRole("button", { name: "Stream settings" }).click();
       await expect(
         page.getByRole("combobox", { name: "Maximum video size" }),
       ).toBeVisible();

@@ -20,6 +20,7 @@
     "@fontsource-variable/inter": "5.3.2",
     "@fontsource-variable/noto-sans": "5.3.1",
     "@fontsource-variable/noto-sans-kr": "5.3.2",
+    "@iconify-icons/material-symbols": "2.0.9",
     "@solidjs/web": "2.0.4",
     "@unocss/reset": "66.7.0",
     "@xterm/addon-fit": "0.10.0",
