@@ -184,7 +184,7 @@ export function RpcSupportSection(props: {
                               {entry.supported === false ? (
                                 <StatusDot
                                   showLabel
-                                  tone="warning"
+                                  tone="neutral"
                                   label="Not supported"
                                 />
                               ) : entry.supported ? (
@@ -304,7 +304,14 @@ function RpcSupportCategoryPage(props: {
               {...styles.procedureRow()}
               data-unsupported={entry.supported === false ? "" : undefined}
             >
-              <Card variant="glass">
+              <Card
+                variant="glass"
+                class={
+                  entry.supported === false
+                    ? styles.unsupported().class
+                    : undefined
+                }
+              >
                 <Stack gap="5px">
                   <div {...styles.procedureHeader()}>
                     <h3>
@@ -313,13 +320,7 @@ function RpcSupportCategoryPage(props: {
                     <StatusDot
                       class={styles.state().class}
                       showLabel
-                      tone={
-                        entry.supported === undefined
-                          ? "neutral"
-                          : entry.supported
-                            ? "success"
-                            : "warning"
-                      }
+                      tone={entry.supported ? "success" : "neutral"}
                       label={
                         entry.supported === undefined
                           ? "Unknown"
@@ -426,6 +427,13 @@ namespace styles {
   export const procedureRow = style({
     display: "grid",
     minWidth: "0",
+  });
+  export const unsupported = style({
+    borderStyle: "dashed",
+    borderWidth: "1px",
+    borderColor: theme.borderMedium,
+    color: theme.textSecondary,
+    boxShadow: "none",
   });
   export const procedureHeader = style({
     display: "flex",

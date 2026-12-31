@@ -99,6 +99,9 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     });
     await filterUnsupported.check();
     await expect(screen.getByRole("row")).toHaveCount(screenUnsupported);
+    await expect(screen.locator('[data-tone="neutral"]')).toHaveCount(
+      screenUnsupported,
+    );
     await filterUnsupported.uncheck();
     await expect(screen.getByRole("row")).toHaveCount(screenTotal);
     await index
@@ -178,11 +181,24 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     expect(procedureColumns).toBe(width > 640 ? 2 : 1);
     const unavailable = detail.locator("li[data-unsupported]");
     await expect(unavailable).toHaveCount(screenUnsupported);
-    for (const row of [procedures.first(), unavailable.first()]) {
+    for (const [row, border] of [
+      [procedures.first(), "solid"],
+      [unavailable.first(), "dashed"],
+    ] as const) {
       const card = row.locator(":scope > div");
       await expect(card).toHaveCSS("backdrop-filter", /blur/);
-      await expect(card).toHaveCSS("border-top-style", "solid");
+      await expect(card).toHaveCSS("border-top-style", border);
     }
+    await expect(unavailable.first().locator(":scope > div")).toHaveCSS(
+      "border-top-width",
+      "1px",
+    );
+    await expect(detail.locator('[data-tone="neutral"]')).toHaveCount(
+      screenUnsupported,
+    );
+    await expect(detail.locator('[data-tone="success"]')).toHaveCount(
+      screenSupported,
+    );
     await expect(unavailable.first().locator("h3 > code")).toBeVisible();
     await expect(detail.getByText("Supported", { exact: true })).toHaveCount(
       screenSupported,
@@ -228,6 +244,12 @@ test("unknown, zero and full support stay distinct in an open category", async (
   await page.getByRole("button", { name: "Information unavailable" }).click();
   await expect(screen.getByRole("status")).toContainText("not available yet");
   await expect(screen.locator("li[data-unsupported]")).toHaveCount(0);
+  await expect(screen.locator('[data-tone="neutral"]')).toHaveCount(
+    screenTotal,
+  );
+  await expect(
+    screen.getByRole("listitem").first().locator(":scope > div"),
+  ).toHaveCSS("border-top-style", "solid");
   await expect(screen.getByText("Unknown", { exact: true })).toHaveCount(
     screenTotal,
   );
