@@ -11,8 +11,10 @@ import {
   Button,
   Card,
   Checkbox,
+  Code,
   Progress,
   SearchField,
+  Stack,
   StatusDot,
   Table,
 } from "iu";
@@ -210,23 +212,25 @@ export function RpcSupportSection(props: {
             <p role="status">No matching methods</p>
           )}
           {!searching() && !unsupported() && support().unknownIds.length > 0 ? (
-            <details {...styles.unknown()}>
-              <summary {...styles.summary()}>
-                Other advertised RPCs ({support().unknownIds.length})
-              </summary>
-              <p {...styles.description()}>
-                These IDs are not in this client's current schema and are
-                excluded from the percentages.
-              </p>
-              <ul {...styles.list()}>
-                {support().unknownIds.map((id) => (
-                  <li {...styles.row()}>
-                    <span>RPC {id}</span>
-                    <span>Supported · unknown to this client</span>
-                  </li>
-                ))}
-              </ul>
-            </details>
+            <Card variant="glass">
+              <details>
+                <summary {...styles.summary()}>
+                  Other advertised RPCs ({support().unknownIds.length})
+                </summary>
+                <p {...styles.description()}>
+                  These IDs are not in this client's current schema and are
+                  excluded from the percentages.
+                </p>
+                <ul {...styles.list()}>
+                  {support().unknownIds.map((id) => (
+                    <li {...styles.row()}>
+                      <span>RPC {id}</span>
+                      <span>Supported · unknown to this client</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </Card>
           ) : null}
         </section>
       )}
@@ -300,42 +304,47 @@ function RpcSupportCategoryPage(props: {
               {...styles.procedureRow()}
               data-unsupported={entry.supported === false ? "" : undefined}
             >
-              <div {...styles.procedureHeader()}>
-                <h3>
-                  <code>{entry.name}</code>
-                </h3>
-                <StatusDot
-                  class={styles.state().class}
-                  showLabel
-                  tone={
-                    entry.supported === undefined
-                      ? "neutral"
-                      : entry.supported
-                        ? "success"
-                        : "warning"
-                  }
-                  label={
-                    entry.supported === undefined
-                      ? "Unknown"
-                      : entry.supported
-                        ? "Supported"
-                        : "Not supported"
-                  }
-                />
-              </div>
-              <div {...styles.procedureMeta()}>
-                <span>RPC {entry.id}</span>
-                <span>{streamLabel[proc.stream] ?? proc.stream}</span>
-              </div>
-              <code {...styles.signature()}>
-                {entry.name}({input}) → {output}
-              </code>
-              {proc.errorType !== "void" ? (
-                <div {...styles.procedureMeta()}>
-                  <span>Errors</span>
-                  <code>{proc.errorType}</code>
-                </div>
-              ) : null}
+              <Card variant="glass">
+                <Stack gap="5px">
+                  <div {...styles.procedureHeader()}>
+                    <h3>
+                      <code>{entry.name}</code>
+                    </h3>
+                    <StatusDot
+                      class={styles.state().class}
+                      showLabel
+                      tone={
+                        entry.supported === undefined
+                          ? "neutral"
+                          : entry.supported
+                            ? "success"
+                            : "warning"
+                      }
+                      label={
+                        entry.supported === undefined
+                          ? "Unknown"
+                          : entry.supported
+                            ? "Supported"
+                            : "Not supported"
+                      }
+                    />
+                  </div>
+                  <div {...styles.procedureMeta()}>
+                    <span>RPC {entry.id}</span>
+                    <span>{streamLabel[proc.stream] ?? proc.stream}</span>
+                  </div>
+                  <Code class={styles.signature().class}>
+                    {entry.name}(<wbr />
+                    {input}) → {output}
+                  </Code>
+                  {proc.errorType !== "void" ? (
+                    <div {...styles.procedureMeta()}>
+                      <span>Errors</span>
+                      <code>{proc.errorType}</code>
+                    </div>
+                  ) : null}
+                </Stack>
+              </Card>
             </li>
           );
         })}
@@ -416,20 +425,7 @@ namespace styles {
   });
   export const procedureRow = style({
     display: "grid",
-    gap: "5px",
     minWidth: "0",
-    padding: "0.75rem",
-    border: `1px solid ${theme.borderLight}`,
-    borderRadius: "8px",
-    backgroundColor: theme.bgPrimary,
-    overflowWrap: "anywhere",
-    selectors: {
-      "&[data-unsupported]": {
-        color: theme.textTertiary,
-        backgroundColor: theme.bgSubtle,
-        borderStyle: "dashed",
-      },
-    },
   });
   export const procedureHeader = style({
     display: "flex",
@@ -451,15 +447,11 @@ namespace styles {
   export const signature = style({
     fontSize: "12px",
     display: "block",
-    minWidth: "0",
-    padding: "0.35rem 0.5rem",
-    borderRadius: "4px",
-    backgroundColor: theme.bgSubtle,
-    overflowWrap: "anywhere",
+    lineHeight: 1.5,
   });
   export const summary = style({
     cursor: "pointer",
-    padding: "12px 16px",
+    paddingBlock: "4px",
     fontSize: "13px",
     fontWeight: 650,
     overflowWrap: "anywhere",
@@ -477,7 +469,7 @@ namespace styles {
     alignItems: "start",
     justifyContent: "space-between",
     gap: "12px",
-    padding: "10px 16px",
+    paddingBlock: "10px",
     borderTop: `1px solid ${theme.borderLight}`,
     fontSize: "12px",
     overflowWrap: "anywhere",
@@ -485,10 +477,4 @@ namespace styles {
   });
 
   export const state = style({ flexShrink: 0, fontSize: "12px" });
-  export const unknown = style({
-    marginTop: "16px",
-    border: `1px solid ${theme.borderLight}`,
-    borderRadius: "8px",
-    selectors: { "& p": { padding: "0 16px" } },
-  });
 }

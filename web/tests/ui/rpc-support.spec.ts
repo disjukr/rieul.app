@@ -178,7 +178,11 @@ test("category pages expose counts, support status, and typed RPC signatures", a
     expect(procedureColumns).toBe(width > 640 ? 2 : 1);
     const unavailable = detail.locator("li[data-unsupported]");
     await expect(unavailable).toHaveCount(screenUnsupported);
-    await expect(unavailable.first()).toHaveCSS("border-top-style", "dashed");
+    for (const row of [procedures.first(), unavailable.first()]) {
+      const card = row.locator(":scope > div");
+      await expect(card).toHaveCSS("backdrop-filter", /blur/);
+      await expect(card).toHaveCSS("border-top-style", "solid");
+    }
     await expect(unavailable.first().locator("h3 > code")).toBeVisible();
     await expect(detail.getByText("Supported", { exact: true })).toHaveCount(
       screenSupported,
